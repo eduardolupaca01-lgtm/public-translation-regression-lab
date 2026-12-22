@@ -1,5 +1,5 @@
 package main
-import("archive/zip";"os";"path/filepath";"os/exec";"testing";"strings";"time";"context";"syscall")
+import("archive/zip";"encoding/binary";"os";"path/filepath";"os/exec";"testing";"strings";"time";"context";"syscall")
 func TestIntegrado20(t *testing.T){
  testWolfEvidence(t)
  pkg,e:=readPackage(os.Getenv("CN_FINAL"));if e!=nil{t.Fatal(e)};defer pkg.Close()
@@ -165,5 +165,19 @@ func testWolfEvidence(t *testing.T){
  wide:="";for _,c:=range "WOLF RPG Editor"{wide+=string(c)+"\x00"}
  put("Neutral.exe",string(data)+wide)
  if !cnWolfMarker([]byte(wide))||cnDetecta(game,17)==""{t.Fatal("WOLF_UTF16_MARKER")}
+ // Independently generated archive headers: no real game or protected data.
+ os.Remove(filepath.Join(d,"Data/BasicData/CommonEvent.dat"))
+ pack:=make([]byte,256);copy(pack,[]byte("DX\x08\x00"));binary.LittleEndian.PutUint32(pack[4:8],32);binary.LittleEndian.PutUint64(pack[8:16],64);binary.LittleEndian.PutUint64(pack[16:24],128)
+ put("Data/BasicData.data",string(pack))
+ if cnDetecta(game,17)!=""{t.Fatal("WOLF_DX8_SINGLE_PACK")}
+ put("Data/MapData.data","DX\x08\x00")
+ if cnDetecta(game,17)!=""{t.Fatal("WOLF_DX8_TRUNCATED")}
+ put("Data/MapData.data",string(pack))
+ if cnDetecta(game,17)!=cnWolfAlternateNotice{t.Fatal("WOLF_DX8_ALTERNATE",cnDetecta(game,17))}
+ if _,e:=cnInstala(game,17,nil);e==nil||e.Error()!="IA_WOLF_PAQUETE_ALTERNATIVO_SIN_RECURSOS"{t.Fatal("WOLF_DX8_NOT_BLOCKED",e)}
+ if _,e:=os.Stat(filepath.Join(d,"IA Traductora"));!os.IsNotExist(e){t.Fatal("WOLF_DX8_UNEXPECTED_COPY")}
+ put("Neutral.exe",string(data))
+ if cnDetecta(game,17)!=""{t.Fatal("WOLF_DX8_NO_INDEPENDENT_MARKER")}
+ t.Log("WOLF_DX8_ALTERNATE_DIAGNOSTIC_OK")
  t.Log("WOLF_STRUCTURAL_DETECTION_OK")
 }

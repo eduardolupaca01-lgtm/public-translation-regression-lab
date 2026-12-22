@@ -5,7 +5,7 @@ from collections import deque,defaultdict,Counter
 from wolf_text import Resource, translation_role
 from wolf_bank import WolfBank, ACTOR, AT_ACTOR, COLON_ACTOR
 from wolf_memory import content_identity
-from wolf_archive import archives, obtain, apply_export, install_catalogs
+from wolf_archive import archives, obtain, apply_export, install_catalogs, alternate_dx8
 from wolf_catalog import ExternalCatalog, catalog_kind, opening_slots
 from wolf_launch import startup_mode
 from regiones import Locale,Visible
@@ -144,6 +144,22 @@ class Adapter:
                 self.bridge=True;self.worker.update(state='waiting',reason='BAKIN_SIN_CONFIRMAR',runtime_verified=False,profile_reason=self.bakin_rejection)
             return
         if self.slug=='WOLF':
+            variant=alternate_dx8(self.home)
+            if variant and not archives(self.home):
+                # The alternate pack is never imported or modified. Only
+                # allow independently recognized loose core resources.
+                common=self.home/'Data/BasicData/CommonEvent.dat'
+                mapdir=self.home/'Data/MapData'
+                def header(p,signature):
+                    try:
+                        if not p.is_file() or not safe(p):return False
+                        with p.open('rb') as f:return f.read(len(signature))==signature
+                    except OSError:return False
+                valid_common=(common.parent.is_dir() and safe(common.parent) and header(common,b'\0W\0\0OL'))
+                valid_map=(mapdir.is_dir() and safe(mapdir) and any(header(p,bytes(10)+b'WOLFM\0') for p in sorted(mapdir.glob('*.mps'))[:2048]))
+                if not valid_common or not valid_map:
+                    self.worker.update(state='unsupported',reason='WOLF_PAQUETE_ALTERNATIVO_SIN_RECURSOS',archive_formats=variant,archive_phase='alternate_extension',native_status='no_verified_renderer')
+                    return
             self.wolf_content_id=content_identity(self.home,self.sha)
             self.worker['content_sha']=self.wolf_content_id[:12]
             if archives(self.home):

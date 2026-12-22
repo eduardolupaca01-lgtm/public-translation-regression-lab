@@ -18,6 +18,26 @@ def archives(home):
     if (home/'Data.wolf').is_file():return [home/'Data.wolf']
     return [home/n for n in ('Data/BasicData.wolf','Data/MapData.wolf') if (home/n).is_file()]
 
+def alternate_dx8(home):
+    """Recognize the alternate extension by bounded metadata only."""
+    data=home/'Data'
+    if not ordinary(data) or not data.is_dir():return {}
+    result={}
+    for name in ('BasicData.data','MapData.data'):
+        p=data/name
+        try:
+            if not ordinary(p) or not p.is_file():return {}
+            size=p.stat().st_size
+            with p.open('rb') as f:h=f.read(64)
+            if len(h)!=64 or h[:4]!=b'DX\x08\x00':return {}
+            n=int.from_bytes(h[4:8],'little')
+            start=int.from_bytes(h[8:16],'little')
+            table=int.from_bytes(h[16:24],'little')
+            if not n or not 64<=start<table<size:return {}
+            result[name]='DX8'
+        except OSError:return {}
+    return result
+
 def profile(path):
     with path.open('rb') as f:h=f.read(4)
     if h[:2]==b'DX':return 'DX'+str(int.from_bytes(h[2:4],'little'))

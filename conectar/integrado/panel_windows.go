@@ -156,13 +156,32 @@ func cnWolfLooseEvidence(root string)(common,db,maps int){
  }
  return
 }
+// Alternate extension is only a detection signal. It is never passed to an
+// archive importer or renamed, and does not authorize a private game copy.
+const cnWolfAlternateNotice = "WOLF · paquetes DX8 .data reconocidos; recursos jugables no verificados"
+func cnWolfDX8Header(path string)bool{
+ if !ordinary(path)||!vxaceCloneOrdinaryPath(path){return false}
+ f,e:=os.Open(path);if e!=nil{return false};defer f.Close()
+ info,e:=f.Stat();if e!=nil||info.Size()<=64{return false}
+ var b [64]byte
+ if _,e=io.ReadFull(f,b[:]);e!=nil||string(b[:2])!="DX"||binary.LittleEndian.Uint16(b[2:4])!=8{return false}
+ start:=binary.LittleEndian.Uint64(b[8:16])
+ table:=binary.LittleEndian.Uint64(b[16:24])
+ return binary.LittleEndian.Uint32(b[4:8])>0&&start>=64&&start<table&&table<uint64(info.Size())
+}
+func cnWolfAlternateOnly(root string)bool{
+ if !cnWolfDX8Header(filepath.Join(root,"Data","BasicData.data"))||!cnWolfDX8Header(filepath.Join(root,"Data","MapData.data")){return false}
+ for _,n:=range []string{"Data.wolf","Data/BasicData.wolf","Data/MapData.wolf"}{if ordinary(filepath.Join(root,n)){return false}}
+ common,_,maps:=cnWolfLooseEvidence(root)
+ return common==0||maps==0
+}
 func cnWolfRejectedDiagnostic(game string)string{
  root:=filepath.Dir(game);common,db,maps:=cnWolfLooseEvidence(root)
  packed:=0
  for _,n:=range []string{"Data.wolf","Data/BasicData.wolf","Data/MapData.wolf"}{if ordinary(filepath.Join(root,n)){packed++}}
  marker:=false
  if ordinary(game)&&vxaceCloneOrdinaryPath(game){if f,e:=os.Open(game);e==nil{b,e:=io.ReadAll(io.LimitReader(f,32<<20));f.Close();if e==nil{marker=cnWolfMarker(b)}}}
- return fmt.Sprintf("WOLF: marcador EXE=%t | cabeceras CommonEvent=%d | BD=%d | mapas=%d | paquetes=%d. Se requieren evidencias de formato compatibles.",marker,common,db,maps,packed)
+ return fmt.Sprintf("WOLF: marcador EXE=%t | cabeceras CommonEvent=%d | BD=%d | mapas=%d | paquetes=%d | DX8 .data sin recursos verificados=%t. Se requieren evidencias de formato compatibles.",marker,common,db,maps,packed,cnWolfAlternateOnly(root))
 }
 func cnDetecta(game string,i int)string{
  if !strings.EqualFold(filepath.Ext(game),".exe")||strings.HasSuffix(strings.ToLower(game),"ia.exe")||!ordinary(game)||!vxaceCloneOrdinaryPath(game){return ""}
@@ -179,6 +198,7 @@ func cnDetecta(game string,i int)string{
    return ""
   }
   if file("Data.wolf")||file("Data/BasicData.wolf")||file("Data/MapData.wolf"){return "WOLF · paquete cerrado; se intentará importar una copia de recursos"}
+  if cnWolfAlternateOnly(root){return cnWolfAlternateNotice}
   if file("Data/BasicData/CommonEvent.dat"){return "WOLF · datos sueltos"}
   if file("Data/BasicData/DataBase.dat")&&file("Data/BasicData/DataBase.project"){return "WOLF · base de datos suelta"}
   if godotDir(filepath.Join(root,"Data","MapData")){maps,_:=filepath.Glob(filepath.Join(root,"Data","MapData","*.mps"));for _,m:=range maps{if ordinary(m){return "WOLF · mapas sueltos"}}}
@@ -199,9 +219,9 @@ func cnDetecta(game string,i int)string{
 var cnSlug=map[int]string{17:"WOLF",18:"Bakin",19:"JavaScript"}
 func cnSide(game string,i int)string{return filepath.Join(filepath.Dir(game),"IA Traductora",".local",cnSlug[i])}
 func cnCode(i int)string{return "IA_"+strings.ToUpper(cnSlug[i])}
-func cnRevision(i int)string{if i==17{return "nativo-v4.29"};return "nativo-v4.13"}
+func cnRevision(i int)string{if i==17{return "nativo-v4.30"};return "nativo-v4.13"}
 func cnDescription(i int)string{
- text:=map[int]string{17:"Copia jugable con mapas, eventos comunes y bases tipadas compatibles; prioriza escenas iniciales al instalar y al abrir; memoria por huella de recursos, conserva nombres y comandos; aplica diálogos completos y ajusta líneas según geometría observada; lee guiones Text y catálogos; valida rutas multimedia antiguas y carpetas personalizadas; ofrece preparación completa, clasificación de texto dibujado, reintentos de ajuste y cobertura por recurso. Modo de almacenamiento compacto opcional. Finaliza recursos estáticos al cerrar. Sondeo RAM de solo lectura, no sustitución nativa confirmada. Paquetes: importación privada experimental si el formato y los recursos se validan; no se presentan traducciones externas.",18:"Catálogo vivo, edición por huella o contrato CLR compatible y traducción previa a la presentación sin duplicar el juego; activación temporal y reversible.",19:"JavaScript: DOM NW.js y JSON externos compatibles en copia jugable. Java/libGDX: sustitución nativa GlyphLayout y Textra/TypingLabel con prioridad visible y memoria inmediata antes de presentar, sin copiar el juego. No modifica scripts, ASAR ni JAR."}
+ text:=map[int]string{17:"Copia jugable con mapas, eventos comunes y bases tipadas compatibles; prioriza escenas iniciales al instalar y al abrir; memoria por huella de recursos, conserva nombres y comandos; aplica diálogos completos y ajusta líneas según geometría observada; lee guiones Text y catálogos; valida rutas multimedia antiguas y carpetas personalizadas; ofrece preparación completa, clasificación de texto dibujado, reintentos de ajuste y cobertura por recurso; reconoce variantes DX8 .data sin afirmar compatibilidad de lectura. Modo de almacenamiento compacto opcional. Finaliza recursos estáticos al cerrar. Sondeo RAM de solo lectura, no sustitución nativa confirmada. Paquetes: importación privada experimental si el formato y los recursos se validan; no se presentan traducciones externas.",18:"Catálogo vivo, edición por huella o contrato CLR compatible y traducción previa a la presentación sin duplicar el juego; activación temporal y reversible.",19:"JavaScript: DOM NW.js y JSON externos compatibles en copia jugable. Java/libGDX: sustitución nativa GlyphLayout y Textra/TypingLabel con prioridad visible y memoria inmediata antes de presentar, sin copiar el juego. No modifica scripts, ASAR ni JAR."}
  return fmt.Sprintf("[%s] Motor %d · %s · %s. %s OPUS local, calidad JA y memoria por juego. F10 alterna el indicador y las estadísticas. Abre %s IA.exe.",cnCode(i),i+1,nombresIA[i],cnRevision(i),text[i],nombresIA[i])
 }
 func cnPreparar(game string,i int)error{
@@ -375,7 +395,9 @@ func cnDirect(game,side,path,receipt string,x entradaIA,pkg *packageReader,i int
  return nil
 }
 func cnInstala(game string,i int,pkg *packageReader)(string,error){
- if cnDetecta(game,i)==""{return "",fmt.Errorf("IA_PERFIL_NO_VALIDO")}
+ info:=cnDetecta(game,i)
+ if info==""{return "",fmt.Errorf("IA_PERFIL_NO_VALIDO")}
+ if i==17&&info==cnWolfAlternateNotice{return "",fmt.Errorf("IA_WOLF_PAQUETE_ALTERNATIVO_SIN_RECURSOS")}
  if i<17||i>19||!godotFile(game){return "",fmt.Errorf("IA_JUEGO_INVALIDO")}
  side:=cnSide(game,i);parent:=filepath.Dir(side)
  x:=entradaIA{Motor:nombresIA[i],Perfil:"lectura2",Aux:hash(lecturaIA),Huella:cnHuella(game),Juego:filepath.Base(game)}
@@ -444,6 +466,7 @@ func cnSelect(ui *iaUI){
  ui.nexasOutput="";ui.nexasFile="";ui.nexasLogText=cnDescription(ui.cnPage);iaSet(ui.nexasInput,p);defer iaRefreshNEXAS(ui)
  info:=cnDetecta(p,ui.cnPage)
  if info==""{iaNEXASLog(ui,"[IA_PERFIL_NO_RECONOCIDO] Se conserva el juego original. Revisa el motor y copia el diagnóstico.");if ui.cnPage==17{iaNEXASLog(ui,"[IA_WOLF_DETECCION] "+cnWolfRejectedDiagnostic(p))};iaSet(ui.nexasStatus,"No se reconoció un perfil compatible.");return}
+ if ui.cnPage==17&&info==cnWolfAlternateNotice{iaNEXASLog(ui,"[IA_WOLF_DETECTADO] "+info+" | juego="+filepath.Base(p));iaNEXASLog(ui,"[IA_WOLF_PAQUETE_ALTERNATIVO_SIN_RECURSOS] No se instaló ni duplicó el juego. Se necesitan mapas y eventos compatibles verificados.");iaSet(ui.nexasStatus,"Motor reconocido; recursos no compatibles.");return}
  ui.nexasFile=p;iaNEXASLog(ui,"["+cnCode(ui.cnPage)+"_DETECTADO] "+info+" | juego="+filepath.Base(p));iaSet(ui.nexasStatus,"Juego reconocido. Cierra el juego antes de instalar.")
 }
 func cnReport(ui *iaUI)string{

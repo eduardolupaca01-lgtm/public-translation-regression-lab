@@ -444,7 +444,7 @@ def regression429(d):
     key=('dialogue',old);bank.rejected.add(bad)
     fake=types.SimpleNamespace(slug='WOLF',wolf_keys={key,bad},wolf_all_static={bad},wolf_coverage_next=0,
         bank=bank,worker={'pending':0},docs={target:doc},ready={target:(1,0)},copy=folder,side=folder,
-        wolf_doc_misses={target:{'dialogue':2}},wolf_deferred=set(),s=types.SimpleNamespace(common={'revision':'nativo-v4.29'}))
+        wolf_doc_misses={target:{'dialogue':2}},wolf_deferred=set(),s=types.SimpleNamespace(common={'revision':'nativo-v4.30'}))
     Adapter.coverage(fake,True)
     report=(folder/'wolf-coverage-v1.json').read_text()
     assert fake.worker['pending']==0 and fake.worker['unresolved_keys']==1 and fake.worker['rejected_keys']==1 and fake.worker['static_pending']==1
@@ -452,6 +452,27 @@ def regression429(d):
     assert json.loads(report)['unclassified']=={'command:122:3:0':1}
     assert startup_mode('auto',100,0,0,38)=='static'
     bank.close()
+
+def regression430(d):
+    from wolf_archive import alternate_dx8, archives
+    from adaptadores import Adapter
+    import types
+    folder=Path(d).resolve()/'alternate_dx8'
+    data=folder/'Data';data.mkdir(parents=True)
+    h=bytearray(256);h[:4]=b'DX\x08\0';h[4:8]=(32).to_bytes(4,'little');h[8:16]=(64).to_bytes(8,'little');h[16:24]=(128).to_bytes(8,'little')
+    (data/'BasicData.data').write_bytes(h)
+    assert alternate_dx8(folder)=={}
+    (data/'MapData.data').write_bytes(b'DX\x08\0')
+    assert alternate_dx8(folder)=={}
+    (data/'MapData.data').write_bytes(h)
+    assert alternate_dx8(folder)=={'BasicData.data':'DX8','MapData.data':'DX8'}
+    assert archives(folder)==[]
+    fake=types.SimpleNamespace(slug='WOLF',home=folder,worker={})
+    Adapter.prepare(fake)
+    assert fake.worker['state']=='unsupported' and fake.worker['reason']=='WOLF_PAQUETE_ALTERNATIVO_SIN_RECURSOS'
+    assert sorted(p.name for p in folder.iterdir())==['Data']
+    assert (data/'BasicData.data').read_bytes()==h and (data/'MapData.data').read_bytes()==h
+    print('WOLF_DX8_ALTERNATE_METADATA_ONLY_OK')
 
 def deferred_tests(d):
     from adaptadores import Adapter
@@ -669,6 +690,6 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
+        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
     print('WOLF429_PICTURE_DIALOGUE_COVERAGE_DETECTION_OK')
 if __name__=='__main__':run()
