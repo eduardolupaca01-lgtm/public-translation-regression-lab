@@ -10,8 +10,9 @@ import time
 from pathlib import Path
 
 from wolf_inventory import ordinary
-from wolf_text import translation_role
-from wolf_translatorpp import read_dump
+from wolf_text import (translation_role, Resource, is_open_database, read_project,
+                       bind_open_database)
+from wolf_translatorpp import read_dump, parse
 from wolf_translation_list import safe_value
 
 REVISION = "export-v1"
@@ -33,6 +34,53 @@ def export_location(home):
     if len(found) > 1:
         return None, "ambiguous"
     return (found[0], "detected") if found else (None, "absent")
+
+
+# A small, synchronous fallback for open databases whose companion project
+# uses an unsupported schema format. Never inspect a large export on startup.
+MAX_SCHEMA_EXPORT = 8 << 20
+DATABASE_NAMES = frozenset(("DataBase.dat", "CDataBase.dat", "SysDatabase.dat"))
+
+
+def open_native_database(data, project, path, home, ascii_compat=False):
+    """Return the normal native Resource, or bind an existing open JSON schema.
+
+    Only the three known database resources may use this route. A valid
+    .project always wins. Neither the export nor the original file is written.
+    An unreadable native database is never reconstructed from exported text.
+    """
+    path=Path(path)
+    if path.name not in DATABASE_NAMES:
+        raise ValueError("DB_VERSION")
+    try:
+        # Do not classify a differently shaped map/event as a database.
+        if len(data)<11 or data[:6]!=b'\0W\0\0OL' or data[7:10]!=b'FM\0':
+            raise ValueError("DB_VERSION")
+        return Resource(data,project,ascii_compat)
+    except (ValueError, IndexError) as original:
+        if not is_open_database(data):raise original
+        if project is not None:
+            # A readable project plus a failed native parse means corrupt or
+            # unsupported native data; an export must not mask that failure.
+            try:
+                read_project(project,"utf8" if data[6]==85 else "cp932")
+            except (ValueError, IndexError):
+                pass
+            else:
+                raise original
+        folder,state=export_location(home)
+        if state!="detected":raise original
+        directory=folder/"db"
+        candidate=directory/path.with_suffix(".json").name
+        if not ordinary(directory) or not directory.is_dir() or not ordinary(candidate) or not candidate.is_file():
+            raise original
+        if not candidate.resolve().is_relative_to(folder.resolve()):raise ValueError("DB_EXPORT_RUTA")
+        with candidate.open("rb") as stream:
+            size=candidate.stat().st_size
+            if not 0<size<=MAX_SCHEMA_EXPORT:raise ValueError("DB_EXPORT_TAMANO")
+            raw=stream.read(MAX_SCHEMA_EXPORT+1)
+        if len(raw)!=size:raise ValueError("DB_EXPORT_CAMBIO")
+        return bind_open_database(data,parse(raw),ascii_compat)
 
 
 class ExportPrefetch:

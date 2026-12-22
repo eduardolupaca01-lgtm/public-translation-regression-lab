@@ -760,7 +760,7 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);translation_list_tests(d);translatorpp_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
+        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);translation_list_tests(d);translatorpp_tests(d);bound_native_database_tests(d);display_numeric_page_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
     print('WOLF432_DETECTION_BUDGET_STORAGE_COVERAGE_OK')
 def regression434(d):
     from wolf_bank import english_residual
@@ -1099,6 +1099,108 @@ def translatorpp_tests(d):
     assert aborted.worker['export_state']=='cancelled' and len(untouched)==1
     print('WOLF_SERVER_EXPORT_BACKGROUND_NEUTRAL_OK',flush=True)
 
+
+
+def bound_native_database_tests(d):
+    import copy
+    from wolf_text import bind_open_database
+    from wolf_export_runtime import open_native_database
+    from adaptadores import candidates
+    home=Path(d)/'bound-open-db'
+    basic=home/'Data'/'BasicData';basic.mkdir(parents=True)
+    exported=home/'dump'/'db';exported.mkdir(parents=True)
+    path=basic/'DataBase.dat'
+    json_path=exported/'DataBase.json'
+    fields=['表示メッセージ','Counter','内部ID']
+    source='Please open the door.'
+    export={'types':[{'name':'GeneralEv基本情報','fields':[{'name':f} for f in fields],
+                    'data':[{'data':[{'name':f,'value':v} for f,v in zip(fields,[source,-2,source])]}]}]}
+    enc=lambda value:st(value.encode('utf-8'))
+    # Numeric storage order is independent of string field order.
+    def fixture(fmt):
+        body=(u(1)+u(0xfffffffe)+u(120000 if fmt==196 else 0)+u(3)+
+              (enc('Native ID metadata') if fmt==196 else b'')+
+              u(2000)+u(1000)+u(2001)+u(1)+u(0xfffffffe)+enc(source)+enc(source)+bytes([fmt]))
+        header=b'\0W\0\0OLUFM\0'+bytes([fmt])
+        if fmt==196:
+            block=compress(body,store_size=False)
+            return header+u(len(body))+u(len(block))+block
+        return header+body
+    def reject(fn):
+        try:fn()
+        except ValueError:return
+        raise AssertionError('DB_EXPORT_MISMATCH_ACCEPTED')
+    for fmt in (194,196):
+        original=fixture(fmt)
+        path.write_bytes(original)
+        json_raw=json.dumps(export,ensure_ascii=False).encode('utf-8')
+        json_path.write_bytes(json_raw)
+        assert path in list(candidates(home,'WOLF')) # missing .project is supported
+        for unreadable_project in (None,b'unknown schema'):
+            doc=open_native_database(original,unreadable_project,path,home)
+            assert doc.export_schema_bound and len(doc.slots)==1
+            out,n,c=doc.build(lambda role,text:'Abre la puerta.')
+            reopened=doc.reopen(out)
+            assert (n,c)==(1,0) and doc.same_structure(reopened)
+            assert reopened.export_schema_bound and reopened.slots[0][3]=='Abre la puerta.'
+            assert reopened.body.count(source.encode())==1 # internal ID stays identical
+            assert path.read_bytes()==original and json_path.read_bytes()==json_raw
+        for kind in ('string','numeric','boolean','field','rows','types'):
+            wrong=copy.deepcopy(export)
+            table=wrong['types'][0]
+            values=table['data'][0]['data']
+            if kind=='string':values[2]['value']='Changed internal key'
+            elif kind=='numeric':values[1]['value']=-3
+            elif kind=='boolean':values[1]['value']=True
+            elif kind=='field':values[0]['name']='Different field'
+            elif kind=='rows':table['data'].append(table['data'][0])
+            elif kind=='types':wrong['types'].append(table)
+            reject(lambda:bind_open_database(original,wrong))
+        reject(lambda:bind_open_database(original[:-1],export))
+        reject(lambda:bind_open_database(b'UNKNOWN'+original[7:],export))
+        # Even a perfect export cannot produce a replacement for an
+        # unreadable native container.
+        reject(lambda:open_native_database(b'UNKNOWN'+original[7:],None,path,home))
+    # A readable original project wins; the fallback cannot override its schema.
+    native,schema=database()
+    assert not open_native_database(native,schema,path,home).export_schema_bound
+    reject(lambda:open_native_database(native[:-1],schema,path,home))
+    # Exercise Servidor's actual WOLF indexing and atomic private-copy writer,
+    # rather than only calling the low-level proof function.
+    import types,threading
+    from adaptadores import Adapter
+    side=Path(d)/'bound-private';side.mkdir()
+    target=side/'juego'/'Data'/'BasicData'/'DataBase.dat';target.parent.mkdir(parents=True)
+    original=fixture(194);path.write_bytes(original);target.write_bytes(original)
+    session=types.SimpleNamespace(slug='WOLF',worker={},live={},opus=collections.defaultdict(int),
+                                  common={'revision':'neutral'},done=threading.Event())
+    ad=Adapter(session,home/'Game.exe',side,'test-open-db',side/'exchange')
+    ad.bank=WolfBank(home,side,'test-open-db',session.opus)
+    ad.bank.known[('dialogue',source)]='Abre la puerta.'
+    ad.index()
+    assert ad.worker['database_export_bound']==1 and ad.worker['database_files']==1
+    assert ad.live['resource_replacements']==1 and ad.worker['disk_verified_resources']==1
+    assert path.read_bytes()==original and target.read_bytes()!=original
+    assert ad.docs[target].same_structure(ad.docs[target].reopen(target.read_bytes()))
+    ad.bank.db.close()
+    # Wrong roots or an ambiguous export are not guessed.
+    (home/'DataTL').mkdir()
+    shutil.copytree(home/'dump',home/'DataTL'/'dump')
+    reject(lambda:open_native_database(fixture(194),None,path,home))
+    print('WOLF_NATIVE_DB_EXPORT_EXACT_BIND_AND_READBACK_OK',flush=True)
+
+
+def display_numeric_page_tests(d):
+    bank=WolfBank(d,d,'numeric-neutral',collections.defaultdict(int))
+    bank.known[('dialogue','Please check this.')]='Revisa esto.'
+    for label,localized in (('値','Valor'),('x','x')):
+        for number in ('10','+5','-3'):
+            source='Please check this.\n'+label+' = '+number
+            expected='Revisa esto.\n'+localized+' = '+number
+            assert bank.lookup('dialogue',source)==expected
+    assert bank.lookup('dialogue','Please check this.\npath = assets/file')=='Please check this.\npath = assets/file'
+    bank.db.close()
+    print('WOLF_NUMERIC_DISPLAY_PAGE_PRESERVES_OPERANDS_OK',flush=True)
 
 def isolated_test_run():
     # Each regression process gets its own recovery vault. On Windows,

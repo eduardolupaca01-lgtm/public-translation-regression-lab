@@ -391,9 +391,36 @@ def database_role(table,field,row=None):
     if table in ('技能','アイテム','武器','防具','戦闘コマンド') and re.fullmatch(r'(?:説明文|武器の説明|防具の説明|コマンドの説明文)(?:\[2行まで可\])?',field):
         return 'dialogue'
     return None
-def database(body,project,codec,fmt,review):
-    r=Reader(body);schema=read_project(project,codec);n=r.count(2000)
+class _BoundDatabaseSchema:
+    """Internal schema from a fully matched open native database and its export."""
+    def __init__(self,tables):
+        self.tables=tuple((name,tuple(fields)) for name,fields in tables)
+
+def is_open_database(data):
+    return (len(data)>=11 and data[:6]==b'\0W\0\0OL' and data[6] in (0,85)
+            and data[7:10]==b'FM\0' and data[10] in (193,194,196))
+
+def database_payload(data,strict=True):
+    # Retain the pre-existing parser contract for an ordinary native project;
+    # the export fallback additionally requires a known encoding marker.
+    require(len(data)>=11 and data[:6]==b'\0W\0\0OL' and
+            data[7:10]==b'FM\0' and data[10] in (193,194,196)
+            and (not strict or is_open_database(data)),'DB_VERSION')
+    codec='utf8' if data[6]==85 else 'cp932'
+    fmt=data[10]
+    compressed=fmt==196
+    if compressed:
+        require(len(data)>=19 and int.from_bytes(data[15:19],'little')+19==len(data),'DB_TAMAÑO')
+        body=unpack(data[19:],int.from_bytes(data[11:15],'little'))
+    else:body=data[11:]
+    return codec,fmt,data[:11],compressed,body
+
+def database(body,project,codec,fmt,review,evidence=None):
+    r=Reader(body)
+    schema=project.tables if isinstance(project,_BoundDatabaseSchema) else read_project(project,codec)
+    n=r.count(2000)
     require(n==len(schema),'DB_SCHEMA');counts=collections.Counter(database=1,tables=n)
+    if evidence is not None:require(len(evidence)==n,'DB_EXPORT_TABLAS')
     for table_idx,(table,fields) in enumerate(schema):
         require(r.u()==0xfffffffe,'DB_TIPO');id_mode=r.u()
         fields_count=r.count(512)
@@ -401,23 +428,82 @@ def database(body,project,codec,fmt,review):
         # field indices. The string stays byte-identical; EOF is validated.
         if fmt==196 and id_mode==120000:r.string().decode(codec)
         ids=[r.u() for _ in range(fields_count)]
-        require(len(ids)==len(fields) or (not ids and fields==['']),'DB_CAMPOS')
+        require(len(ids)==len(fields) or (not ids and tuple(fields)==('',)),'DB_CAMPOS')
         ss=[i for i,v in enumerate(ids) if v//1000==2];ii=[i for i,v in enumerate(ids) if v//1000==1]
         require(len(ss)+len(ii)==len(ids) and all([ids[i]%1000 for i in slots]==list(range(len(slots))) for slots in (ss,ii)),'DB_INDICES')
-        for row in range(r.count(200000)):
-            r.take(len(ii)*4)
+        rows=r.count(200000)
+        duplicate_fields={v for v,n in collections.Counter(fields).items() if n>1} if isinstance(project,_BoundDatabaseSchema) else set()
+        if evidence is not None:
+            exported=evidence[table_idx]
+            require(len(exported)==rows,'DB_EXPORT_FILAS')
+        for row in range(rows):
+            if evidence is None:r.take(len(ii)*4)
+            else:
+                record=exported[row]
+                require(isinstance(record,dict) and isinstance(record.get('data'),list),'DB_EXPORT_FILA')
+                cells=record['data']
+                require(len(cells)==len(ids),'DB_EXPORT_CAMPOS')
+                for i,cell in enumerate(cells):
+                    require(isinstance(cell,dict) and cell.get('name')==fields[i] and 'value' in cell,'DB_EXPORT_CELDA')
+                for i in ii:
+                    value=cells[i]['value'];native=r.u()
+                    require(type(value) is int and -(1<<31)<=value<1<<32 and native==(value&0xffffffff),'DB_EXPORT_NUMERO')
             for i in ss:
-                start=r.p;raw=r.string();source=raw.decode(codec);role=database_role(table,fields[i],row)
+                start=r.p;raw=r.string();source=raw.decode(codec)
+                if evidence is not None:
+                    value=cells[i]['value']
+                    require(isinstance(value,str) and source==value,'DB_EXPORT_TEXTO')
+                if review is None:continue
+                field=fields[i]
+                role=database_role(table,field,row)
+                # Export-only labels must be explicitly scoped to their table.
+                # Generic description fields and duplicate names are not safe
+                # evidence of a presentation role without the original project.
+                if isinstance(project,_BoundDatabaseSchema) and (
+                        unicodedata.normalize('NFKC',field).strip() in
+                        ('説明','アイテム説明','スキル説明','解説','Description','Help Text')
+                        or field in duplicate_fields):
+                    role=None
                 inventory_field(review,start,raw,codec)
                 if role:
                     counts[role]+=1;review.append((start,r.p,role,source))
                     if table=='【Txt13】イベント会話' and 90<=row<=150 and fields[i]=='英語':review.priority.add(start)
                 else:audit_field(review,start,('database',table_idx,i,0),raw,codec)
     r.expect(bytes([fmt]));require(r.p==len(body),'DB_COLA');return counts
+
+def bind_open_database(data,export,ascii_compat=False):
+    """Recover presentation column names only, never recreate a database.
+
+    The original native container must be readable. Every field index,
+    row count, numeric operand and string value has to agree with the export
+    before accepting a schema. The normal native writer preserves the original
+    layout/IDs and verifies readback. No protected/unknown format is accepted.
+    """
+    codec,fmt,_,_,body=database_payload(data)
+    require(isinstance(export,dict) and isinstance(export.get('types'),list),'DB_EXPORT_ESQUEMA')
+    types=export['types']
+    require(len(types)<=2000,'DB_EXPORT_LIMITE')
+    schema=[];evidence=[];cells_total=0
+    def valid_name(value):return isinstance(value,str) and len(value)<=4096 and '\0' not in value
+    for table in types:
+        require(isinstance(table,dict) and valid_name(table.get('name')) and
+                isinstance(table.get('fields'),list) and isinstance(table.get('data'),list),'DB_EXPORT_TABLA')
+        fields=table['fields'];rows=table['data']
+        require(len(fields)<=512 and len(rows)<=200000,'DB_EXPORT_LIMITE')
+        require(all(isinstance(f,dict) and valid_name(f.get('name')) for f in fields),'DB_EXPORT_ESQUEMA')
+        # Bound both CPU use and allocations even for a compact/malformed JSON.
+        cells_total+=max(1,len(fields))*len(rows)
+        require(cells_total<=250000,'DB_EXPORT_LIMITE')
+        schema.append((table['name'],[f['name'] for f in fields]));evidence.append(rows)
+    proof=_BoundDatabaseSchema(schema)
+    database(body,proof,codec,fmt,None,evidence)
+    return Resource(data,proof,ascii_compat)
+
 class Resource:
     """Offsets accepted only after full schema/EOF validation."""
     def __init__(self,data,project=None,ascii_compat=False,character_message=False,center_choices=False,variable_dialogue=False,scene_profile=None):
         self.source=data;self.project=project;self.ascii_compat=ascii_compat;self.character_message=character_message
+        self.export_schema_bound=isinstance(project,_BoundDatabaseSchema)
         self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.slots=Slots(character_message,center_choices,variable_dialogue);self.slots.opening_events=(73,72) if __import__('hashlib').sha256(data).hexdigest()=='57dabd0b7e09faa663510cf4f30e55e606f4f6da2f537a0710faacc241f3d54d' else ();self.fit_skipped=0;self.misses=collections.Counter();self.layout_applied=0
         # Match the fully inspected common-event resource, not executable hashes
         # shared by different games. Reopen carries this validated contract.
@@ -427,14 +513,9 @@ class Resource:
         common=data[:6]==b'\0W\0\0OL'
         db=common and data[7:10]==b'FM\0'
         if db:
-            require(project is not None and data[10] in (193,194,196),'DB_VERSION')
-            self.codec='utf8' if data[6]==85 else 'cp932'
-            n=11 if data[10]==196 else 0
-            if n:require(int.from_bytes(data[15:19],'little')+19==len(data),'DB_TAMAÑO')
-            self.prefix=data[:n] if n else data[:11]
-            self.compressed=bool(n)
-            self.body=unpack(data[19:],int.from_bytes(data[11:15],'little')) if n else data[11:]
-            self.counts=database(self.body,project,self.codec,data[10],self.slots)
+            require(project is not None,'DB_VERSION')
+            self.codec,fmt,self.prefix,self.compressed,self.body=database_payload(data,strict=self.export_schema_bound)
+            self.counts=database(self.body,project,self.codec,fmt,self.slots)
         else:
             self.counts=(common_events if common else map_events)(data,self.slots)
             self.codec='utf-8' if data[6 if common else 16]==85 else 'cp932'

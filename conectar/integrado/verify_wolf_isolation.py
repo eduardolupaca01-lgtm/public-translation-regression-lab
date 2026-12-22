@@ -10,7 +10,7 @@ PREFIX = "conectar/integrado/"
 # Reviewed WOLF-only changes in shared host code; exact Git blob hashes
 # make any future unreviewed change to these files fail the build.
 SHARED = {
-    "adaptadores.py": "20a6c41c06ba5682a4e3a63d050789cc3513d6a5",
+    "adaptadores.py": "8a42658252d8040bcf9c4340ad4093e3c0ae0eef",
     "lanzador.go": "4bc0b4d71a66cbdc926903ad3f91851ff0a0aef7",
     "lectura.py": "2602940ca43878ba75d0aa06e1022e12efaf55f2",
     "panel_windows.go": "4cb91ab503497d4b1bef12747f75fd5253b653ef",

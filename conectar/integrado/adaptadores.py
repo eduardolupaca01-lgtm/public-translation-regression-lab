@@ -69,7 +69,7 @@ def candidates(folder,slug):
         yield folder/'Data/BasicData/CommonEvent.dat'
         for name in ('DataBase.dat','CDataBase.dat','SysDatabase.dat'):
             p=folder/'Data/BasicData'/name
-            if p.with_suffix('.project').is_file():yield p
+            if p.is_file():yield p
         d=folder/'Data/MapData'
         if d.is_dir() and safe(d):yield from sorted(d.glob('*.mps'))[:2048]
     if slug=='JavaScript':
@@ -336,19 +336,28 @@ class Adapter:
                     self.worker['external_catalog_slots']=self.worker.get('external_catalog_slots',0)+len(doc.slots)
                 elif self.slug=='WOLF':
                     project=None
-                    if path.suffix.lower()=='.dat' and path.name.lower()!='commonevent.dat':
+                    is_database=path.suffix.lower()=='.dat' and path.name.lower()!='commonevent.dat'
+                    if is_database:
                         schema=path.with_suffix('.project')
-                        if not safe(schema) or schema.stat().st_size>16<<20:raise ValueError('DB_SCHEMA')
-                        project=schema.read_bytes()
-                    resource_sha=hashlib.sha256(data).hexdigest()
-                    character_message=resource_sha=='7987d5d4aa99ef6a8ee69d215f5a8879a9a88dc5901db755d34d4844d98bfad1'
-                    center_choices=resource_sha=='cb05e74726ac77ed951230d2d9db72890248ec121bcfbea3a843c7297e61dcd2'
-                    variable_dialogue=resource_sha=='a8e06424af3238cf57a3e69b3ac09d2e1dedc449784fa5fea5373f61900b66f6'
-                    doc=Resource(data,project,self.wolf_ascii,character_message,center_choices,variable_dialogue)
+                        try:schema.lstat()
+                        except FileNotFoundError:pass
+                        else:
+                            if not safe(schema) or not schema.is_file() or schema.stat().st_size>16<<20:raise ValueError('DB_SCHEMA')
+                            project=schema.read_bytes()
+                        from wolf_export_runtime import open_native_database
+                        doc=open_native_database(data,project,path,self.home,self.wolf_ascii)
+                        if getattr(doc,'export_schema_bound',False):
+                            self.worker['database_export_bound']=self.worker.get('database_export_bound',0)+1
+                    else:
+                        resource_sha=hashlib.sha256(data).hexdigest()
+                        character_message=resource_sha=='7987d5d4aa99ef6a8ee69d215f5a8879a9a88dc5901db755d34d4844d98bfad1'
+                        center_choices=resource_sha=='cb05e74726ac77ed951230d2d9db72890248ec121bcfbea3a843c7297e61dcd2'
+                        variable_dialogue=resource_sha=='a8e06424af3238cf57a3e69b3ac09d2e1dedc449784fa5fea5373f61900b66f6'
+                        doc=Resource(data,None,self.wolf_ascii,character_message,center_choices,variable_dialogue)
                     self.worker['variable_dialogues']=self.worker.get('variable_dialogues',0)+doc.counts['variable_dialogue']
                     self.worker['variable_choices']=self.worker.get('variable_choices',0)+doc.counts['variable_choice']
                     if doc.compressed:self.worker['compressed_maps']+=1
-                    self.worker['database_files']=self.worker.get('database_files',0)+int(project is not None)
+                    self.worker['database_files']=self.worker.get('database_files',0)+int(is_database)
                     self.worker['picture_texts']=self.worker.get('picture_texts',0)+doc.counts['picture']
                     self.worker['image_text_assets']=self.worker.get('image_text_assets',0)+doc.counts['image_text_assets']
                 elif path.suffix.lower()=='.json':doc=Locale(data)

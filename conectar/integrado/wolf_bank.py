@@ -19,7 +19,7 @@ LABELS={
  'you have nothing.':'No tienes nada.','no label':'Sin etiqueta',
  'escape success chance':'Prob. de huida','go for delivery':'Ir a entrega','stop':'Parar','to destination':'A destino',
  'food:':'Comida:','lord points:':'Puntos:',
- 'info':'Info','renovate':'Renovar','go out':'Salir','view events':'Eventos','sleep':'Dormir',
+ '値':'Valor','info':'Info','renovate':'Renovar','go out':'Salir','view events':'Eventos','sleep':'Dormir',
  'bulletin board':'Tablón','reservations':'Reservas','facilities':'Instalaciones','my room':'Mi cuarto','late night':'Madrugada',
 }
 # A standalone speaker line followed by quoted speech is not dialogue.
@@ -29,6 +29,9 @@ AT_ACTOR=re.compile(r"^[＠@]([A-Za-zÀ-ÿぁ-ヿ一-鿿 ・.'’-]{1,35})(?:\r\
 NARRATION=re.compile(r'^[>＞]+[ \t]*')
 HONORIFIC=re.compile(r'-(?:kun|chan|san|sama|sensei|senpai)[.!?,…]*\Z',re.I)
 BREAKS=re.compile(r'(\r\n|\r|\n)')
+# Standalone numeric labels in multi-line native display pages. The number,
+# operator, sign and spacing are not passed to MT. A variable name is kept.
+DISPLAY_ASSIGNMENT=re.compile(r'(?P<label>値|[A-Za-z])(?P<suffix>[ \t]+=[ \t]+[+-]?[0-9]{1,9})\Z')
 # Structurally selected display slots are already proven to be text. The
 # shared filter treats natural phrases like "let your friend" as JavaScript.
 # Keep all path/control/punctuation checks, but not bare English keywords.
@@ -57,6 +60,13 @@ def parts(text,names=()):
             if j%2 or not line.strip():yield False,line;continue
             if line!=line.lstrip():yield False,line[:len(line)-len(line.lstrip())]
             visible=line.strip()
+            numeric=DISPLAY_ASSIGNMENT.fullmatch(visible) if BREAKS.search(text) else None
+            if numeric:
+                label=numeric['label']
+                yield label=='値',label
+                yield False,numeric['suffix']
+                if line!=line.rstrip():yield False,line[len(line.rstrip()):]
+                continue
             # A leading narration glyph is presentation, not a script expression.
             marker=NARRATION.match(visible)
             if marker and len(visible)>marker.end()+2:
@@ -341,7 +351,7 @@ class WolfBank(Bank):
         return list(dict.fromkeys(k for k in groups[0]+old if k[1].strip() not in LANGUAGE_IDS))
     def prior(self,role,text):
         if text.strip() in LANGUAGE_IDS:return text
-        if role=='choice' and text.casefold() in LABELS:
+        if (role=='choice' or role=='dialogue' and text=='値') and text.casefold() in LABELS:
             k=role,text
             if k not in self.known:
                 value=LABELS[text.casefold()]
