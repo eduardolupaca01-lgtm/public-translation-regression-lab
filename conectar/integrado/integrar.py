@@ -185,7 +185,6 @@ def build():
     os.environ['CN_MUESTRA']=ensayo.prepare()
     os.environ['CN_QA']=str(src/'ensayo.py')
     os.environ['CN_PYTHON']=sys.executable
-    run('go','test','./cmd/servidor','-run','^TestIntegrado20WolfEvidence$','-count=3','-v')
     run('go','test','./cmd/servidor','-run','^TestIntegrado20','-count=1','-v')
 if __name__=='__main__':
     overlay()

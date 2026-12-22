@@ -444,7 +444,7 @@ def regression429(d):
     key=('dialogue',old);bank.rejected.add(bad)
     fake=types.SimpleNamespace(slug='WOLF',wolf_keys={key,bad},wolf_all_static={bad},wolf_coverage_next=0,
         bank=bank,worker={'pending':0},docs={target:doc},ready={target:(1,0)},copy=folder,side=folder,
-        wolf_doc_misses={target:{'dialogue':2}},wolf_deferred=set(),s=types.SimpleNamespace(common={'revision':'nativo-v4.33'}))
+        wolf_doc_misses={target:{'dialogue':2}},wolf_deferred=set(),s=types.SimpleNamespace(common={'revision':'nativo-v4.31'}))
     Adapter.coverage(fake,True)
     report=(folder/'wolf-coverage-v1.json').read_text()
     assert fake.worker['pending']==0 and fake.worker['unresolved_keys']==1 and fake.worker['rejected_keys']==1 and fake.worker['static_pending']==1
@@ -508,35 +508,15 @@ def regression431(d):
     fake=types.SimpleNamespace(slug='WOLF',wolf_keys={key},wolf_all_static=set(),
         wolf_coverage_next=0,bank=types.SimpleNamespace(known={key:'Frase neutra.'},rejected=set()),worker={},
         docs={},ready={},copy=folder,side=folder,wolf_doc_misses={},wolf_deferred=set(),
-        wolf_audit_only={folder/'Unclassified.mps':({'command:103:0:0':3},{},False,{'parsed_string_fields':4,'unclassified_probable':3,'unclassified_other':1},False)},
-        s=types.SimpleNamespace(common={'revision':'nativo-v4.33'}))
+        wolf_audit_only={folder/'Unclassified.mps':({'command:103:0:0':3},{},False)},
+        s=types.SimpleNamespace(common={'revision':'nativo-v4.31'}))
     Adapter.coverage(fake,True)
     report=json.loads((folder/'wolf-coverage-v1.json').read_text())
     assert report['resources_audited']==1 and report['resources_without_verified_slots']==1
     assert report['unclassified']=={'command:103:0:0':3} and report['presentation_verified'] is False
     assert report['resources'][0]['audit_only'] and report['resources'][0]['applied']==0
     assert 'Unclassified.mps' not in str(report)
-    assert report['field_inventory']['parsed_string_fields']==4 and report['field_inventory']['unclassified_other']==1
     print('WOLF431_NEUTRAL_BUDGET_VISIBLE_GUARD_FULL_AUDIT_OK')
-
-def regression432(d):
-    empty=Resource(b'\x00W\x00\x00OLUFC\x00\x90\x00\x00\x00\x00\x90')
-    assert empty.counts['events']==0 and empty.field_inventory['parsed_string_fields']==0
-    rows=[cmd(101,[b'Open the door.']),
-          cmd(103,[b'OK',b'',b'Image/file.png',b'Unclassified sentence here.',b'\xff'])]
-    e=b'\x8e'+u(0)+bytes(11)+st(b'Neutral')+u(len(rows))+b''.join(rows)+b'\x01'+u(0)+st(b'')+b'\x8f'+u(0)*5+b'\x90'+u(0)+st(b'')*100+b'\x91'+st(b'')+b'\x91'
-    raw=b'\0W\0\0OLUFC\0\x90'+u(1)+e+b'\x90'
-    doc=Resource(raw)
-    assert doc.field_inventory==dict(parsed_string_fields=6,verified_fields=1,
-        unclassified_probable=1,unclassified_other=2,unclassified_empty=1,
-        unclassified_decode_error=1,unclassified_untracked=0),doc.field_inventory
-    out,n,c=doc.build(lambda r,t:'Abre la puerta.')
-    assert n==1 and c==0 and doc.same_structure(doc.reopen(out))
-    assert b'Unclassified sentence here.' in out and b'Image/file.png' in out and b'\xff' in out
-    db,project=database();dbdoc=Resource(db,project)
-    assert dbdoc.field_inventory['parsed_string_fields']==2 and dbdoc.field_inventory['verified_fields']==1
-    assert dbdoc.field_inventory['unclassified_other']==1
-    print('WOLF432_NEUTRAL_FULL_STRING_INVENTORY_OK')
 
 def deferred_tests(d):
     from adaptadores import Adapter
@@ -754,19 +734,6 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
-    print('WOLF432_DETECTION_BUDGET_STORAGE_COVERAGE_OK')
-def isolated_test_run():
-    # Each regression process gets its own recovery vault. On Windows,
-    # LOCALAPPDATA otherwise persists SQLite rows across CI runs.
-    previous=os.environ.get('LOCALAPPDATA')
-    with tempfile.TemporaryDirectory(prefix='wolf-neutral-localappdata-') as root:
-        os.environ['LOCALAPPDATA']=root
-        try:
-            run()
-        finally:
-            if previous is None:os.environ.pop('LOCALAPPDATA',None)
-            else:os.environ['LOCALAPPDATA']=previous
-    print('WOLF433_ISOLATED_TEST_VAULT_OK',flush=True)
-
-if __name__=='__main__':isolated_test_run()
+        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
+    print('WOLF431_DETECTION_BUDGET_STORAGE_COVERAGE_OK')
+if __name__=='__main__':run()

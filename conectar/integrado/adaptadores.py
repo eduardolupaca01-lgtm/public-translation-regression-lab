@@ -352,7 +352,7 @@ class Adapter:
                 self.worker['files']+=1
                 if not doc.slots and not (self.slug=='WOLF' and (getattr(doc.slots,'layout',{}) or getattr(doc.slots,'calls',{}))):
                     if self.slug=='WOLF':
-                        self.wolf_audit_only[self.copy/path.relative_to(root)]=(dict(getattr(doc,'audit',{})),dict(getattr(doc,'references',{})),bool(getattr(doc.slots,'audit_limited',False)),dict(getattr(doc,'field_inventory',{})),bool(getattr(doc,'inventory_limited',False)))
+                        self.wolf_audit_only[self.copy/path.relative_to(root)]=(dict(getattr(doc,'audit',{})),dict(getattr(doc,'references',{})),bool(getattr(doc.slots,'audit_limited',False)))
                     continue
                 target=self.copy/path.relative_to(root)
                 if not target.resolve().is_relative_to(self.copy) or not safe(target):raise ValueError('DESTINO')
@@ -434,9 +434,9 @@ class Adapter:
                            unresolved_keys=len(missing),rejected_keys=rejected_now,
                            static_pending=len(self.wolf_all_static & missing))
         if not force:return
-        audit=Counter();refs=Counter();inventory=Counter();resources=[]
+        audit=Counter();refs=Counter();resources=[]
         for target,doc in self.docs.items():
-            a=getattr(doc,'audit',{});r=getattr(doc,'references',{});fields=dict(getattr(doc,'field_inventory',{}));inventory.update(fields)
+            a=getattr(doc,'audit',{});r=getattr(doc,'references',{})
             audit.update(a);refs.update(r)
             n,c=self.ready.get(target,(0,0))
             resources.append(dict(path_id=hashlib.sha256(target.relative_to(self.copy).as_posix().encode()).hexdigest()[:16],
@@ -444,27 +444,20 @@ class Adapter:
                                   slots=len(doc.slots),applied=n,choices=c,unmodified=self.wolf_doc_misses.get(target,{}),
                                   unclassified=dict(Counter(a).most_common(24)),refs=dict(r),
                                   scan_limited=getattr(doc.slots,'audit_limited',False),deferred=target in self.wolf_deferred,
-                                  lookup_reasons=getattr(self,'wolf_doc_lookup',{}).get(target,{}),audit_only=False,
-                                  field_inventory=fields,inventory_limited=getattr(doc,'inventory_limited',False)))
-        for target,(a,r,limited,fields,inventory_limited) in getattr(self,'wolf_audit_only',{}).items():
-            audit.update(a);refs.update(r);inventory.update(fields)
+                                  lookup_reasons=getattr(self,'wolf_doc_lookup',{}).get(target,{}),audit_only=False))
+        for target,(a,r,limited) in getattr(self,'wolf_audit_only',{}).items():
+            audit.update(a);refs.update(r)
             resources.append(dict(path_id=hashlib.sha256(target.relative_to(self.copy).as_posix().encode()).hexdigest()[:16],
                                   kind='map' if target.suffix.lower()=='.mps' else 'resource',slots=0,applied=0,choices=0,
                                   unmodified={},unclassified=dict(Counter(a).most_common(24)),refs=r,scan_limited=limited,
-                                  deferred=False,lookup_reasons={},audit_only=True,field_inventory=fields,inventory_limited=inventory_limited))
-        limited_resources=sum(bool(r['inventory_limited']) for r in resources)
-        self.worker.update(field_inventory=dict(inventory),inventory_limited_resources=limited_resources,
-                           parsed_resource_gap=max(0,self.worker.get('files',len(resources))-len(resources)),
-                           unclassified_text_fields=sum(audit.values()),display_references=dict(refs),
+                                  deferred=False,lookup_reasons={},audit_only=True))
+        self.worker.update(unclassified_text_fields=sum(audit.values()),display_references=dict(refs),
                            coverage_report='wolf-coverage-v1.json',coverage_resources=len(resources),coverage_audit_only=len(getattr(self,'wolf_audit_only',{})),presentation_verified=False)
-        report=dict(schema='ia-wolf-coverage-v1',revision=self.s.common['revision'] if hasattr(self.s,'common') else 'nativo-v4.33',
+        report=dict(schema='ia-wolf-coverage-v1',revision=self.s.common['revision'] if hasattr(self.s,'common') else 'nativo-v4.31',
                     content_sha=self.worker.get('content_sha',''),candidate_keys=len(self.wolf_keys),
                     resolved_keys=len(self.wolf_keys)-len(missing),unresolved_keys=len(missing),rejected_keys=rejected_now,
                     static_pending=self.worker['static_pending'],unclassified=dict(audit.most_common(80)),
-                    display_references=dict(refs),resources=resources,presentation_verified=False,resources_audited=len(resources),resources_without_verified_slots=len(getattr(self,'wolf_audit_only',{})),
-                    field_inventory=dict(inventory),inventory_scope='parsed command string arguments and database row string fields; excludes metadata, catalogs, images, runtime-generated text and unparsed resources',
-                    inventory_limited_resources=limited_resources,parsed_resource_gap=self.worker['parsed_resource_gap'],
-                    skipped_resources=self.worker.get('skipped',0),skip_reasons=self.worker.get('skip_reasons',{}))
+                    display_references=dict(refs),resources=resources,presentation_verified=False,resources_audited=len(resources),resources_without_verified_slots=len(getattr(self,'wolf_audit_only',{})))
         try:atom(self.side/'wolf-coverage-v1.json',json.dumps(report,ensure_ascii=True,separators=(',',':')).encode())
         except (OSError,ValueError):self.worker['coverage_report']='unavailable'
 
