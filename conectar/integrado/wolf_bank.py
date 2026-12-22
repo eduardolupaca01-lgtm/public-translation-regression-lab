@@ -1,7 +1,7 @@
 """WOLF presentation and local OPUS; no changes to logic or game process."""
 import re,json,collections
 from memoria import Bank,plain,SPEAKER,BAD,literal
-from wolf_text import ESCAPE,LANGUAGE_IDS
+from wolf_text import ESCAPE,LANGUAGE_IDS,visible_payload
 from calidad_ja import JP,reflow_context,context_parts,join_visible,quality_reason,numeric_signature
 
 LABELS={
@@ -304,6 +304,7 @@ class WolfBank(Bank):
         def valid(value):
             return (value and value!=text and ESCAPE.findall(value)==ESCAPE.findall(text) and
                     (not actor or value.startswith(actor)) and
+                    (not visible_payload(text[len(actor):]) or visible_payload(value[len(actor):])) and
                     not lost_names(text,value,self.names) and
                     len(value)<=max(35,int(len(text)*(4 if JP.search(text) else 2))+5))
         plans=[list(units(text,role,self.names))]

@@ -1,6 +1,6 @@
 """Verified loose multilingual WOLF catalogs; only visible text spans change."""
-import collections,csv,io,re,codecs
-from wolf_text import ESCAPE,compatible,require,display_encoding
+import collections,csv,io,re,codecs,unicodedata
+from wolf_text import ESCAPE,compatible,require,display_encoding,visible_payload
 
 TAG=re.compile(r'<<#([A-Za-z0-9][A-Za-z0-9_-]{0,80})>>|<</#>>')
 LINES=re.compile(r'[^\r\n]*(?:\r\n|\r|\n|$)')
@@ -148,6 +148,10 @@ class ExternalCatalog:
                 try:dst,normal=display_encoding(dst,self.codec)
                 except UnicodeEncodeError:self.misses['encoding']+=1;blocked=True;continue
                 self.encoding_normalized+=normal
+                if visible_payload(src) and not visible_payload(dst):
+                    self.misses['invisible_result']+=1;blocked=True;continue
+                if any(unicodedata.category(c)=='Cc' for c in ESCAPE.sub('',dst)):
+                    self.misses['invalid_display_control']+=1;blocked=True;continue
                 if (self.kind=='scene_script' and SCENE_CONTROL.match(dst.strip())) or ESCAPE.findall(src)!=ESCAPE.findall(dst) or '\0' in dst or re.search(r'<<#|<</#>>',dst) or dst.lstrip().startswith(('/', '@','---')) or not dst.strip() or '\r' in dst or '\n' in dst:
                     self.misses['control']+=1;blocked=True;continue
                 if self.kind=='restaurant' and (self.body[a:b].startswith('"') or any(c in dst for c in ',"')):dst='"'+dst.replace('"','""')+'"'

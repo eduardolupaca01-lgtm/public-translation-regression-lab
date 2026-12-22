@@ -57,7 +57,7 @@ class PreparationWindow:
                     mode=w.get('startup_policy','auto')
                     gui.EnableWindow(button,not self.session.preparation_early.is_set())
                     gui.EnableWindow(full,mode!='full' and not self.session.preparation_early.is_set())
-                    last='Priorizando el inicio (hasta 15 segundos de traducción).' if mode=='opening' else 'Preparando bases antes de abrir (hasta 120 s).' if mode=='static' else 'Preparando todos los textos; puedes jugar antes.' if mode=='full' else 'Abrirá con los textos preparados; los demás quedarán en memoria.' if mode in ('30s','manual-early','cached') or self.session.preparation_early.is_set() else 'Preparando recursos antes de abrir.'
+                    last='Priorizando el inicio (hasta 15 segundos de traducción).' if mode=='opening' else 'Priorizando bases (hasta 15 s de traducción).' if mode=='static' else 'Preparando todos los textos; puedes jugar antes.' if mode=='full' else 'Abrirá con los textos preparados; los demás quedarán en memoria.' if mode in ('30s','manual-early','cached') or self.session.preparation_early.is_set() else 'Preparando recursos antes de abrir.'
                     msg=f"OPUS y memoria: {o.get('translated',0)+o.get('cached',0)} textos\r\nEn cola: {w.get('pending',0)} · sin resultado: {w.get('unresolved_keys',w.get('pending',0))}\r\n{last}\r\nNo pulses nuevamente el lanzador."
                 else:msg='Comprobando la copia privada y leyendo los textos.\r\nNo pulses nuevamente el lanzador.'
                 gui.SetWindowText(label,msg)

@@ -11,6 +11,15 @@ EXCLUDED={'basicdata.wolf','mapdata.wolf','data.wolf','evtext.wolf','addlanguage
 MEDIA={'.png','.jpg','.jpeg','.bmp','.webp','.ogg','.wav','.mp3','.flac','.mid','.ico'}
 SAVE_DIRS={'save','saves','savedata','savefile','savefiles'}
 
+def storage_mode(side):
+    """Explicit compact / keep switch; never share writable assets via links."""
+    f=side/'wolf-storage.txt'
+    try:
+        if not f.exists() and not f.is_symlink():return 'keep'
+        if not ordinary(f) or not f.is_file() or f.stat().st_size>=64:return 'keep'
+        return 'compact' if f.read_text('ascii').strip()=='compact' else 'keep'
+    except (OSError,UnicodeError):return 'keep'
+
 def permitted(relative):
     parts=relative.parts
     return (len(parts)>=2 and parts[0]=='Data' and not any(x.casefold() in SAVE_DIRS or x in ('.','..') or ':' in x or '\\' in x for x in parts)

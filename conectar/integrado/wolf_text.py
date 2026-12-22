@@ -216,6 +216,11 @@ def common_events(data,review=None):
 
 # Preserve engine escape sequences, variables, format placeholders and line breaks.
 ESCAPE=re.compile(r'\\(?:[A-Za-z]+[0-9]*(?:[+-](?=\[))?|[^\w\s])(?:\[(?:[^\[\]\r\n]|\[[^\[\]\r\n]{0,100}\]){0,100}\])?|%\d*\$?[dsif]|\{[A-Za-z_]\w{0,32}\}|<<[^>\r\n]+>>')
+def visible_payload(text):
+    """Require at least one printable visible character, excluding engine controls."""
+    if not isinstance(text,str):return False
+    return any(unicodedata.category(c)[0] in ('L','N','P','S') and not c.isspace() for c in ESCAPE.sub('',text))
+
 def width(text):
     text=ESCAPE.sub('',text)
     return max((sum(2 if unicodedata.east_asian_width(c) in ('W','F') else 0 if unicodedata.combining(c) else 1 for c in line) for line in text.splitlines()),default=0)
@@ -461,6 +466,10 @@ class Resource:
             except UnicodeEncodeError:self.misses['encoding']+=1;continue
             self.encoding_normalized+=normal
             if ESCAPE.findall(src)!=ESCAPE.findall(dst):self.misses['control']+=1;continue
+            if visible_payload(src) and not visible_payload(dst):
+                self.misses['invisible_result']+=1;continue
+            if any(unicodedata.category(c)=='Cc' and c not in '\n\r\t' for c in ESCAPE.sub('',dst)):
+                self.misses['invalid_display_control']+=1;continue
             geometry=self.dialogue_geometry.get(self.slots.native_dialogue.get(start)) if start in self.slots.native_dialogue else None
             if geometry and not ESCAPE.search(src):
                 # Preserve originally wider/taller layouts; apply only to

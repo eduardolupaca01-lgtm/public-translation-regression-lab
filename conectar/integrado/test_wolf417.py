@@ -444,7 +444,7 @@ def regression429(d):
     key=('dialogue',old);bank.rejected.add(bad)
     fake=types.SimpleNamespace(slug='WOLF',wolf_keys={key,bad},wolf_all_static={bad},wolf_coverage_next=0,
         bank=bank,worker={'pending':0},docs={target:doc},ready={target:(1,0)},copy=folder,side=folder,
-        wolf_doc_misses={target:{'dialogue':2}},wolf_deferred=set(),s=types.SimpleNamespace(common={'revision':'nativo-v4.30'}))
+        wolf_doc_misses={target:{'dialogue':2}},wolf_deferred=set(),s=types.SimpleNamespace(common={'revision':'nativo-v4.31'}))
     Adapter.coverage(fake,True)
     report=(folder/'wolf-coverage-v1.json').read_text()
     assert fake.worker['pending']==0 and fake.worker['unresolved_keys']==1 and fake.worker['rejected_keys']==1 and fake.worker['static_pending']==1
@@ -473,6 +473,50 @@ def regression430(d):
     assert sorted(p.name for p in folder.iterdir())==['Data']
     assert (data/'BasicData.data').read_bytes()==h and (data/'MapData.data').read_bytes()==h
     print('WOLF_DX8_ALTERNATE_METADATA_ONLY_OK')
+
+def regression431(d):
+    from wolf_launch import preparation_budget
+    from wolf_storage import storage_mode
+    from wolf_text import visible_payload
+    from adaptadores import Adapter
+    import types
+    assert preparation_budget('static',True)==15
+    assert preparation_budget('opening',True)==15
+    assert preparation_budget('30s',True)==15
+    assert preparation_budget('auto',False,True)==15
+    assert preparation_budget('cached',True)==0
+    assert preparation_budget('full',True)==float('inf')
+    assert preparation_budget('',True,False,False)==30
+    assert visible_payload('Mapa') and visible_payload('…')
+    assert not visible_payload('  \u200b\u2060') and not visible_payload(r'\c[1]  ')
+    folder=Path(d)/'neutral431';folder.mkdir()
+    assert storage_mode(folder)=='keep'
+    cfg=folder/'wolf-storage.txt';cfg.write_text('compact',encoding='ascii')
+    assert storage_mode(folder)=='compact'
+    cfg.write_text('keep',encoding='ascii');assert storage_mode(folder)=='keep'
+    raw=common(144);doc=Resource(raw)
+    for invisible in ('   ','\u200b','\x01'):
+        out,n,c=doc.build(lambda role,src:invisible)
+        assert out==raw and n==0 and c==0
+        assert doc.misses.get('invisible_result',0)+doc.misses.get('invalid_display_control',0)>0
+    from wolf_catalog import ExternalCatalog
+    catalog_raw=b'// comment\r\n/evcg,1/0\r\nAlex:\r\nOpen the door.\r\n/fin\r\n'
+    cat=ExternalCatalog(catalog_raw,'evtext')
+    assert cat.build(lambda r,t:'\u200b')[0]==catalog_raw
+    assert cat.misses['invisible_result']>0
+    key=('dialogue','Neutral phrase.')
+    fake=types.SimpleNamespace(slug='WOLF',wolf_keys={key},wolf_all_static=set(),
+        wolf_coverage_next=0,bank=types.SimpleNamespace(known={key:'Frase neutra.'},rejected=set()),worker={},
+        docs={},ready={},copy=folder,side=folder,wolf_doc_misses={},wolf_deferred=set(),
+        wolf_audit_only={folder/'Unclassified.mps':({'command:103:0:0':3},{},False)},
+        s=types.SimpleNamespace(common={'revision':'nativo-v4.31'}))
+    Adapter.coverage(fake,True)
+    report=json.loads((folder/'wolf-coverage-v1.json').read_text())
+    assert report['resources_audited']==1 and report['resources_without_verified_slots']==1
+    assert report['unclassified']=={'command:103:0:0':3} and report['presentation_verified'] is False
+    assert report['resources'][0]['audit_only'] and report['resources'][0]['applied']==0
+    assert 'Unclassified.mps' not in str(report)
+    print('WOLF431_NEUTRAL_BUDGET_VISIBLE_GUARD_FULL_AUDIT_OK')
 
 def deferred_tests(d):
     from adaptadores import Adapter
@@ -510,7 +554,7 @@ def start_tests(d):
     assert startup_mode('auto',2000,12464)=='cached'
     assert startup_mode('auto',8001,0)=='cached'
     assert startup_mode('full',99999,123)=='full'
-    assert startup_mode('30s',1,0)=='30s'
+    assert startup_mode('30s',1,0)=='opening'
     sha='123456789abc'+'0'*52;worker=Path(d)/'IATraductora.exe'
     class Proc:
         def is_running(self):return True
@@ -690,6 +734,6 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
-    print('WOLF429_PICTURE_DIALOGUE_COVERAGE_DETECTION_OK')
+        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
+    print('WOLF431_DETECTION_BUDGET_STORAGE_COVERAGE_OK')
 if __name__=='__main__':run()

@@ -7,7 +7,7 @@ from wolf_bank import WolfBank, ACTOR, AT_ACTOR, COLON_ACTOR
 from wolf_memory import content_identity
 from wolf_archive import archives, obtain, apply_export, install_catalogs, alternate_dx8
 from wolf_catalog import ExternalCatalog, catalog_kind, opening_slots
-from wolf_launch import startup_mode
+from wolf_launch import startup_mode, preparation_budget
 from regiones import Locale,Visible
 from memoria import Bank,SPEAKER,pieces
 from bakin_texto import BakinBank,LABELS,JP,protected
@@ -85,7 +85,7 @@ class Adapter:
     def __init__(self,s,game,side,sha,exchange):
         self.s=s;self.game=game;self.home=game.parent;self.side=side;self.sha=sha;self.exchange=exchange
         self.slug=s.slug;self.worker=s.worker;self.live=s.live
-        self.copy=side/'juego';self.wolf_source=self.home;self.wolf_catalog_source=None;self.procgame=game;self.bridge=False;self.wolf_running=False;self.wolf_doc_misses={};self.wolf_doc_fit={};self.wolf_doc_partial={};self.wolf_doc_lookup={};self.wolf_probe_pairs=[];self.wolf_deferred=set();self.wolf_content_id=sha;self.wolf_keys=set();self.wolf_all_static=set();self.wolf_coverage_next=0
+        self.copy=side/'juego';self.wolf_source=self.home;self.wolf_catalog_source=None;self.procgame=game;self.bridge=False;self.wolf_running=False;self.wolf_doc_misses={};self.wolf_doc_fit={};self.wolf_doc_partial={};self.wolf_doc_lookup={};self.wolf_probe_pairs=[];self.wolf_deferred=set();self.wolf_content_id=sha;self.wolf_keys=set();self.wolf_all_static=set();self.wolf_coverage_next=0;self.wolf_audit_only={}
         self.wolf_ascii=sha=='4672342c2abbc3d4d352908b79ccf0bcbd790c0f55a7d3b2159eee2cd8fae2bd'
         if self.slug=='WOLF':
             mode=side/'wolf-layout.txt'
@@ -350,7 +350,10 @@ class Adapter:
                 else:
                     doc=Visible();doc.source=data;doc.feed(data.decode('utf-8-sig'));doc.close()
                 self.worker['files']+=1
-                if not doc.slots and not (self.slug=='WOLF' and (getattr(doc.slots,'layout',{}) or getattr(doc.slots,'calls',{}))):continue
+                if not doc.slots and not (self.slug=='WOLF' and (getattr(doc.slots,'layout',{}) or getattr(doc.slots,'calls',{}))):
+                    if self.slug=='WOLF':
+                        self.wolf_audit_only[self.copy/path.relative_to(root)]=(dict(getattr(doc,'audit',{})),dict(getattr(doc,'references',{})),bool(getattr(doc.slots,'audit_limited',False)))
+                    continue
                 target=self.copy/path.relative_to(root)
                 if not target.resolve().is_relative_to(self.copy) or not safe(target):raise ValueError('DESTINO')
                 self.docs[target]=doc
@@ -440,14 +443,21 @@ class Adapter:
                                   kind='catalog' if isinstance(doc,ExternalCatalog) else 'map' if target.suffix.lower()=='.mps' else 'database' if getattr(doc,'project',None) is not None else 'common',
                                   slots=len(doc.slots),applied=n,choices=c,unmodified=self.wolf_doc_misses.get(target,{}),
                                   unclassified=dict(Counter(a).most_common(24)),refs=dict(r),
-                                  scan_limited=getattr(doc.slots,'audit_limited',False),deferred=target in self.wolf_deferred))
+                                  scan_limited=getattr(doc.slots,'audit_limited',False),deferred=target in self.wolf_deferred,
+                                  lookup_reasons=getattr(self,'wolf_doc_lookup',{}).get(target,{}),audit_only=False))
+        for target,(a,r,limited) in getattr(self,'wolf_audit_only',{}).items():
+            audit.update(a);refs.update(r)
+            resources.append(dict(path_id=hashlib.sha256(target.relative_to(self.copy).as_posix().encode()).hexdigest()[:16],
+                                  kind='map' if target.suffix.lower()=='.mps' else 'resource',slots=0,applied=0,choices=0,
+                                  unmodified={},unclassified=dict(Counter(a).most_common(24)),refs=r,scan_limited=limited,
+                                  deferred=False,lookup_reasons={},audit_only=True))
         self.worker.update(unclassified_text_fields=sum(audit.values()),display_references=dict(refs),
-                           coverage_report='wolf-coverage-v1.json')
-        report=dict(schema='ia-wolf-coverage-v1',revision=self.s.common['revision'] if hasattr(self.s,'common') else 'nativo-v4.29',
+                           coverage_report='wolf-coverage-v1.json',coverage_resources=len(resources),coverage_audit_only=len(getattr(self,'wolf_audit_only',{})),presentation_verified=False)
+        report=dict(schema='ia-wolf-coverage-v1',revision=self.s.common['revision'] if hasattr(self.s,'common') else 'nativo-v4.31',
                     content_sha=self.worker.get('content_sha',''),candidate_keys=len(self.wolf_keys),
                     resolved_keys=len(self.wolf_keys)-len(missing),unresolved_keys=len(missing),rejected_keys=rejected_now,
                     static_pending=self.worker['static_pending'],unclassified=dict(audit.most_common(80)),
-                    display_references=dict(refs),resources=resources)
+                    display_references=dict(refs),resources=resources,presentation_verified=False,resources_audited=len(resources),resources_without_verified_slots=len(getattr(self,'wolf_audit_only',{})))
         try:atom(self.side/'wolf-coverage-v1.json',json.dumps(report,ensure_ascii=True,separators=(',',':')).encode())
         except (OSError,ValueError):self.worker['coverage_report']='unavailable'
 
@@ -673,7 +683,7 @@ class Adapter:
                 else:return
             self.issued=set()
             if self.slug=='WOLF':
-                self.docs.clear();self.slots.clear();self.pending.clear();self.dirty.clear()
+                self.docs.clear();self.slots.clear();self.pending.clear();self.dirty.clear();self.wolf_audit_only.clear()
                 self.worker.update(files=0,skipped=0,indexed=0,messages=0,choices=0,filtered=0,compressed_maps=0,database_files=0,picture_texts=0,image_text_assets=0,variable_dialogues=0,variable_choices=0,external_catalog_files=0,external_catalog_slots=0,skip_reasons={})
             self.index()
             if not self.bridge and not self.docs:
@@ -686,7 +696,7 @@ class Adapter:
                 mode=startup_mode(self.wolf_policy,len(self.pending),self.worker.get('variable_dialogues',0),self.worker.get('startup_pending',0),self.worker.get('static_pending',0)) if warm else self.worker.get('startup_policy','cached')
                 self.wolf_full=mode=='full';self.worker['startup_policy']=mode
                 self.s.persist(True)
-            until=time.monotonic()+(float('inf') if startup and self.slug=='WOLF' and self.wolf_full else 0.0 if startup and self.slug=='WOLF' and mode=='cached' else 15.0 if startup and mode=='opening' else 120.0 if startup and mode=='static' else 30.0 if startup else 35.0 if warm and self.slug=='WOLF' else 3.0);refresh=time.monotonic()+2
+            until=time.monotonic()+preparation_budget(mode if self.slug=='WOLF' else '',startup,warm,self.slug=='WOLF');refresh=time.monotonic()+2
             fit_budget=48 if startup else 96;iteration=0
             while not self.s.done.is_set():
                 if self.bridge and not warm:

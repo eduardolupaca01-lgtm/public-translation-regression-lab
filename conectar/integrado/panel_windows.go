@@ -199,9 +199,10 @@ func cnDetecta(game string,i int)string{
   }
   if file("Data.wolf")||file("Data/BasicData.wolf")||file("Data/MapData.wolf"){return "WOLF · paquete cerrado; se intentará importar una copia de recursos"}
   if cnWolfAlternateOnly(root){return cnWolfAlternateNotice}
-  if file("Data/BasicData/CommonEvent.dat"){return "WOLF · datos sueltos"}
-  if file("Data/BasicData/DataBase.dat")&&file("Data/BasicData/DataBase.project"){return "WOLF · base de datos suelta"}
-  if godotDir(filepath.Join(root,"Data","MapData")){maps,_:=filepath.Glob(filepath.Join(root,"Data","MapData","*.mps"));for _,m:=range maps{if ordinary(m){return "WOLF · mapas sueltos"}}}
+  common,db,maps:=cnWolfLooseEvidence(root)
+  if common>0{return "WOLF · datos sueltos"}
+  if db>0{return "WOLF · base de datos suelta"}
+  if maps>0{return "WOLF · mapas sueltos"}
  case 18:
   if !file("data/bakinengine.dll")||!file("data/common.dll"){return ""}
   if !file("data/data.rbpack"){if file("data/bakinplayer.exe")&&file("data/bakinplayer.exe.config"){return "Bakin · candidato CLR · se verificará el contrato"};return ""}
@@ -219,9 +220,9 @@ func cnDetecta(game string,i int)string{
 var cnSlug=map[int]string{17:"WOLF",18:"Bakin",19:"JavaScript"}
 func cnSide(game string,i int)string{return filepath.Join(filepath.Dir(game),"IA Traductora",".local",cnSlug[i])}
 func cnCode(i int)string{return "IA_"+strings.ToUpper(cnSlug[i])}
-func cnRevision(i int)string{if i==17{return "nativo-v4.30"};return "nativo-v4.13"}
+func cnRevision(i int)string{if i==17{return "nativo-v4.31"};return "nativo-v4.13"}
 func cnDescription(i int)string{
- text:=map[int]string{17:"Copia jugable con mapas, eventos comunes y bases tipadas compatibles; prioriza escenas iniciales al instalar y al abrir; memoria por huella de recursos, conserva nombres y comandos; aplica diálogos completos y ajusta líneas según geometría observada; lee guiones Text y catálogos; valida rutas multimedia antiguas y carpetas personalizadas; ofrece preparación completa, clasificación de texto dibujado, reintentos de ajuste y cobertura por recurso; reconoce variantes DX8 .data sin afirmar compatibilidad de lectura. Modo de almacenamiento compacto opcional. Finaliza recursos estáticos al cerrar. Sondeo RAM de solo lectura, no sustitución nativa confirmada. Paquetes: importación privada experimental si el formato y los recursos se validan; no se presentan traducciones externas.",18:"Catálogo vivo, edición por huella o contrato CLR compatible y traducción previa a la presentación sin duplicar el juego; activación temporal y reversible.",19:"JavaScript: DOM NW.js y JSON externos compatibles en copia jugable. Java/libGDX: sustitución nativa GlyphLayout y Textra/TypingLabel con prioridad visible y memoria inmediata antes de presentar, sin copiar el juego. No modifica scripts, ASAR ni JAR."}
+ text:=map[int]string{17:"Copia jugable con mapas, eventos comunes y bases tipadas compatibles; prioriza escenas iniciales al instalar y al abrir; memoria por huella de recursos, conserva nombres y comandos; aplica diálogos completos y ajusta líneas según geometría observada; lee guiones Text y catálogos; valida rutas multimedia antiguas y carpetas personalizadas; ofrece preparación completa, clasificación de texto dibujado, reintentos de ajuste y cobertura por recurso; reconoce variantes DX8 .data sin afirmar compatibilidad de lectura. Preparación automática de traducción hasta 15 s; almacenamiento compacto opcional después de cerrar, con restauración antes de abrir. Finaliza recursos estáticos al cerrar. Sondeo RAM de solo lectura, no sustitución nativa confirmada. Paquetes: importación privada experimental si el formato y los recursos se validan; no se presentan traducciones externas.",18:"Catálogo vivo, edición por huella o contrato CLR compatible y traducción previa a la presentación sin duplicar el juego; activación temporal y reversible.",19:"JavaScript: DOM NW.js y JSON externos compatibles en copia jugable. Java/libGDX: sustitución nativa GlyphLayout y Textra/TypingLabel con prioridad visible y memoria inmediata antes de presentar, sin copiar el juego. No modifica scripts, ASAR ni JAR."}
  return fmt.Sprintf("[%s] Motor %d · %s · %s. %s OPUS local, calidad JA y memoria por juego. F10 alterna el indicador y las estadísticas. Abre %s IA.exe.",cnCode(i),i+1,nombresIA[i],cnRevision(i),text[i],nombresIA[i])
 }
 func cnPreparar(game string,i int)error{
@@ -515,6 +516,7 @@ func cnReport(ui *iaUI)string{
  default:line("PENDIENTE","Todavía no hay sustituciones confirmadas.")
  }
  if i==17&&w["archive_probe"]=="wolf-probe-v20.zip"{line("MUESTRA","Diagnóstico local, no publicado: IA Traductora/.local/WOLF/wolf-probe-v20.zip. Compártelo solo si autorizas la revisión de sus recursos textuales.")}
+ if i==17{line("ALMACENAMIENTO","Opcional: crea wolf-storage.txt con compact en IA Traductora/.local/WOLF para liberar medios idénticos al cerrar; keep conserva la copia. Se restauran antes de abrir, nunca se enlazan al original.")}
  if i==17&&w["coverage_report"]=="wolf-coverage-v1.json"{line("COBERTURA","Informe local sin texto del juego: IA Traductora/.local/WOLF/wolf-coverage-v1.json. Incluye rutas representadas por hashes, campos sin clasificar y rechazos.")}
  if !missing{
   line("RESUMEN",fmt.Sprint("En motor=",l["native_replacements"]," | opciones en motor=",l["native_choices"]," | en recursos=",l["resource_replacements"]," | OPUS=",o["translated"]," | memoria=",o["cached"]," | pendientes=",w["pending"]))
