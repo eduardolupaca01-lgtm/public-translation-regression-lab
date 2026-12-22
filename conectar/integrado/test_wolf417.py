@@ -225,11 +225,11 @@ def recovery_tests(d):
 def deferred_tests(d):
     from adaptadores import Adapter
     import types,threading
-    folder=Path(d)/'deferred';folder.mkdir()
+    folder=Path(d).resolve()/'deferred';folder.mkdir()
     raw,project=database();target=folder/'DataBase.dat';target.write_bytes(raw)
     doc=Resource(raw,project)
     session=types.SimpleNamespace(done=threading.Event(),game_exited=threading.Event())
-    ad=types.SimpleNamespace(slug='WOLF',wolf_running=True,dirty={target},docs={target:doc},worker={},live={},wolf_deferred=set(),wolf_doc_misses={},wolf_doc_fit={},copy=folder,s=session,ready={},bank=types.SimpleNamespace(lookup=lambda r,t:'Objetos' if t=='Item' else t))
+    ad=types.SimpleNamespace(slug='WOLF',wolf_running=True,dirty={target},docs={target:doc},worker={'skipped':0},live={},wolf_deferred=set(),wolf_doc_misses={},wolf_doc_fit={},copy=folder,s=session,ready={},bank=types.SimpleNamespace(lookup=lambda r,t:'Objetos' if t=='Item' else t))
     Adapter.flush(ad)
     assert target.read_bytes()==raw and target in ad.wolf_deferred and not ad.dirty
     ad.wolf_running=False;ad.dirty.update(ad.wolf_deferred);session.done.set()
