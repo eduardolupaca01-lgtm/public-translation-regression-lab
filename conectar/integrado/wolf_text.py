@@ -28,6 +28,20 @@ def probable_display_text(value):
     if re.search(r'[ぁ-ヿ一-鿿]',value):return len(value)>=8 and bool(re.search(r'[。！？、…\s]',value))
     return len(re.findall(r"[A-Za-zÀ-ÿ]{2,}",value))>=3
 
+def inventory_field(review,start,raw,encoding):
+    # Structural inventory only, including short strings, paths and empty
+    # fields. No text retained, no inference of presentation eligibility.
+    if not isinstance(review,Slots):return
+    review.field_count+=1
+    if len(review.field_inventory)>=200000:
+        review.inventory_limited=True
+        return
+    try:value=raw.decode(encoding)
+    except UnicodeError:kind='decode_error'
+    else:
+        kind='empty' if not value.strip() else 'probable' if probable_display_text(value) else 'other'
+    review.field_inventory[start]=kind
+
 def audit_field(review,start,kind,raw,encoding):
     if not isinstance(review,Slots):return
     try:value=raw.decode(encoding)
@@ -124,6 +138,7 @@ def commands(r,counts,encoding,extra=False,review=None):
         # their content or auto-promote assignments / identifiers.
         marked={a for a,_,_ in selected} if role else set()
         for idx,(start,_,raw) in enumerate(fields):
+            inventory_field(review,start,raw,encoding)
             if start not in marked:audit_field(review,start,('command',op,len(args),idx),raw,encoding)
         if role:
             group=max((width(v.decode(encoding,errors='replace')) for _,_,v in selected),default=0)
@@ -263,7 +278,7 @@ LANGUAGE_IDS=frozenset({'ENG','JPN','KOR','CHS','CHT','ZH-cn','ZH-tw','EN','JA',
 
 class Slots(list):
     def __init__(self,character_message=False,center_choices=False,variable_dialogue=False):
-        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set();self.calls={};self.events={};self.native_dialogue={};self.picture_geometry={};self.audit_fields={};self.audit_limited=False
+        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set();self.calls={};self.events={};self.native_dialogue={};self.picture_geometry={};self.audit_fields={};self.audit_limited=False;self.field_inventory={};self.field_count=0;self.inventory_limited=False
 def dialogue_geometry(slots):
     # Inference from original, plain direct message commands in the same
     # event. A custom renderer or control sequence is not assumed to wrap.
@@ -387,11 +402,12 @@ def database(body,project,codec,fmt,review):
         for row in range(r.count(200000)):
             r.take(len(ii)*4)
             for i in ss:
-                start=r.p;source=r.string().decode(codec);role=database_role(table,fields[i],row)
+                start=r.p;raw=r.string();source=raw.decode(codec);role=database_role(table,fields[i],row)
+                inventory_field(review,start,raw,codec)
                 if role:
                     counts[role]+=1;review.append((start,r.p,role,source))
                     if table=='【Txt13】イベント会話' and 90<=row<=150 and fields[i]=='英語':review.priority.add(start)
-                else:audit_field(review,start,('database',table_idx,i,0),source.encode(codec),codec)
+                else:audit_field(review,start,('database',table_idx,i,0),raw,codec)
     r.expect(bytes([fmt]));require(r.p==len(body),'DB_COLA');return counts
 class Resource:
     """Offsets accepted only after full schema/EOF validation."""
@@ -429,6 +445,14 @@ class Resource:
             if role=='picture' and group in self.picture_capacity and not ESCAPE.search(src) and 1<=len(src.splitlines())<=4:
                 self.picture_rows[group]=max(self.picture_rows[group],len(src.splitlines()))
         chosen={a for a,_,_,_ in self.slots}
+        tracked=self.slots.field_inventory
+        self.field_inventory=collections.Counter(parsed_string_fields=self.slots.field_count,
+            verified_fields=0,unclassified_probable=0,unclassified_other=0,
+            unclassified_empty=0,unclassified_decode_error=0,unclassified_untracked=self.slots.field_count-len(tracked))
+        for offset,kind in tracked.items():
+            self.field_inventory['verified_fields' if offset in chosen else 'unclassified_'+kind]+=1
+        self.inventory_limited=self.slots.inventory_limited
+        tracked.clear()
         self.audit=collections.Counter(':'.join(map(str,k)) for a,k in self.slots.audit_fields.items() if a not in chosen)
         self.references=collections.Counter()
         for _,_,role,value in self.slots:

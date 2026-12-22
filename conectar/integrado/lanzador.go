@@ -101,7 +101,7 @@ func iniciar()error{
    st,err:=os.Stat(file);if err!=nil||st.Size()>8192||st.ModTime().Before(started.Add(-2*time.Second)){continue}
    raw,err:=os.ReadFile(file);if err!=nil{continue}
    var info struct { State,Reason,Game_sha,Revision string }
-   if json.Unmarshal(raw,&info)!=nil||info.Game_sha!=c.Huella[:12]||info.Revision!="nativo-v4.31"||info.State!="error"{continue}
+   if json.Unmarshal(raw,&info)!=nil||info.Game_sha!=c.Huella[:12]||info.Revision!="nativo-v4.32"||info.State!="error"{continue}
    if info.Reason!=""&&len(info.Reason)<=120&&strings.IndexFunc(info.Reason,func(r rune)bool{return !(r>='A'&&r<='Z'||r>='a'&&r<='z'||r>='0'&&r<='9'||r=='_')})==-1{
     return fmt.Errorf("IA_WOLF: %s. Consulta Estado / Diagnóstico.",info.Reason)
    }
