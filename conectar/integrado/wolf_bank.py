@@ -1,6 +1,6 @@
 """WOLF presentation and local OPUS; no changes to logic or game process."""
 import re,json
-from memoria import Bank,plain,SPEAKER
+from memoria import Bank,plain,SPEAKER,BAD,literal
 from wolf_text import ESCAPE,LANGUAGE_IDS
 from calidad_ja import JP,reflow_context,context_parts,join_visible
 
@@ -19,12 +19,22 @@ LABELS={
  'you have nothing.':'No tienes nada.','no label':'Sin etiqueta',
  'escape success chance':'Prob. de huida','go for delivery':'Ir a entrega','stop':'Parar','to destination':'A destino',
  'food:':'Comida:','lord points:':'Puntos:',
+ 'info':'Info','renovate':'Renovar','go out':'Salir','view events':'Eventos','sleep':'Dormir',
+ 'bulletin board':'Tablón','reservations':'Reservas','facilities':'Instalaciones','my room':'Mi cuarto','late night':'Madrugada',
 }
 # A standalone speaker line followed by quoted speech is not dialogue.
 ACTOR=re.compile(r"^((?:[A-ZÀ-Ü][A-Za-zÀ-ÿ'-]{1,23}(?: [A-ZÀ-Ü][A-Za-zÀ-ÿ'-]{1,23}){0,2}|[ぁ-ヿ一-鿿]{1,12}))(\r?\n)(?=[\t ]*[“\"「『])")
 AT_ACTOR=re.compile(r"^[＠@]([A-Za-zÀ-ÿぁ-ヿ一-鿿 ・.'’-]{1,35})(?:\r\n|\n|\r)")
 NARRATION=re.compile(r'^[>＞]+[ \t]*')
+HONORIFIC=re.compile(r'-(?:kun|chan|san|sama|sensei|senpai)[.!?,…]*\Z',re.I)
 BREAKS=re.compile(r'(\r\n|\r|\n)')
+# Structurally selected display slots are already proven to be text. The
+# shared filter treats natural phrases like "let your friend" as JavaScript.
+# Keep all path/control/punctuation checks, but not bare English keywords.
+WOLF_BAD=re.compile(BAD.pattern.split(r'|\b(?:function|var|const|let|return|',1)[0],BAD.flags)
+def wolf_plain(text):
+    return (2<=len(text)<=400 or bool(literal(text))) and not WOLF_BAD.search(text) and bool(re.search('[a-zA-Zぁ-ヿ一-鿿]',text))
+
 def speaker(text):
     # Preserve optional leading formatting and speaker line together.
     pos=0
@@ -45,11 +55,15 @@ def parts(text):
             marker=NARRATION.match(visible)
             if marker and len(visible)>marker.end()+2:
                 yield False,marker[0];visible=visible[marker.end():]
+            if i>=2 and HONORIFIC.fullmatch(visible):
+                yield False,visible
+                if line!=line.rstrip():yield False,line[len(line.rstrip()):]
+                continue
             # A complete visible [sentence] is punctuation, not a WOLF
             # escape/variable. Keep the brackets byte-for-byte; never unwrap
             # identifier-like bracket tokens or speaker labels.
             match=re.fullmatch(r'\[([A-Za-z][^\[\]\r\n]{3,399})\]',visible)
-            if match and ' ' in match[1] and plain(match[1]):
+            if match and ' ' in match[1] and wolf_plain(match[1]):
                 yield False,'[';yield True,match[1];yield False,']'
             else:yield True,visible
             if line!=line.rstrip():yield False,line[len(line.rstrip()):]
@@ -114,16 +128,17 @@ class WolfBank(Bank):
         return self.models[lang]
     def native_keys(self,role,text):
         return list(dict.fromkeys((role,key) for active,_,key in units(text,role)
-            if active and key.strip() not in LANGUAGE_IDS and key.casefold() not in self.names and (role=='choice' and key.casefold() in LABELS or plain(key) and
+            if active and key.strip() not in LANGUAGE_IDS and key.casefold() not in self.names and (role=='choice' and key.casefold() in LABELS or wolf_plain(key) and
             (role=='choice' or JP.search(key) or ' ' in key or not re.fullmatch(r'[A-Z][a-z]+',key)))))
     def segments(self,role,text):
         if not 1<=len(text)<=1200 or text.strip() in LANGUAGE_IDS:return []
         new=self.native_keys(role,text)
-        old=Bank.segments(self,role,text) if not AT_ACTOR.match(text) and not NARRATION.match(text) else [(role,k) for active,k in parts(text) if active and plain(k) and k.casefold() not in self.names]
+        old=Bank.segments(self,role,text) if not AT_ACTOR.match(text) and not NARRATION.match(text) else [(role,k) for active,k in parts(text) if active and wolf_plain(k) and k.casefold() not in self.names]
         # A soft-wrapped sentence needs one contextual translation, even if
         # both individual lines already have legacy cached translations.
         if new and all(self.prior(*k) for k in new):return new
-        return list(dict.fromkeys(k for k in new+old if k[1].strip() not in LANGUAGE_IDS))
+        fallback=[(role,k) for active,k in parts(text) if new and role=="dialogue" and active and wolf_plain(k) and k.casefold() not in self.names and (not plain(k) or not old)]
+        return list(dict.fromkeys(k for k in new+old+fallback if k[1].strip() not in LANGUAGE_IDS))
     def prior(self,role,text):
         if text.strip() in LANGUAGE_IDS:return text
         if role=='choice' and text.casefold() in LABELS:
@@ -172,7 +187,7 @@ class WolfBank(Bank):
         if role=='dialogue' and keys:
             out=[]
             for active,src in parts(text):
-                value=self.prior(role,src) if active and plain(src) and src.casefold() not in self.names and src.strip() not in LANGUAGE_IDS else None
+                value=self.prior(role,src) if active and wolf_plain(src) and src.casefold() not in self.names and src.strip() not in LANGUAGE_IDS else None
                 out.append(value or src)
             value=join_visible(out)
             if value!=text and ESCAPE.findall(value)==ESCAPE.findall(text) and (not actor or value.startswith(actor)) and not any(text.count(n)!=value.count(n) for n in re.findall(r"\b[A-Z][a-z]{2,}\b",text) if n.casefold() in self.names) and len(value)<=max(35,int(len(text)*(4 if JP.search(text) else 1.8))):

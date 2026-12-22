@@ -7,12 +7,12 @@ from pathlib import Path
 
 def patterns(pairs):
     out=[]
-    for source,target in pairs[:12]:
+    for source,target in pairs[:24]:
         row=[]
         for text in (source,target):
             sig=[]
             if isinstance(text,str) and 18<=len(text)<=240 and '\0' not in text:
-                for codec in ('utf8','utf-16-le','cp932'):
+                for codec in ('utf8','utf-16-le','cp932','cp1252'):
                     try:
                         b=text.encode(codec)
                         if b not in sig:sig.append(b)

@@ -326,6 +326,57 @@ def start_tests(d):
     try:
         with session_lock(Path(d)/'busy.lock',locking=busy,seconds=1,onretry=already_active):raise AssertionError('duplicate session')
     except SessionActive:pass
+
+def regression426(d):
+    from wolf_bank import wolf_plain
+    from memoria import plain
+    from wolf_text import opening_priority
+    from wolf_storage import compact_assets,restore_assets,RECEIPT
+    from wolf_catalog import ExternalCatalog,opening_slots
+    a=Path(d)/'reg426';a.mkdir()
+    bank=WolfBank(a,a,'synthetic426',collections.Counter())
+    key='Please let your friend rest.'
+    assert not plain(key) and wolf_plain(key)
+    assert not wolf_plain('let index = 2') and not wolf_plain('Data/Script.txt')
+    bank.known[('dialogue',key)]='Deja descansar a tu amigo.'
+    assert bank.lookup('dialogue',key)=='Deja descansar a tu amigo.'
+    bank.known[('dialogue','Greetings,')]='Hola,'
+    assert bank.lookup('dialogue',r'Greetings, \s[3]-kun.')==r'Hola, \s[3]-kun.'
+    bank.close()
+    raw='【Scene 01】\r\n＠???\r\nGreetings!\r\n\r\n＠１＋\r\nPlease wait.\r\n'.encode('utf8')
+    doc=ExternalCatalog(raw,'scene_script')
+    out,n,_=doc.build(lambda r,t:'¡Hola!' if t=='Greetings!' else 'Espera.')
+    assert n==2 and doc.same_structure(doc.reopen(out)) and '＠???'.encode() in out and '＠１＋'.encode() in out
+    assert len(opening_slots(Path('Text/OP.txt'),doc))==2
+    args=[501150,85,0,0,0,0,0,1600005,1600005,1600005,1600005,1600005]
+    rows=[cmd(122,[b'Neutral visible message.'],[1600005,0,0]),cmd(210,[],args),
+          cmd(122,[b'Internal identifier'],[1600005,0,0]),cmd(210,[],args[:-1]+[1]),
+          cmd(210,[b'',b'Confirm?',b'Accept',b'Cancel',b'',b''],[500012,16904277,2,0,0,0,0,0,0,0,0,0,1600010])]
+    for enabled in (False,True):
+        slots=Slots();slots.event=1;slots.scene_profile=enabled
+        counts=collections.Counter();commands(Reader(u(len(rows))+b''.join(rows)),counts,'utf8',False,slots)
+        assert [t[2:] for t in slots]==([('dialogue','Neutral visible message.'),('dialogue','Confirm?'),('choice','Accept'),('choice','Cancel')] if enabled else [])
+    assert database_role('★自室のメニュー','メニュー名')=='choice'
+    assert database_role('★自室のメニュー','InternalID') is None
+    mo=Resource(common(144));assert opening_priority({Path('Map009.mps'):mo})==1 and mo.slots.priority
+    assert startup_mode('auto',200,0,3)=='opening' and startup_mode('cached',200,0,3)=='cached'
+    home=a/'original';copy=a/'copy'
+    for root in (home,copy):
+        (root/'Data/Save').mkdir(parents=True)
+        (root/'Data/Picture').mkdir()
+        for name,data in [('Picture.wolf',b'x'*65536),('BasicData.wolf',b'y'*65536),('Save/state.png',b's'*65536),('Picture/changed.png',b'z'*65536)]: (root/'Data'/name).write_bytes(data)
+    (copy/'Data/Picture/changed.png').write_bytes(b'q'*65536)
+    assert compact_assets(home,copy)==65536
+    assert (copy/RECEIPT).exists() and not (copy/'Data/Picture.wolf').exists()
+    assert (copy/'Data/BasicData.wolf').exists() and (copy/'Data/Save/state.png').exists() and (copy/'Data/Picture/changed.png').read_bytes()==b'q'*65536
+    assert restore_assets(home,copy)==65536 and (copy/'Data/Picture.wolf').read_bytes()==(home/'Data/Picture.wolf').read_bytes()
+    assert not (copy/RECEIPT).exists()
+    assert compact_assets(home,copy)==65536
+    (home/'Data/Picture.wolf').write_bytes(b'M'*65536)
+    try:restore_assets(home,copy);raise AssertionError('changed original accepted')
+    except ValueError as e:assert str(e)=='ALMACEN_ORIGINAL_DISTINTO'
+    assert (copy/RECEIPT).exists() and not (copy/'Data/Picture.wolf').exists()
+
 def run():
     with tempfile.TemporaryDirectory() as d:
         stats=collections.defaultdict(int);bank=WolfBank(d,d,'neutral',stats)
@@ -436,6 +487,6 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);deferred_tests(d);real_provider_smoke(d);prep_window_smoke()
-    print('WOLF425_CONTENT_ID_SCENE_SPEAKER_OPENERS_OK')
+        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
+    print('WOLF426_SCENE_FLOW_COVERAGE_COMPACT_OK')
 if __name__=='__main__':run()

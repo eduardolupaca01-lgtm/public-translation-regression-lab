@@ -152,10 +152,14 @@ class Adapter:
                     self.s.persist(True)
                     self.wolf_source=obtain(self.home,self.side,self.game,Path(__file__).with_name('UberWolfCli.exe'),self.worker)
                     clone(self.home,self.copy,self.game.name,self.sha)
+                    from wolf_storage import restore_assets
+                    try:self.worker["storage_restored_bytes"]=restore_assets(self.home,self.copy)
+                    except OSError as e:raise ValueError("ALMACEN_RESTAURAR") from e
                     apply_export(self.home,self.copy,self.wolf_source)
                     self.wolf_catalog_source=install_catalogs(self.home,self.copy,self.side,self.worker)
                     self.worker.update(archive_phase='private_resources',native_status='archive_render_unverified')
                 except (OSError,ValueError,subprocess.TimeoutExpired,RuntimeError) as ex:
+                    if isinstance(ex,ValueError) and str(ex).startswith('ALMACEN_'):raise
                     code=str(ex) if isinstance(ex,ValueError) and re.fullmatch(r'ARCHIVO_[A-Z_]+',str(ex)) else type(ex).__name__
                     self.worker.update(state='unsupported',reason='WOLF_PAQUETE_CERRADO',archive_error=code,native_status='no_verified_renderer');return
             if not any(p.is_file() and safe(p) for p in candidates(self.wolf_source,self.slug)):
@@ -171,6 +175,9 @@ class Adapter:
             self.worker.update(state='unsupported',reason='JS_SIN_RECURSOS_EXTERNOS');return
         self.worker.update(state='copy')
         clone(self.home,self.copy,self.game.name,self.sha)
+        if self.slug=='WOLF' and not archives(self.home):
+            from wolf_storage import restore_assets
+            self.worker['storage_restored_bytes']=restore_assets(self.home,self.copy)
         if self.slug=='JavaScript':
             self.bridge=nw_setup(self.home,self.copy,Path(__file__).with_name('nativo.js'))
         self.procgame=self.copy/self.game.name;self.worker.update(state='index')
@@ -327,7 +334,7 @@ class Adapter:
                 else:
                     doc=Visible();doc.source=data;doc.feed(data.decode('utf-8-sig'));doc.close()
                 self.worker['files']+=1
-                if not doc.slots and not (self.slug=='WOLF' and getattr(doc.slots,'layout',{})):continue
+                if not doc.slots and not (self.slug=='WOLF' and (getattr(doc.slots,'layout',{}) or getattr(doc.slots,'calls',{}))):continue
                 target=self.copy/path.relative_to(root)
                 if not target.resolve().is_relative_to(self.copy) or not safe(target):raise ValueError('DESTINO')
                 self.docs[target]=doc
@@ -585,10 +592,10 @@ class Adapter:
                 self.worker['state']='prefetch'
             if self.slug=='WOLF':
                 self.worker['pending']=len(self.pending)
-                mode=startup_mode(self.wolf_policy,len(self.pending),self.worker.get('variable_dialogues',0)) if warm else self.worker.get('startup_policy','cached')
+                mode=startup_mode(self.wolf_policy,len(self.pending),self.worker.get('variable_dialogues',0),self.worker.get('opening_pending',0)) if warm else self.worker.get('startup_policy','cached')
                 self.wolf_full=mode=='full';self.worker['startup_policy']=mode
                 self.s.persist(True)
-            until=time.monotonic()+(float('inf') if startup and self.slug=='WOLF' and self.wolf_full else 0.0 if startup and self.slug=='WOLF' and mode=='cached' else 30.0 if startup else 35.0 if warm and self.slug=='WOLF' else 3.0);refresh=time.monotonic()+2
+            until=time.monotonic()+(float('inf') if startup and self.slug=='WOLF' and self.wolf_full else 0.0 if startup and self.slug=='WOLF' and mode=='cached' else 15.0 if startup and mode=='opening' else 30.0 if startup else 35.0 if warm and self.slug=='WOLF' else 3.0);refresh=time.monotonic()+2
             while not self.s.done.is_set():
                 if self.bridge and not warm:
                     self.poll()
@@ -614,7 +621,7 @@ class Adapter:
                     elif not warm and len(self.pending)<12:self.scan_java(16)
                 if warm and startup and self.slug=='WOLF' and self.s.preparation_early.is_set():
                     self.worker['startup_policy']='manual-early';break
-                if warm and (time.monotonic()>=until or (not self.pending and self.java_scan is None)):break
+                if warm and (time.monotonic()>=until or (not self.pending and self.java_scan is None) or (startup and mode=='opening' and not any(not self.bank.prior(*k) and k not in self.bank.rejected for k in self.wolf_opening))):break
                 ids=[]
                 for queue in (self.foreground,self.visible,self.priority,self.urgent,self.layouts):
                     # No mezclar textos ya visibles con un lote largo de fondo.
@@ -665,7 +672,14 @@ class Adapter:
             if self.slug=='WOLF' and warm:
                 self.worker.update(prelaunch_applied=self.live['resource_replacements'],prelaunch_pending=len(self.pending),prelaunch_rejected=len(self.bank.rejected),opening_pending=sum(not self.bank.prior(*k) for k in self.wolf_opening))
                 if startup:
-                    self.wolf_probe_pairs=[(k[1],self.bank.prior(*k) or '') for k in self.wolf_opening if k[0]=='dialogue' and 18<=len(k[1])<=240][:12]
+                    # Select distributed known pairs instead of the first 12
+                    # potentially still untranslated keys from a single scene.
+                    pool=[(k[1],self.bank.prior(*k)) for k in self.wolf_opening if k[0]=='dialogue' and 18<=len(k[1])<=240]
+                    pool=[(a,b) for a,b in pool if b and a!=b]
+                    if len(pool)<24:
+                        pool.extend((a,b) for (r,a),b in self.bank.known.items() if r=='dialogue' and 18<=len(a)<=240 and b and a!=b)
+                    unique=list(dict.fromkeys(pool))
+                    self.wolf_probe_pairs=[unique[i*len(unique)//min(24,len(unique))] for i in range(min(24,len(unique)))]
             if self.slug=='WOLF' and not warm and getattr(self.s,'game_exited',None) is not None and self.s.game_exited.is_set():
                 # The live game is gone; finish committing verified pending resources
                 # to its private copy, not the original and not an in-memory database.

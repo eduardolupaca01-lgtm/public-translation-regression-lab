@@ -22,7 +22,8 @@ class Reader:
         for _ in range(self.count(4096)):self.string()
 
 def commands(r,counts,encoding,extra=False,review=None):
-    pending=None
+    pending=None;scene_pending=None
+    scene=getattr(review,"scene_profile",False)
     for line in range(r.count(200000)):
         argument_at=r.p+5
         n=r.one()
@@ -55,6 +56,17 @@ def commands(r,counts,encoding,extra=False,review=None):
                 try:review.append((start,end,'dialogue',raw.decode(encoding)))
                 except UnicodeError:pass
             pending=None
+        if scene and scene_pending is not None:
+            previous_indent,(start,end,raw)=scene_pending
+            if op==210 and args==[501150,85,0,0,0,0,0,1600005,1600005,1600005,1600005,1600005] and previous_indent==indent and not fields:
+                try:
+                    review.append((start,end,'dialogue',raw.decode(encoding)))
+                    review.events[start]=review.event
+                    counts['dialogue']+=1;counts['variable_dialogue']+=1
+                except UnicodeError:pass
+            scene_pending=None
+        if scene and op==122 and args==[1600005,0,0] and len(fields)==1:
+            scene_pending=(indent,fields[0])
         if getattr(review,'variable_dialogue',False) and op==122 and args==[3000000,0] and len(fields)==1:
             pending=(indent,fields[0])
         if getattr(review,'center_choices',False) and getattr(review,'event',-1)==63 and line==48:
@@ -73,6 +85,19 @@ def commands(r,counts,encoding,extra=False,review=None):
             # Exact verified catalog: database row 0, display-choice string
             # fields 33..36. Do not translate unrelated database assignments.
             role='choice';selected=fields[:1];counts['variable_choice']+=1
+        elif scene and op==122 and getattr(review,'event',-1)==77 and line in (64,69,74,79,84,89,92) and args==[1600007,0,0] and len(fields)==1:
+            # Branches assign display variable 7, rendered at command 113.
+            role='choice'
+        elif scene and op==300 and len(fields)==2 and ((args==[0,4114,450,60,0] and fields[0][2].decode(encoding,errors='replace')=='┃　┣ミニ題名') or (args==[0,4112,0] and fields[0][2].decode(encoding,errors='replace')=='┃　┣何をしているのか表示')):
+            role='choice';selected=fields[1:]
+        elif scene and op==210 and len(args)==13 and args[:3]==[500012,16904277,2] and len(fields)==6 and not any(fields[i][2] for i in (0,4,5)):
+            # Verified choice renderer: prompt and two visible choices.
+            start,end,raw=fields[1]
+            try:
+                review.append((start,end,'dialogue',raw.decode(encoding)))
+                review.events[start]=review.event;counts['dialogue']+=1
+            except UnicodeError:pass
+            role='choice';selected=fields[2:4];counts['variable_choice']+=2
         elif op==122 and getattr(review,'character_message',False) and getattr(review,'event',-1)==250 and line in (3,7) and args==[1600005,0,0] and len(fields)==1:
             role='hud'
         elif op==122 and getattr(review,'character_message',False) and getattr(review,'event',-1)==245 and line==36 and args==[1600005,0,0] and len(fields)==1:
@@ -221,6 +246,7 @@ def database_role(table,field,row=None):
     if table=='曜日、時間帯' and re.fullmatch(r'曜日、時間帯[0-6]',field):return 'choice'
     if table=='主人公状態変化・ヒロイン気持ち' and re.fullmatch(r'段階[0-9]+',field):return 'choice'
     if table=='戦闘コマンド' and field=='コマンド名':return 'choice'
+    if (table,field) in {('★カタログ一覧','カタログ名'),('★自室のメニュー','メニュー名'),('★曜日一覧','英語')}:return 'choice'
     if (table,field) in {('技能','技能の名前'),('アイテム','アイテム名'),('武器','武器の名前'),('防具','防具の名前'),('状態設定','表示名')}:
         return 'choice'
     if field in ('説明','アイテム説明','スキル説明','解説','Description','Help Text'):return 'dialogue'
@@ -250,9 +276,14 @@ def database(body,project,codec,fmt,review):
     r.expect(bytes([fmt]));require(r.p==len(body),'DB_COLA');return counts
 class Resource:
     """Offsets accepted only after full schema/EOF validation."""
-    def __init__(self,data,project=None,ascii_compat=False,character_message=False,center_choices=False,variable_dialogue=False):
+    def __init__(self,data,project=None,ascii_compat=False,character_message=False,center_choices=False,variable_dialogue=False,scene_profile=None):
         self.source=data;self.project=project;self.ascii_compat=ascii_compat;self.character_message=character_message
         self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.slots=Slots(character_message,center_choices,variable_dialogue);self.slots.opening_events=(73,72) if __import__('hashlib').sha256(data).hexdigest()=='57dabd0b7e09faa663510cf4f30e55e606f4f6da2f537a0710faacc241f3d54d' else ();self.fit_skipped=0;self.misses=collections.Counter();self.layout_applied=0
+        # Match the fully inspected common-event resource, not executable hashes
+        # shared by different games. Reopen carries this validated contract.
+        self.scene_profile=(__import__('hashlib').sha256(data).hexdigest()=='99060048cb2f724fb708e88aa4b0bbb3440176c9352d87fe2e19f65cb602b8ec') if scene_profile is None else scene_profile
+        self.slots.scene_profile=self.scene_profile
+
         common=data[:6]==b'\0W\0\0OL'
         db=common and data[7:10]==b'FM\0'
         if db:
@@ -271,7 +302,7 @@ class Resource:
             self.prefix=data[:n];self.compressed=bool(n)
             self.body=unpack(data[n+8:],int.from_bytes(data[n:n+4],'little')) if n else data
         if self.center_choices:require(len(self.slots.layout)==1,'LAYOUT_CONTRATO')
-    def reopen(self,data):return Resource(data,self.project,self.ascii_compat,self.character_message,self.center_choices,self.variable_dialogue)
+    def reopen(self,data):return Resource(data,self.project,self.ascii_compat,self.character_message,self.center_choices,self.variable_dialogue,self.scene_profile)
     def normalized_body(self):
         if not self.slots.layout:return self.body
         body=bytearray(self.body)
@@ -357,4 +388,12 @@ def opening_priority(docs):
             if len(common.slots.priority)>=1200:break
             if counts[event]<96:common.slots.priority.add(p);counts[event]+=1
         marked+=int(bool(counts))
+    if not marked and not any(getattr(d.slots,'priority',()) or getattr(d,'opening_priority',()) for d in docs.values()):
+        # Some title screens have no literal dialog. Sample the first pages of
+        # short map scripts, rather than letting a huge common-event DB starve
+        # these first scenes. No assumption that these maps are really loaded first.
+        maps=sorted(((p,d) for p,d in docs.items() if isinstance(d,Resource) and p.suffix.lower()=='.mps' and d.slots),key=lambda x:(len(x[1].slots),x[0].name))
+        for path,doc in maps[:8]:
+            selected=[p for p,e,role,t in doc.slots if role in ('dialogue','choice')][:32]
+            if selected:doc.slots.priority.update(selected);doc.opening_rank=0;marked+=1
     return marked

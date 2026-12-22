@@ -45,7 +45,7 @@ def event_lines(text):
             if re.fullmatch(r"[A-Za-zÀ-ÿぁ-ヿ一-鿿0-9 ・.'’!?()（）-]{1,35}[:：]",s):continue
         yield p,q,'dialogue',v
 
-SCENE_ACTOR=re.compile(r'[＠@][0-9０-９]{1,3}(?:[ \t　].*)?\Z')
+SCENE_ACTOR=re.compile(r'[＠@](?:[0-9０-９]{1,3}[+＋]?|[?？]{1,3})(?:[ \t　].*)?\Z')
 SCENE_CONTROL=re.compile(r'^(?:[＠@◆【]|[/／]{2,})')
 def scene_script(text):
     # WOLF custom interpreter: numbered actor codes, numbered scene headers,

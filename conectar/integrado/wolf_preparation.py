@@ -52,7 +52,7 @@ class PreparationWindow:
                 elif w.get('indexed',0):
                     mode=w.get('startup_policy','auto')
                     gui.EnableWindow(button,not self.session.preparation_early.is_set())
-                    last='Abrirá con los textos preparados; los demás quedarán en memoria.' if mode in ('30s','manual-early') or self.session.preparation_early.is_set() else 'Preparando todos los textos antes de abrir.'
+                    last='Priorizando el inicio (hasta 15 segundos de traducción).' if mode=='opening' else 'Abrirá con los textos preparados; los demás quedarán en memoria.' if mode in ('30s','manual-early','cached') or self.session.preparation_early.is_set() else 'Preparando recursos antes de abrir.'
                     msg=f"OPUS y memoria: {o.get('translated',0)+o.get('cached',0)} textos\r\nPendientes: {w.get('pending',0)}\r\n{last}\r\nNo pulses nuevamente el lanzador."
                 else:msg='Comprobando la copia privada y leyendo los textos.\r\nNo pulses nuevamente el lanzador.'
                 gui.SetWindowText(label,msg)
