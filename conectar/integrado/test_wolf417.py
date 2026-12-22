@@ -444,7 +444,7 @@ def regression429(d):
     key=('dialogue',old);bank.rejected.add(bad)
     fake=types.SimpleNamespace(slug='WOLF',wolf_keys={key,bad},wolf_all_static={bad},wolf_coverage_next=0,
         bank=bank,worker={'pending':0},docs={target:doc},ready={target:(1,0)},copy=folder,side=folder,
-        wolf_doc_misses={target:{'dialogue':2}},wolf_deferred=set(),s=types.SimpleNamespace(common={'revision':'nativo-v4.34'}))
+        wolf_doc_misses={target:{'dialogue':2}},wolf_deferred=set(),s=types.SimpleNamespace(common={'revision':'nativo-v4.35'}))
     Adapter.coverage(fake,True)
     report=(folder/'wolf-coverage-v1.json').read_text()
     assert fake.worker['pending']==0 and fake.worker['unresolved_keys']==1 and fake.worker['rejected_keys']==1 and fake.worker['static_pending']==1
@@ -509,7 +509,7 @@ def regression431(d):
         wolf_coverage_next=0,bank=types.SimpleNamespace(known={key:'Frase neutra.'},rejected=set()),worker={},
         docs={},ready={},copy=folder,side=folder,wolf_doc_misses={},wolf_deferred=set(),
         wolf_audit_only={folder/'Unclassified.mps':({'command:103:0:0':3},{},False,{'parsed_string_fields':4,'unclassified_probable':3,'unclassified_other':1},False)},
-        s=types.SimpleNamespace(common={'revision':'nativo-v4.34'}))
+        s=types.SimpleNamespace(common={'revision':'nativo-v4.35'}))
     Adapter.coverage(fake,True)
     report=json.loads((folder/'wolf-coverage-v1.json').read_text())
     assert report['resources_audited']==1 and report['resources_without_verified_slots']==1
@@ -754,7 +754,7 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
+        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
     print('WOLF432_DETECTION_BUDGET_STORAGE_COVERAGE_OK')
 def regression434(d):
     from wolf_bank import english_residual
@@ -795,6 +795,97 @@ def regression434(d):
     bounded=metadata_inventory(root,selected,max_entries=1)
     assert bounded['limited'] and bounded['entries_examined']<=1
     print('WOLF434_NEUTRAL_VALIDATION_AND_INVENTORY_OK',flush=True)
+
+
+def regression435(d):
+    from wolf_bank import english_residual
+    from wolf_launch import background_needed, preparation_budget
+    from adaptadores import Adapter
+    import types
+    folder=Path(d)/'neutral435';folder.mkdir()
+    bank=WolfBank(folder,folder,'435a'*16,collections.Counter())
+    fixtures=[
+        ('Please open the window.','Por favor, abre la ventana.','Lantern','Linterna'),
+        ('Please close the door.','Por favor, cierra la puerta.','Compass','Brújula'),
+        ('The room is ready.','La habitación está lista.','Curtain','Cortina'),
+    ]
+    for source,target,short,translated in fixtures:
+        block=source+'\n'+short
+        bank.known['dialogue',source]=target
+        assert bank.acceptable(short,translated)
+        assert set(bank.segments('dialogue',block))=={('dialogue',source),('dialogue',short)}
+        assert bank.lookup('dialogue',block)==block
+        assert bank.last_lookup_reason=='pending'
+        assert sum(not bank.prior(*k) for k in bank.segments('dialogue',block))==1
+        bank.known['dialogue',short]=translated
+        assert bank.lookup('dialogue',block)==target+'\n'+translated
+        assert all(bank.prior(*k) for k in bank.segments('dialogue',block))
+    # Unknown leading names are not automatically translated; known actors
+    # remain intact even with punctuation and control codes.
+    source,target=fixtures[0][:2]
+    assert ('dialogue','Orion') not in bank.segments('dialogue','Orion')
+    assert ('dialogue','Orion') not in bank.segments('dialogue','Orion\n'+source)
+    bank.names.add('orion')
+    assert bank.lookup('dialogue',source+'\nOrion!')==target+'\nOrion!'
+    assert bank.lookup('dialogue','Orion:\n'+source)=='Orion:\n'+target
+    assert bank.lookup('dialogue',r'\c[1]'+source)==r'\c[1]'+target
+    assert english_residual('Please open the window.','Por favor, abre the ventana.')
+    assert english_residual('What is in the box?','What hay en la caja?')
+    bank.names.add('the lighthouse')
+    assert bank.acceptable('Visit The Lighthouse.','Visita The Lighthouse.')
+    assert not bank.acceptable('Visit The Lighthouse.','Visita el faro.')
+    assert english_residual('Visit The Lighthouse with us.','Visita The Lighthouse with nosotros.',bank.names)
+    assert not english_residual('I have read the book.','He leído el libro.')
+    # Revalidation of assembled outputs closes gaps even if a bad value
+    # was injected into the in-process cache.
+    bank.known['dialogue',source]='Por favor, abre the ventana.'
+    assert bank.lookup('dialogue',source)==source and bank.last_lookup_reason=='mixed_language'
+    bank.known['dialogue',source]=target
+    # Real structural re-read of a neutral synthetic common event; unknown
+    # strings and paths must not change.
+    block=source+'\nLantern'
+    raw=common(144).replace(st(b'Please open the door.'),st(block.encode('utf8')),1)
+    doc=Resource(raw)
+    out,n,c=doc.build(bank.lookup)
+    assert n>0 and doc.same_structure(doc.reopen(out))
+    assert any(r=='dialogue' and t==target+'\nLinterna' for _,_,r,t in doc.reopen(out).slots)
+    assert b'Image/Save.png' in out
+    # Layout work carries over after the warm bank closes. The narrower
+    # rectangle takes precedence; never retry a persisted exact attempt.
+    choice=('choice','Open the map')
+    other=('choice','Close the map')
+    bank.queue_fit(choice,32);bank.queue_fit(choice,12)
+    assert bank.fit_requests[choice]==12
+    handoff=dict(bank.fit_requests)
+    handoff[other]=9
+    bank.close()
+    bank=WolfBank(folder,folder,'435a'*16,collections.Counter())
+    assert bank.resume_fit(handoff,{choice})==1
+    assert bank.fit_requests=={choice:12}
+    bank.fit_requests.clear()
+    bank.db.execute('INSERT INTO wolf_fit_attempt VALUES (?,?)',(bank.key(*choice),12))
+    assert bank.resume_fit(handoff,{choice})==0
+    bank.queue_fit(choice,10)
+    assert bank.fit_requests=={choice:10}
+    bank.close()
+    assert background_needed({'state':'resources','prelaunch_pending':0,'fit_retry_pending':1})
+    assert background_needed({'state':'resources','prelaunch_pending':2,'fit_retry_pending':0})
+    assert not background_needed({'state':'resources','prelaunch_pending':0,'fit_retry_pending':0})
+    assert not background_needed({'state':'unsupported','prelaunch_pending':2,'fit_retry_pending':2})
+    assert preparation_budget('static',True)==15
+    # A quiet queue and a resolved key are not a claim of complete scope.
+    key=('dialogue','Neutral text.')
+    fake=types.SimpleNamespace(slug='WOLF',wolf_keys={key},wolf_all_static=set(),wolf_coverage_next=0,
+        bank=types.SimpleNamespace(known={key:'Texto neutral.'},rejected=set()),
+        worker={'pending':0,'fit_retry_pending':1,'metadata_inventory':{'not_selected_files':3,'limited':False}},
+        docs={},ready={},copy=folder,side=folder,wolf_doc_misses={},wolf_deferred=set(),wolf_audit_only={},live={'skipped_fit':1},
+        s=types.SimpleNamespace(common={'revision':'development-neutral'}))
+    Adapter.coverage(fake,True)
+    report=json.loads((folder/'wolf-coverage-v1.json').read_text())
+    assert report['coverage_status']=='incomplete_or_unclassified'
+    assert report['coverage_signals']['queue']==0 and report['coverage_signals']['not_selected_files']==3
+    assert report['coverage_signals']['fit_retry_pending']==1 and not report['presentation_verified']
+    print('WOLF435_NEUTRAL_COMPLETE_BLOCKS_HANDOFF_AND_COVERAGE_OK',flush=True)
 
 def isolated_test_run():
     # Each regression process gets its own recovery vault. On Windows,

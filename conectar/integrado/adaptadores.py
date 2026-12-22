@@ -85,7 +85,7 @@ class Adapter:
     def __init__(self,s,game,side,sha,exchange):
         self.s=s;self.game=game;self.home=game.parent;self.side=side;self.sha=sha;self.exchange=exchange
         self.slug=s.slug;self.worker=s.worker;self.live=s.live
-        self.copy=side/'juego';self.wolf_source=self.home;self.wolf_catalog_source=None;self.procgame=game;self.bridge=False;self.wolf_running=False;self.wolf_doc_misses={};self.wolf_doc_fit={};self.wolf_doc_partial={};self.wolf_doc_lookup={};self.wolf_probe_pairs=[];self.wolf_deferred=set();self.wolf_content_id=sha;self.wolf_keys=set();self.wolf_all_static=set();self.wolf_coverage_next=0;self.wolf_audit_only={}
+        self.copy=side/'juego';self.wolf_source=self.home;self.wolf_catalog_source=None;self.procgame=game;self.bridge=False;self.wolf_running=False;self.wolf_doc_misses={};self.wolf_doc_fit={};self.wolf_doc_partial={};self.wolf_doc_lookup={};self.wolf_probe_pairs=[];self.wolf_deferred=set();self.wolf_content_id=sha;self.wolf_keys=set();self.wolf_all_static=set();self.wolf_coverage_next=0;self.wolf_audit_only={};self.wolf_resume_fit={}
         self.wolf_ascii=sha=='4672342c2abbc3d4d352908b79ccf0bcbd790c0f55a7d3b2159eee2cd8fae2bd'
         if self.slug=='WOLF':
             mode=side/'wolf-layout.txt'
@@ -462,14 +462,31 @@ class Adapter:
                            parsed_resource_gap=max(0,self.worker.get('files',len(resources))-len(resources)),
                            unclassified_text_fields=sum(audit.values()),display_references=dict(refs),
                            coverage_report='wolf-coverage-v1.json',coverage_resources=len(resources),coverage_audit_only=len(getattr(self,'wolf_audit_only',{})),presentation_verified=False)
-        report=dict(schema='ia-wolf-coverage-v1',revision=self.s.common['revision'] if hasattr(self.s,'common') else 'nativo-v4.34',
+        pending_signals={
+            'queue':self.worker.get('pending',0),
+            'unresolved_keys':len(missing),
+            'not_selected_files':self.worker.get('metadata_inventory',{}).get('not_selected_files',0),
+            'unclassified_fields':self.worker['unclassified_text_fields'],
+            'incomplete_dialogue':self.worker.get('dialogue_incomplete',0),
+            'mixed_language':self.worker.get('lookup_reasons',{}).get('mixed_language',0),
+            'ambiguous_fragments':self.worker.get('lookup_reasons',{}).get('ambiguous',0),
+            'fit_skipped':self.live.get('skipped_fit',0) if hasattr(self,'live') else 0,
+            'fit_retry_pending':self.worker.get('fit_retry_pending',0),
+            'skipped_resources':self.worker.get('skipped',0),
+            'parsed_resource_gap':self.worker['parsed_resource_gap'],
+            'limited_inventory':bool(limited_resources or self.worker.get('metadata_inventory',{}).get('limited',False)),
+        }
+        # Signals use different units; do not sum them into a fake percentage.
+        self.worker['coverage_status']='incomplete_or_unclassified' if any(pending_signals.values()) else 'selected_scope_only'
+        self.worker['coverage_signals']=pending_signals
+        report=dict(schema='ia-wolf-coverage-v1',revision=self.s.common['revision'] if hasattr(self.s,'common') else 'nativo-v4.35',
                     content_sha=self.worker.get('content_sha',''),candidate_keys=len(self.wolf_keys),
                     resolved_keys=len(self.wolf_keys)-len(missing),unresolved_keys=len(missing),rejected_keys=rejected_now,
                     static_pending=self.worker['static_pending'],unclassified=dict(audit.most_common(80)),
                     display_references=dict(refs),resources=resources,presentation_verified=False,resources_audited=len(resources),resources_without_verified_slots=len(getattr(self,'wolf_audit_only',{})),
                     field_inventory=dict(inventory),inventory_scope='parsed command string arguments and database row string fields; excludes metadata, catalogs, images, runtime-generated text and unparsed resources',
                     inventory_limited_resources=limited_resources,parsed_resource_gap=self.worker['parsed_resource_gap'],
-                    skipped_resources=self.worker.get('skipped',0),skip_reasons=self.worker.get('skip_reasons',{}),metadata_inventory=self.worker.get('metadata_inventory',{}))
+                    skipped_resources=self.worker.get('skipped',0),skip_reasons=self.worker.get('skip_reasons',{}),metadata_inventory=self.worker.get('metadata_inventory',{}),coverage_status=self.worker['coverage_status'],coverage_signals=pending_signals)
         try:atom(self.side/'wolf-coverage-v1.json',json.dumps(report,ensure_ascii=True,separators=(',',':')).encode())
         except (OSError,ValueError):self.worker['coverage_report']='unavailable'
 
@@ -698,6 +715,13 @@ class Adapter:
                 self.docs.clear();self.slots.clear();self.pending.clear();self.dirty.clear();self.wolf_audit_only.clear()
                 self.worker.update(files=0,skipped=0,indexed=0,messages=0,choices=0,filtered=0,compressed_maps=0,database_files=0,picture_texts=0,image_text_assets=0,variable_dialogues=0,variable_choices=0,external_catalog_files=0,external_catalog_slots=0,skip_reasons={})
             self.index()
+            if self.slug=='WOLF' and not warm:
+                # The warm bank is closed before the game starts. Retain
+                # pending layout searches for verified indexed choices only;
+                # already loaded databases remain deferred until exit.
+                self.worker['fit_resumed']=self.bank.resume_fit(self.wolf_resume_fit,self.slots)
+                self.worker['fit_retry_pending']=len(self.bank.fit_requests)
+                self.wolf_resume_fit.clear()
             if not self.bridge and not self.docs:
                 self.worker.update(state='unsupported',reason='SIN_RECURSOS_COMPATIBLES');return
             if self.slug!='Bakin' and not self.java_profile:
@@ -805,6 +829,8 @@ class Adapter:
                         self.worker['fit_retried']=self.s.opus.get('fit_retried',0);self.s.persist()
                     self.flush()
             if self.slug=='WOLF' and warm:
+                self.wolf_resume_fit=dict(self.bank.fit_requests)
+                self.worker['fit_retry_pending']=len(self.wolf_resume_fit)
                 self.coverage(True)
                 self.worker.update(prelaunch_applied=self.live['resource_replacements'],prelaunch_pending=len(self.pending),prelaunch_rejected=len(self.bank.rejected),opening_pending=sum(not self.bank.prior(*k) for k in self.wolf_opening))
                 if startup:

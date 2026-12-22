@@ -3,7 +3,7 @@ import ctypes,hashlib,json,os,sys,subprocess,threading,time,tempfile,msvcrt
 from pathlib import Path
 import psutil,win32gui,win32process
 from pantalla import Keys,Panel
-from wolf_launch import session_lock,retry_start,transient,SessionActive,is_owned_launch
+from wolf_launch import session_lock,retry_start,transient,SessionActive,is_owned_launch,background_needed
 from wolf_preparation import PreparationWindow,focus_preparation
 from adaptadores import Adapter,digest,safe,atom,java_manifest
 root=Path(sys.executable).resolve().parent
@@ -37,7 +37,7 @@ class Session:
     def __init__(self,perfil,sha):
         self.idx,self.slug=PROFILES[perfil];self.perfil=perfil
         self.t0=time.monotonic();self.next=0;self.done=threading.Event();self.preparation_early=threading.Event();self.preparation_full=threading.Event();self.game_exited=threading.Event()
-        self.common=dict(revision='nativo-v4.34' if self.slug=='WOLF' else 'nativo-v4.13',motor=self.idx,profile=self.slug,game_sha=sha[:12],started_unix=int(time.time()))
+        self.common=dict(revision='nativo-v4.35' if self.slug=='WOLF' else 'nativo-v4.13',motor=self.idx,profile=self.slug,game_sha=sha[:12],started_unix=int(time.time()))
         self.session=dict(state='starting',pid=0,duration_ms=0,exit_code='pending',window_ready=False)
         self.live=dict(connected=False,resource_replacements=0,resource_choices=0,native_replacements=0,native_choices=0,
                        skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
@@ -159,7 +159,7 @@ class Session:
         vivos={psutil.Process(p.pid)};activos={p.pid}
         if self.slug=='WOLF':ad.wolf_running=True
         task=None
-        if self.slug!='WOLF' or self.worker.get('prelaunch_pending',0)>0:
+        if self.slug!='WOLF' or background_needed(self.worker):
             task=threading.Thread(target=ad.work,daemon=True);task.start()
         elif self.worker['state']!='unsupported' and self.worker['state']!='error':self.worker['state']='resources'
         refresh=0;l=self.live;config_restored=False;child_deadline=time.monotonic()+90;wolf_probe_started=False
@@ -306,7 +306,7 @@ def main(args):
             if old.get('game_sha')==sha[:12] and old.get('state')=='running' and proc.create_time()>=old['started_unix']-3 and loc in ((game_dir/nombre).resolve(),(side/'juego'/nombre).resolve()):
                 return 0
         except (OSError,ValueError,KeyError,psutil.Error):pass
-        write('launch',{'revision':'nativo-v4.34','game_sha':sha[:12],'started_unix':int(time.time()),'state':'error','reason':'SESION_BLOQUEADA' if transient(e) else 'SESION_ACCESO','winerror':getattr(e,'winerror',0),'attempts':attempts,'launch_id':os.environ.get('IA_WOLF_START_ID',''),'schema':'ia-wolf-launch-v1'})
+        write('launch',{'revision':'nativo-v4.35','game_sha':sha[:12],'started_unix':int(time.time()),'state':'error','reason':'SESION_BLOQUEADA' if transient(e) else 'SESION_ACCESO','winerror':getattr(e,'winerror',0),'attempts':attempts,'launch_id':os.environ.get('IA_WOLF_START_ID',''),'schema':'ia-wolf-launch-v1'})
         return 1
     return 0
 if __name__=='__main__':

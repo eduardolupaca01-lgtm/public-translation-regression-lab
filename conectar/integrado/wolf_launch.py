@@ -48,6 +48,12 @@ def preparation_budget(mode,startup,warm=False,wolf=True):
     if startup or warm:return 15.0
     return 3.0
 
+def background_needed(worker):
+    # An empty translation queue does not mean the layout retry queue is
+    # empty. Never start background work for unsupported/error states.
+    if worker.get('state') in ('unsupported','error'):return False
+    return bool(worker.get('prelaunch_pending',0)>0 or worker.get('fit_retry_pending',0)>0)
+
 def is_owned_launch(record,game_sha,worker_exe,game_name,lookup):
     """Exclude stale/mismatched PID, warm preparation, or unrelated worker."""
     from pathlib import Path

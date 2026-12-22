@@ -10,15 +10,15 @@ PREFIX = "conectar/integrado/"
 # Reviewed WOLF-only changes in shared host code; exact Git blob hashes
 # make any future unreviewed change to these files fail the build.
 SHARED = {
-    "adaptadores.py": "a20828de4c1b7fd97df70b288e277fda9abd0100",
-    "lanzador.go": "e7c26114f18fe4caa4df3f4932ff2a5321890ead",
-    "lectura.py": "a16e1e9f2748a7474d00b6f2dbb3273056bc5118",
-    "panel_windows.go": "e222b8eb3a033a345c6750bdbb9a59284fc4256e",
+    "adaptadores.py": "526110ddf618db209ce9c2b6c10508795e6273b2",
+    "lanzador.go": "196cfb32dcdce060e095851467d0e0690b66b9a4",
+    "lectura.py": "fa072a1a7d10de3be89fb5dbf5eb4688ca8eebe8",
+    "panel_windows.go": "da77cf29e7e51044c0331a60cd97f9f37bccd521",
     "integrar.py": "100b7e7a758d7898775651917d9afc0cff54f8ac",
     "verificar_test.go": "9248599f3fea0e5be2ab0ecbe5717588cac9a7e8",
 }
 # A limited, explicitly owned set for this release. New modules need review.
-OWNED = {"wolf_text.py", "wolf_bank.py", "wolf_inventory.py", "test_wolf417.py", "verify_wolf_isolation.py"}
+OWNED = {"wolf_text.py", "wolf_bank.py", "wolf_launch.py", "wolf_inventory.py", "test_wolf417.py", "verify_wolf_isolation.py"}
 WORKFLOW = ".github/workflows/conectar-piloto.yml"
 
 
