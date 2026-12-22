@@ -85,7 +85,7 @@ class Adapter:
     def __init__(self,s,game,side,sha,exchange):
         self.s=s;self.game=game;self.home=game.parent;self.side=side;self.sha=sha;self.exchange=exchange
         self.slug=s.slug;self.worker=s.worker;self.live=s.live
-        self.copy=side/'juego';self.wolf_source=self.home;self.wolf_catalog_source=None;self.procgame=game;self.bridge=False;self.wolf_running=False;self.wolf_doc_misses={};self.wolf_doc_fit={};self.wolf_doc_partial={};self.wolf_doc_lookup={};self.wolf_probe_pairs=[];self.wolf_deferred=set();self.wolf_content_id=sha;self.wolf_keys=set();self.wolf_all_static=set();self.wolf_coverage_next=0;self.wolf_audit_only={};self.wolf_resume_fit={}
+        self.copy=side/'juego';self.wolf_source=self.home;self.wolf_catalog_source=None;self.procgame=game;self.bridge=False;self.wolf_running=False;self.wolf_doc_misses={};self.wolf_doc_fit={};self.wolf_doc_partial={};self.wolf_doc_lookup={};self.wolf_probe_pairs=[];self.wolf_deferred=set();self.wolf_content_id=sha;self.wolf_keys=set();self.wolf_all_static=set();self.wolf_coverage_next=0;self.wolf_audit_only={};self.wolf_resume_fit={};self.wolf_disk_verified=set()
         self.wolf_ascii=sha=='4672342c2abbc3d4d352908b79ccf0bcbd790c0f55a7d3b2159eee2cd8fae2bd'
         if self.slug=='WOLF':
             mode=side/'wolf-layout.txt'
@@ -446,7 +446,7 @@ class Adapter:
             n,c=self.ready.get(target,(0,0))
             resources.append(dict(path_id=hashlib.sha256(target.relative_to(self.copy).as_posix().encode()).hexdigest()[:16],
                                   kind='catalog' if isinstance(doc,ExternalCatalog) else 'map' if target.suffix.lower()=='.mps' else 'database' if getattr(doc,'project',None) is not None else 'common',
-                                  slots=len(doc.slots),applied=n,choices=c,unmodified=self.wolf_doc_misses.get(target,{}),
+                                  slots=len(doc.slots),applied=n,choices=c,disk_verified=target in getattr(self,'wolf_disk_verified',set()),unmodified=self.wolf_doc_misses.get(target,{}),
                                   unclassified=dict(Counter(a).most_common(24)),refs=dict(r),
                                   scan_limited=getattr(doc.slots,'audit_limited',False),deferred=target in self.wolf_deferred,
                                   lookup_reasons=getattr(self,'wolf_doc_lookup',{}).get(target,{}),audit_only=False,
@@ -454,7 +454,7 @@ class Adapter:
         for target,(a,r,limited,fields,inventory_limited) in getattr(self,'wolf_audit_only',{}).items():
             audit.update(a);refs.update(r);inventory.update(fields)
             resources.append(dict(path_id=hashlib.sha256(target.relative_to(self.copy).as_posix().encode()).hexdigest()[:16],
-                                  kind='map' if target.suffix.lower()=='.mps' else 'resource',slots=0,applied=0,choices=0,
+                                  kind='map' if target.suffix.lower()=='.mps' else 'resource',slots=0,applied=0,choices=0,disk_verified=False,
                                   unmodified={},unclassified=dict(Counter(a).most_common(24)),refs=r,scan_limited=limited,
                                   deferred=False,lookup_reasons={},audit_only=True,field_inventory=fields,inventory_limited=inventory_limited))
         limited_resources=sum(bool(r['inventory_limited']) for r in resources)
@@ -473,20 +473,22 @@ class Adapter:
             'fit_skipped':self.live.get('skipped_fit',0) if hasattr(self,'live') else 0,
             'fit_retry_pending':self.worker.get('fit_retry_pending',0),
             'skipped_resources':self.worker.get('skipped',0),
+            'disk_readback_failures':self.worker.get('disk_readback_failures',0),
+            'resource_write_errors':self.worker.get('resource_write_errors',0),
             'parsed_resource_gap':self.worker['parsed_resource_gap'],
             'limited_inventory':bool(limited_resources or self.worker.get('metadata_inventory',{}).get('limited',False)),
         }
         # Signals use different units; do not sum them into a fake percentage.
         self.worker['coverage_status']='incomplete_or_unclassified' if any(pending_signals.values()) else 'selected_scope_only'
         self.worker['coverage_signals']=pending_signals
-        report=dict(schema='ia-wolf-coverage-v1',revision=self.s.common['revision'] if hasattr(self.s,'common') else 'nativo-v4.35',
+        report=dict(schema='ia-wolf-coverage-v1',revision=self.s.common['revision'] if hasattr(self.s,'common') else 'nativo-v4.36',
                     content_sha=self.worker.get('content_sha',''),candidate_keys=len(self.wolf_keys),
                     resolved_keys=len(self.wolf_keys)-len(missing),unresolved_keys=len(missing),rejected_keys=rejected_now,
                     static_pending=self.worker['static_pending'],unclassified=dict(audit.most_common(80)),
                     display_references=dict(refs),resources=resources,presentation_verified=False,resources_audited=len(resources),resources_without_verified_slots=len(getattr(self,'wolf_audit_only',{})),
                     field_inventory=dict(inventory),inventory_scope='parsed command string arguments and database row string fields; excludes metadata, catalogs, images, runtime-generated text and unparsed resources',
                     inventory_limited_resources=limited_resources,parsed_resource_gap=self.worker['parsed_resource_gap'],
-                    skipped_resources=self.worker.get('skipped',0),skip_reasons=self.worker.get('skip_reasons',{}),metadata_inventory=self.worker.get('metadata_inventory',{}),coverage_status=self.worker['coverage_status'],coverage_signals=pending_signals)
+                    skipped_resources=self.worker.get('skipped',0),skip_reasons=self.worker.get('skip_reasons',{}),metadata_inventory=self.worker.get('metadata_inventory',{}),coverage_status=self.worker['coverage_status'],coverage_signals=pending_signals,disk_verified_resources=self.worker.get('disk_verified_resources',0))
         try:atom(self.side/'wolf-coverage-v1.json',json.dumps(report,ensure_ascii=True,separators=(',',':')).encode())
         except (OSError,ValueError):self.worker['coverage_report']='unavailable'
 
@@ -517,6 +519,7 @@ class Adapter:
                 f.write(json.dumps(dict(role=item[0],reason=reason,source=item[1]),ensure_ascii=False)+'\n')
         except OSError:self.worker['audit_error']='JAVA_DIAGNOSTICO_ESCRITURA'
     def flush(self,limit=None,after_exit=False):
+        if self.slug=='WOLF' and not hasattr(self,'wolf_disk_verified'):self.wolf_disk_verified=set()
         if self.slug=='WOLF' and self.wolf_running:
             # WOLF commonly holds BasicData in memory. Do not mutate already
             # loaded databases or promise live renderer updates. External
@@ -550,6 +553,13 @@ class Adapter:
                     if current!=raw:
                         if current!=doc.source and not doc.same_structure(doc.reopen(current)):raise ValueError('COPIA_DISTINTA')
                         atom(target,raw)
+                        # Verify what actually persisted on disk, not only
+                        # the parser's in-memory proposal. Never claim a
+                        # prior successful write when verification fails.
+                        if not safe(target) or target.read_bytes()!=raw:
+                            self.worker['disk_readback_failures']=self.worker.get('disk_readback_failures',0)+1
+                            raise ValueError('COPIA_LECTURA_POSTERIOR')
+                    self.wolf_disk_verified.add(target)
                     self.ready[target]=(count,options)
                     if hasattr(self,'wolf_doc_partial'):self.wolf_doc_partial[target]=min(partial,count)
                     self.wolf_doc_misses[target]=dict(doc.misses);self.wolf_doc_fit[target]=doc.fit_skipped
@@ -561,11 +571,17 @@ class Adapter:
                     self.ready[target]=(count,options)
                 self.dirty.discard(target)
             except PermissionError:
+                if self.slug=='WOLF':
+                    self.ready.pop(target,None);self.wolf_disk_verified.discard(target)
                 self.worker['reason']='ARCHIVO_EN_USO'
             except (OSError,ValueError,IndexError):
+                if self.slug=='WOLF':
+                    self.ready.pop(target,None);self.wolf_disk_verified.discard(target)
+                    self.worker['resource_write_errors']=self.worker.get('resource_write_errors',0)+1
                 self.worker['skipped']+=1;self.dirty.discard(target)
         self.live.update(resource_replacements=sum(n for n,c in self.ready.values()),resource_choices=sum(c for n,c in self.ready.values()))
         if self.slug=='WOLF':
+            self.worker['disk_verified_resources']=len(self.wolf_disk_verified)
             self.live['skipped_fit']=sum(self.wolf_doc_fit.values())
             self.worker['layout_adjustments']=sum(d.layout_applied for d in self.docs.values())
             misses=defaultdict(int)

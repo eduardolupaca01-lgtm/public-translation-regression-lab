@@ -103,10 +103,16 @@ class ExternalCatalog:
     variable_dialogue=False;compressed=False;layout_applied=0;fit_skipped=0
     def __init__(self,raw,kind):
         self.source=raw;self.kind=kind;self.misses=collections.Counter();self.layout={}
-        self.bom=raw.startswith(codecs.BOM_UTF8)
-        self.codec='cp932' if kind=='evtext' else 'utf-8-sig' if self.bom else 'utf8'
-        self.body=raw.decode(self.codec)
-        require(self.body.encode(self.codec)==raw,'CATALOGO_CODEC')
+        # Respect explicit encoding signatures before checking the known
+        # catalog grammar. Never guess an ambiguous encoding or a new
+        # catalog schema. The byte-order marker stays exactly as supplied.
+        require(not raw.startswith((codecs.BOM_UTF32_LE,codecs.BOM_UTF32_BE)),'CATALOGO_CODEC')
+        self.bom=b''
+        self.codec='cp932' if kind=='evtext' else 'utf8'
+        for marker,codec in ((codecs.BOM_UTF8,'utf8'),(codecs.BOM_UTF16_LE,'utf-16-le'),(codecs.BOM_UTF16_BE,'utf-16-be')):
+            if raw.startswith(marker):self.bom=marker;self.codec=codec;break
+        self.body=raw[len(self.bom):].decode(self.codec)
+        require('\0' not in self.body and self.bom+self.body.encode(self.codec)==raw,'CATALOGO_CODEC')
         if kind=='evtext':
             require(re.search(r'(?m)^/(?:evcg|bgvv|fin|fout|sese|f|wait|/)',self.body),'CATALOGO_EVENTO')
             self.slots=list(event_lines(self.body))
@@ -119,7 +125,7 @@ class ExternalCatalog:
         self.counts=collections.Counter(r for _,_,r,_ in self.slots)
     def reopen(self,raw):return ExternalCatalog(raw,self.kind)
     def same_structure(self,other):
-        if self.codec!=other.codec or self.kind!=other.kind or len(self.slots)!=len(other.slots):return False
+        if self.bom!=other.bom or self.codec!=other.codec or self.kind!=other.kind or len(self.slots)!=len(other.slots):return False
         a=b=0
         for (p,q,r,_),(i,j,k,_) in zip(self.slots,other.slots):
             if r!=k or self.body[a:p]!=other.body[b:i]:return False
@@ -163,7 +169,7 @@ class ExternalCatalog:
                 continue
             for a,b,role,dst in replacements:
                 chunks.extend((self.body[pos:a],dst));pos=b;changed+=1;choices+=int(role=='choice')
-        chunks.append(self.body[pos:]);raw=''.join(chunks).encode(self.codec)
+        chunks.append(self.body[pos:]);raw=self.bom+''.join(chunks).encode(self.codec)
         if changed:require(self.same_structure(self.reopen(raw)),'CATALOGO_RELECTURA')
         return raw,changed,choices
 

@@ -444,7 +444,7 @@ def regression429(d):
     key=('dialogue',old);bank.rejected.add(bad)
     fake=types.SimpleNamespace(slug='WOLF',wolf_keys={key,bad},wolf_all_static={bad},wolf_coverage_next=0,
         bank=bank,worker={'pending':0},docs={target:doc},ready={target:(1,0)},copy=folder,side=folder,
-        wolf_doc_misses={target:{'dialogue':2}},wolf_deferred=set(),s=types.SimpleNamespace(common={'revision':'nativo-v4.35'}))
+        wolf_doc_misses={target:{'dialogue':2}},wolf_deferred=set(),s=types.SimpleNamespace(common={'revision':'nativo-v4.36'}))
     Adapter.coverage(fake,True)
     report=(folder/'wolf-coverage-v1.json').read_text()
     assert fake.worker['pending']==0 and fake.worker['unresolved_keys']==1 and fake.worker['rejected_keys']==1 and fake.worker['static_pending']==1
@@ -509,7 +509,7 @@ def regression431(d):
         wolf_coverage_next=0,bank=types.SimpleNamespace(known={key:'Frase neutra.'},rejected=set()),worker={},
         docs={},ready={},copy=folder,side=folder,wolf_doc_misses={},wolf_deferred=set(),
         wolf_audit_only={folder/'Unclassified.mps':({'command:103:0:0':3},{},False,{'parsed_string_fields':4,'unclassified_probable':3,'unclassified_other':1},False)},
-        s=types.SimpleNamespace(common={'revision':'nativo-v4.35'}))
+        s=types.SimpleNamespace(common={'revision':'nativo-v4.36'}))
     Adapter.coverage(fake,True)
     report=json.loads((folder/'wolf-coverage-v1.json').read_text())
     assert report['resources_audited']==1 and report['resources_without_verified_slots']==1
@@ -754,7 +754,7 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
+        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
     print('WOLF432_DETECTION_BUDGET_STORAGE_COVERAGE_OK')
 def regression434(d):
     from wolf_bank import english_residual
@@ -886,6 +886,45 @@ def regression435(d):
     assert report['coverage_signals']['queue']==0 and report['coverage_signals']['not_selected_files']==3
     assert report['coverage_signals']['fit_retry_pending']==1 and not report['presentation_verified']
     print('WOLF435_NEUTRAL_COMPLETE_BLOCKS_HANDOFF_AND_COVERAGE_OK',flush=True)
+
+
+def regression436(d):
+    import codecs,types,threading
+    from unittest.mock import patch
+    from adaptadores import Adapter
+    source='// note\r\n/evcg,1/0\r\nAlex:\r\nThe menu is ready.\r\n/fin\r\n'
+    for bom,codec in ((codecs.BOM_UTF8,'utf8'),(codecs.BOM_UTF16_LE,'utf-16-le'),(codecs.BOM_UTF16_BE,'utf-16-be')):
+        original=bom+source.encode(codec)
+        doc=ExternalCatalog(original,'evtext')
+        assert len(doc.slots)==1 and doc.slots[0][3]=='The menu is ready.'
+        out,n,c=doc.build(lambda r,t:'El menú está listo.')
+        assert (n,c)==(1,0) and out.startswith(bom)
+        assert out[len(bom):].decode(codec)==source.replace('The menu is ready.','El menú está listo.')
+        assert doc.same_structure(doc.reopen(out))
+        if codec!='utf8':assert not doc.same_structure(ExternalCatalog(codecs.BOM_UTF8+source.encode('utf8'),'evtext'))
+    for raw in (codecs.BOM_UTF32_LE+source.encode('utf-32-le'),source.replace('menu','menu\0').encode('utf8')):
+        try:ExternalCatalog(raw,'evtext');raise AssertionError('unsupported catalog encoding accepted')
+        except ValueError:pass
+    folder=Path(d).resolve()/'neutral436';folder.mkdir()
+    original,project=database();target=folder/'DataBase.dat';target.write_bytes(original)
+    doc=Resource(original,project)
+    ad=types.SimpleNamespace(slug='WOLF',wolf_running=False,dirty={target},docs={target:doc},worker={'skipped':0},live={},
+        wolf_deferred=set(),wolf_doc_misses={},wolf_doc_fit={},copy=folder,s=types.SimpleNamespace(done=threading.Event(),game_exited=threading.Event()),
+        ready={},bank=types.SimpleNamespace(lookup=lambda r,t:'Objetos' if t=='Item' else t))
+    Adapter.flush(ad)
+    verified=target.read_bytes()
+    assert verified!=original and doc.same_structure(doc.reopen(verified))
+    assert ad.worker['disk_verified_resources']==1 and ad.live['resource_replacements']==1
+    # Simulate an unsuccessful atomic commit while a previous count exists.
+    target.write_bytes(original);ad.dirty.add(target)
+    with patch('adaptadores.atom',return_value=None):Adapter.flush(ad)
+    assert target.read_bytes()==original and target not in ad.ready
+    assert ad.worker['disk_readback_failures']==1 and ad.worker['resource_write_errors']==1
+    assert ad.worker['disk_verified_resources']==0 and ad.live['resource_replacements']==0
+    ad.dirty.add(target);Adapter.flush(ad)
+    assert target.read_bytes()==verified and ad.worker['disk_verified_resources']==1
+    assert ad.live['resource_replacements']==1
+    print('WOLF436_NEUTRAL_BOM_AND_DISK_READBACK_OK',flush=True)
 
 def isolated_test_run():
     # Each regression process gets its own recovery vault. On Windows,
