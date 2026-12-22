@@ -83,6 +83,8 @@ class Session:
             f"RAM: original {w['native_memory_probe'].get('source',0)} · ES {w['native_memory_probe'].get('target',0)}" if self.slug=='WOLF' and 'native_memory_probe' in w else '',
             f"Sin resolver: {w.get('unresolved_keys',0)} · rechazo {w.get('rejected_keys',0)}" if self.slug=='WOLF' else '',
             f"Campos no clasificados {w.get('unclassified_text_fields',0)}" if self.slug=='WOLF' else '', 
+            f"Export v1: {w.get('export_state','absent')} · {w.get('export_files',0)} JSON" if self.slug=='WOLF' and w.get('export_state') not in (None,'absent') else '',
+            f"Mem. export {w.get('export_memory_keys',0)}/{w.get('export_keys',0)} · sin coincidencia {w.get('export_source_without_match',0)}" if self.slug=='WOLF' and w.get('export_files') else '', 
             f"Textra {w.get('textra_applied',0)} · Diálogos {w.get('typing_applied',0)}" if w.get('runtime_mode')=='contrato_glyph_textra' else '',
             f"Vista: {w.get('visible_dialogues',0)} diálogos · {w.get('visible_choices',0)} opciones" if w.get('engine_family')=='Java/libGDX' else '',
             f"Caché {w.get('startup_hits',0)} · Anticipo {w.get('ahead_requests',0)} · Esperas {w.get('visible_wait_timeouts',0)}" if w.get('engine_family')=='Java/libGDX' else '',
@@ -96,7 +98,11 @@ class Session:
         global activos
         self.persist(True)
         if digest(game)!=sha:raise ValueError('CAMBIO')
-        ad=Adapter(self,game,side,sha,exchange)
+        if self.slug=='WOLF':
+            from wolf_export_runtime import WolfExportAdapter
+            ad=WolfExportAdapter(self,game,side,sha,exchange)
+        else:
+            ad=Adapter(self,game,side,sha,exchange)
         status=None
         if self.slug=='WOLF' and not warm:
             self.session['state']='preparing';self.persist(True)

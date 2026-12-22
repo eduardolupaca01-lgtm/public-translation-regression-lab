@@ -52,7 +52,7 @@ def background_needed(worker):
     # An empty translation queue does not mean the layout retry queue is
     # empty. Never start background work for unsupported/error states.
     if worker.get('state') in ('unsupported','error'):return False
-    return bool(worker.get('prelaunch_pending',0)>0 or worker.get('fit_retry_pending',0)>0)
+    return bool(worker.get('prelaunch_pending',0)>0 or worker.get('fit_retry_pending',0)>0 or worker.get('export_pending_scan',False))
 
 def is_owned_launch(record,game_sha,worker_exe,game_name,lookup):
     """Exclude stale/mismatched PID, warm preparation, or unrelated worker."""

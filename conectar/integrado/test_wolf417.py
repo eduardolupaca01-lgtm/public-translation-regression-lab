@@ -1054,6 +1054,45 @@ def translatorpp_tests(d):
     else:raise AssertionError('TPLUS_DUPLICATE')
     print('WOLF_TRANSLATORPP_OPEN_CONTEXT_AND_CSV_OK',flush=True)
 
+    # Server integration: detect an already-open export but leave startup
+    # alone, append only unprepared keys after the native work, and never
+    # increment native resource or presentation counters for export-only text.
+    from wolf_export_runtime import ExportPrefetch, export_location
+    from wolf_launch import background_needed
+    home=Path(d)/'export-preview';home.mkdir();shutil.copytree(root,home/'dump')
+    shared=collections.deque([('dialogue','Native first.')])
+    class PreBank:
+        def __init__(self):self.known={};self.rejected=set()
+        def segments(self,role,text):return [(role,text)]
+        def prior(self,*key):return self.known.get(key)
+    stub=PreBank()
+    counters={'state':'resources','prelaunch_pending':0,'fit_retry_pending':0}
+    export=ExportPrefetch(home,counters)
+    assert counters['export_state']=='detected' and background_needed(counters)
+    assert len(shared)==1 and not export.keys
+    export.load(stub,{'Data/BasicData/DataBase.dat':native},shared)
+    assert shared[0]==('dialogue','Native first.')
+    assert counters['export_files']==3 and counters['export_source_matches']==1
+    assert counters['export_source_without_match']>0 and counters['export_pending_keys']>0
+    assert counters['export_native_verified'] is False and 'resource_replacements' not in counters
+    key=next(iter(export.keys))
+    for k in export.keys:stub.known[k]='Texto neutro'
+    export.report(stub,force=True)
+    assert counters['export_state']=='memory_ready' and counters['export_memory_keys']==len(export.keys)
+    assert counters['export_native_verified'] is False
+    assert not background_needed(counters)
+    assert all((home/'dump'/rel).read_bytes()==raw for rel,raw in originals.items())
+    # Multiple candidate roots must not be guessed or merged.
+    (home/'DataTL').mkdir();shutil.copytree(root,home/'DataTL'/'dump')
+    assert export_location(home)==(None,'ambiguous')
+    # A cancelled scan leaves the native queue unchanged.
+    shutil.rmtree(home/'DataTL')
+    aborted=ExportPrefetch(home, {})
+    untouched=collections.deque([('choice','Start')])
+    aborted.load(PreBank(), {}, untouched, cancelled=lambda:True)
+    assert aborted.worker['export_state']=='cancelled' and len(untouched)==1
+    print('WOLF_SERVER_EXPORT_BACKGROUND_NEUTRAL_OK',flush=True)
+
 
 def isolated_test_run():
     # Each regression process gets its own recovery vault. On Windows,

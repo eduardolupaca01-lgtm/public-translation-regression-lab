@@ -25,6 +25,7 @@ from calidad_ja import numeric_signature
 from wolf_bank import WolfBank, english_residual, lost_names, speaker
 from wolf_text import ESCAPE, database_role, probable_display_text
 from wolf_translation_list import safe_value
+from wolf_inventory import ordinary
 
 MAX_FILE = 192 << 20
 MAX_TOTAL = 512 << 20
@@ -213,19 +214,20 @@ class ExportIndex:
         return result
 
 
-def read_dump(folder):
-    need(folder.is_dir() and not folder.is_symlink(), "TPLUS_DUMP")
+def read_dump(folder, cancelled=lambda: False):
+    need(ordinary(folder) and folder.is_dir(), "TPLUS_DUMP")
     index = ExportIndex()
     total = 0
     for group in ("common", "db", "mps"):
         sub = folder / group
         if not sub.exists():
             continue
-        need(sub.is_dir() and not sub.is_symlink(), "TPLUS_DUMP")
+        need(ordinary(sub) and sub.is_dir(), "TPLUS_DUMP")
         for p in sorted(sub.iterdir(), key=lambda p: p.name.casefold()):
+            need(not cancelled(), "TPLUS_CANCELADO")
             if p.suffix.casefold() != ".json":
                 continue
-            need(p.is_file() and not p.is_symlink(), "TPLUS_ARCHIVO")
+            need(ordinary(p) and p.is_file(), "TPLUS_ARCHIVO")
             size = p.stat().st_size
             total += size
             need(0 < size <= MAX_FILE and total <= MAX_TOTAL, "TPLUS_TAMANO")
