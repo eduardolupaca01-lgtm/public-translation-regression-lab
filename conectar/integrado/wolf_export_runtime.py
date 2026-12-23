@@ -279,15 +279,44 @@ class WolfExportAdapter(Adapter):
             raise ValueError("WOLF_EXPORT_PROFILE")
         super().__init__(s, game, side, sha, exchange)
         self.open_export = ExportPrefetch(self.home, self.worker)
+        self.native_startup = None
+        self.native_warm_launch = False
 
     def prepare(self):
         super().prepare()
         folder=getattr(self,"wolf_basic_folder","BasicData")
         if folder!="BasicData":
             self.open_export=ExportPrefetch(self.home,self.worker,folder)
+        if self.worker.get("state") not in ("error","unsupported") and self.procgame!=self.game:
+            from wolf_native_startup import NativeStartup
+            self.native_startup=NativeStartup(self,self.open_export.folder)
+
+    def work(self,warm=False,startup=False):
+        self.native_warm_launch=bool(warm and startup)
+        super().work(warm,startup)
+        if self.native_warm_launch and self.native_startup and self.worker.get("state") not in ("error","unsupported") and not self.s.done.is_set():
+            try:self.native_startup.install()
+            except (OSError,ValueError,UnicodeError,TypeError,IndexError) as exc:
+                self.worker.update(native_startup_state="blocked",native_startup_error=str(exc) if re.fullmatch(r"[A-Z_Ñ]+",str(exc)) else type(exc).__name__)
+            self.s.persist(True)
+
+    def flush(self,limit=None,after_exit=False):
+        native=self.native_startup
+        if native and native.active:
+            if self.wolf_running and not after_exit:
+                deferred=set(self.dirty)&native.active
+                self.wolf_deferred.update(deferred);self.dirty.difference_update(deferred)
+            elif after_exit:
+                try:native.finish()
+                except (OSError,ValueError,UnicodeError,TypeError) as exc:
+                    self.worker.update(native_startup_state="restore_pending",native_startup_error=type(exc).__name__)
+                    self.dirty.difference_update(native.active)
+        super().flush(limit,after_exit)
 
     def index(self):
         super().index()
+        if self.native_warm_launch and self.native_startup and not self.s.done.is_set():
+            self.native_startup.prepare_plan(self.bank)
         # Large JSON is intentionally not parsed during startup/installation.
         # The native reader retains priority; the new queue appends after it.
         if self.wolf_running and not self.s.done.is_set():

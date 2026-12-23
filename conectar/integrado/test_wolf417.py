@@ -760,7 +760,7 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);translation_list_tests(d);translatorpp_tests(d);bound_native_database_tests(d);display_numeric_page_tests(d);native_basic_locale_tests(d);native_basic_scoped_export_tests(d);native_csv_contract_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
+        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);translation_list_tests(d);translatorpp_tests(d);bound_native_database_tests(d);display_numeric_page_tests(d);native_basic_locale_tests(d);native_basic_scoped_export_tests(d);native_csv_contract_tests(d);native_startup_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
     print('WOLF432_DETECTION_BUDGET_STORAGE_COVERAGE_OK')
 def regression434(d):
     from wolf_bank import english_residual
@@ -1558,6 +1558,43 @@ def native_csv_contract_tests(d):
     for p,b in originals.items():assert p.read_bytes()==b
     ad.bank.db.close()
     print('WOLF_DECLARED_NATIVE_CSV_EXACT_TABLE_PRIVATE_STATIC_OK',flush=True)
+
+
+def native_startup_tests(d):
+    from wolf_native_startup import append_event,csv_cmd,table_plan,row_digest
+    from wolf_catalog import preview_native_csv,preview_native_csv_replacements
+    import copy
+    # Neutral empty map with full tile stream, both ordinary and compressed.
+    head=b'\0'*10+b'WOLFM\0'+u(85)
+    payload=st(b'Neutral')+u(0)+u(4)+u(4)+u(0)+bytes(4*4*3*4)+b'f'
+    z=compress(payload,store_size=False)
+    maps=[head+u(100)+b'\x66'+payload,head+u(101)+b'\x67'+u(len(payload))+u(len(z))+z]
+    prefix='Data/IaWolfNativeV2/'+'a'*32+'/test.csv'
+    for raw in maps:
+        proposed=append_event(raw,[csv_cmd(0,0,3,prefix,True),csv_cmd(0,1,1,prefix)],trigger=2)
+        doc=Resource(proposed)
+        assert doc.counts['map_events']==1 and doc.slots.csv_input_refs=={prefix.casefold():{(0,1,1)}}
+        assert not doc.slots and Resource(raw).counts['map_events']==0
+        try:append_event(raw[:-1],[csv_cmd(0,0,1,prefix)],trigger=2)
+        except ValueError:pass
+        else:raise AssertionError('truncated map accepted')
+    fields=['Key','Counter','表示メッセージ','Other']
+    before=['Open the door.','Do not modify.','Please wait.\r\nTry again.']
+    table={'name':'NeutralEv基本情報','fields':[{'name':f} for f in fields],
+           'data':[{'data':[{'name':f,'value':v} for f,v in zip(fields,[str(i),i,txt,'Immutable'])]} for i,txt in enumerate(before)]}
+    tr={before[0]:'Abre la puerta.',before[2]:'Espera, por favor.\r\nInténtalo otra vez.'}
+    class Memory:
+        def lookup(self,role,text):return tr.get(text,text)
+    original=copy.deepcopy(table)
+    baseline,_=preview_native_csv(table)
+    ranges,cells,expected=table_plan(table,baseline.source,Memory())
+    assert [(start,num) for start,num,_ in ranges]==[(0,1),(2,1)] and cells==2 and table==original
+    translated,_=preview_native_csv_replacements(table,{(0,2):tr[before[0]],(2,2):tr[before[2]]})
+    assert row_digest(translated)==expected
+    try:table_plan(table,baseline.source.replace(b'Immutable',b'Other',1),Memory())
+    except ValueError:pass
+    else:raise AssertionError('mismatched native snapshot accepted')
+    print('WOLF_NATIVE_STARTUP_MAP_AND_EXACT_SNAPSHOT_OK',flush=True)
 
 def isolated_test_run():
     # Each regression process gets its own recovery vault. On Windows,
