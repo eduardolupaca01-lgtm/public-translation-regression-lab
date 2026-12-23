@@ -159,7 +159,25 @@ jobs:
                 }
               }
             }
-            Write-Output 'WOLF_LAB_COMMAND_WINDOW_ONLY; no CSV operation executed'
+            $commandWindows=@([WolfLab]::Windows([uint32]$p.Id)|Where-Object{ [WolfLab]::GetDlgItem($_,1625) -ne [IntPtr]::Zero })
+            if($commandWindows.Count -ne 1) { throw 'Command window absent' }
+            $commandWindow=$commandWindows[0]
+            $commandList=[WolfLab]::GetDlgItem($commandWindow,1625)
+            $count=[WolfLab]::SendMessage($commandList,0x18b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32()
+            $db=@()
+            for($i=0;$i -lt $count;$i++) {
+              $name=[WolfLab]::ListText($commandList,$i)
+              Write-Output "WOLF_LAB_COMMAND_LIST $i|$name"
+              if($name -match 'DB|\u30c7\u30fc\u30bf\u30d9\u30fc\u30b9') { $db += $i }
+            }
+            if($db.Count -ne 1) { throw "DB command ambiguous: $($db.Count)" }
+            [void][WolfLab]::SendMessage($commandList,0x186,[IntPtr]([int]$db[0]),[IntPtr]::Zero)
+            [void][WolfLab]::PostMessage($commandWindow,0x111,[IntPtr](0x10000+1625),$commandList)
+            Start-Sleep -Seconds 1
+            foreach($ch in ([WolfLab]::Children($commandWindow) | Select-Object -First 200)) {
+              Write-Output ("WOLF_LAB_DB_CONTROL {0}|{1}|{2}" -f [WolfLab]::GetDlgCtrlID($ch),[WolfLab]::Class($ch),[WolfLab]::Title($ch))
+            }
+            Write-Output 'WOLF_LAB_DB_PANEL_ONLY; import not executed'
           } finally {
             if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
           }
