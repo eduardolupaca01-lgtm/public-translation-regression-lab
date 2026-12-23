@@ -94,8 +94,8 @@ def open_native_database(data, project, path, home, ascii_compat=False):
         return bind_open_database(data,parse(raw),ascii_compat)
 
 # Optional developer-declared CSV input contract. A game must already provide
-# an ordinary CSV, a native I/O reference and its exact typed export. An I/O
-# opcode alone does not establish direction, execution, or presentation.
+# an ordinary CSV, a verified UDB input instruction and its exact typed export.
+# The editor-proven import layout does not establish execution or presentation.
 # No manifest, CSV, map event, or protected database is fabricated here.
 class NativeCSVContract:
     native_csv_contract=True
@@ -158,10 +158,11 @@ def native_csv_contracts(home, basic_folder, worker, private=None):
                     current=read_checked(root/loader,32<<20,root=root)
                     if current!=blob:
                         need(doc.same_structure(doc.reopen(current)))
-                loaders[loader]=(actual,doc.slots.csv_io_refs)
+                need(not doc.slots.csv_input_limited)
+                loaders[loader]=(actual,doc.slots.csv_input_refs)
             actual,refs=loaders[loader]
-            # Direction is explicitly declared by the game provider, not
-            # inferred from undocumented numeric operands. No command is changed.
+            # Require editor-proven numeric UDB import, not a manifest claim
+            # or an output-only CSV reference. No command is changed.
             need(actual==item["loader_sha256"] and path.casefold() in refs)
             name=item["database"]
             if name not in tables:
@@ -172,7 +173,11 @@ def native_csv_contracts(home, basic_folder, worker, private=None):
                 tables[name]=parsed["types"]
             table_id=item.get("table")
             need(type(table_id)is int and 0<=table_id<len(tables[name]))
-            contract=NativeCSVContract(item["csv_sha256"],tables[name][table_id])
+            table=tables[name][table_id]
+            need(name=="DataBase.json" and isinstance(table,dict)
+                 and isinstance(table.get("data"),list)
+                 and refs[path.casefold()]=={(table_id,0,len(table["data"]))})
+            contract=NativeCSVContract(item["csv_sha256"],table)
             # Reject the entire contract set before modifying any copy if one
             # table does not have exact source/field/row/value evidence.
             contract.open(raw)

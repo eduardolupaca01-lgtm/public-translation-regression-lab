@@ -1403,13 +1403,14 @@ def native_csv_contract_tests(d):
     csvraw=('"Internal Name","Counter","表示メッセージ","Internal ID",\r\n"Key",7,"'+source+'","Immutable",\r\n').encode('utf8')
     csv_path.write_bytes(csvraw)
     loader=basic/'CommonEvent.dat'
-    # Structural I/O-reference fixture only. Numeric operation direction is
-    # intentionally NOT inferred or presented as a runtime-tested input.
-    rows=[cmd(251,[b'Data/Localization/Messages.csv',b'',b'',b''],[0,0,0,0,0])]
+    # Direction and operands were emitted by the official 3.396 editor;
+    # this neutral fixture is not a claim of runtime execution.
+    rows=[cmd(251,[b'Data/Localization/Messages.csv',b'',b'',b''],[0,0,0,512,1])]
     e=b'\x8e'+u(0)+bytes(11)+st(b'Neutral CSV reference')+u(len(rows))+b''.join(rows)+b'\x01'+u(0)+st(b'')+b'\x8f'+u(0)*5+b'\x90'+u(0)+st(b'')*100+b'\x91'+st(b'')+b'\x91'
     loadraw=b'\0W\0\0OLUFC\0'+bytes([144])+u(1)+e+bytes([144])
     loader.write_bytes(loadraw)
     assert Resource(loadraw).slots.csv_io_refs=={'data/localization/messages.csv'}
+    assert Resource(loadraw).slots.csv_input_refs=={'data/localization/messages.csv':{(0,0,1)}}
     export=home/'dump'/'db'/'DataBase.json';export.parent.mkdir(parents=True)
     export.write_text(json.dumps({'types':[table]},ensure_ascii=False),'utf8')
     def reject(fn):
@@ -1506,7 +1507,7 @@ def native_csv_contract_tests(d):
     # Additional neutral fixture representing a v3 compressed map page.
     # It proves the parser sees the reference in open maps as well as common
     # events; it does NOT prove WOLF executes this synthetic opcode as import.
-    cmdref=cmd(251,[b'Data/Localization/Messages.csv',b'',b'',b''],[0,0,0,0,0],extra=True)
+    cmdref=cmd(251,[b'Data/Localization/Messages.csv',b'',b'',b''],[0,0,0,512,1],extra=True)
     page=b'y'+u(0)+st(b'')+bytes(47)+u(0)+u(1)+cmdref+u(4)+bytes(4)+b'z'
     event=b'o9\x30\0\0'+u(0)+st(b'Neutral event')+bytes(8)+u(1)+bytes(4)+page+b'p'
     map_body=st(b'Neutral map')+u(0)+u(1)+u(1)+u(1)+u(3)+u(3)+u(0xffffffff)+event+b'f'
@@ -1524,6 +1525,20 @@ def native_csv_contract_tests(d):
         wrong=copy.deepcopy(contract);wrong['entries'][0][key]=bad;put(wrong)
         assert native_csv_contracts(home,'BasicData',worker)==[] and worker['native_csv_state']=='unverified_contract'
     put(contract)
+    # An arbitrary I/O reference or wrong range must not authorize a rewrite,
+    # even with a matching path, hash and declared import mode.
+    needle=rows[0]
+    for operands in ([0,0,0,0,1],[1,0,0,512,1],[0,1,0,512,1],[0,0,0,512,2]):
+        wrong_cmd=cmd(251,[b'Data/Localization/Messages.csv',b'',b'',b''],operands)
+        wrong_raw=loadraw.replace(needle,wrong_cmd,1)
+        assert wrong_raw!=loadraw
+        loader.write_bytes(wrong_raw)
+        wrong=copy.deepcopy(contract)
+        wrong['entries'][0]['loader_sha256']=hashlib.sha256(wrong_raw).hexdigest()
+        put(wrong)
+        assert native_csv_contracts(home,'BasicData',worker)==[] and worker['native_csv_state']=='unverified_contract'
+    loader.write_bytes(loadraw);put(contract)
+    print('WOLF_EDITOR_3396_CSV_INPUT_MODE_AND_RANGE_VERIFIED_OK',flush=True)
     originals={p:p.read_bytes() for p in home.rglob('*') if p.is_file()}
     side=Path(d)/'native-csv-private';side.mkdir()
     session=types.SimpleNamespace(slug='WOLF',worker={},live={},opus=collections.defaultdict(int),common={'revision':'neutral'},done=threading.Event())

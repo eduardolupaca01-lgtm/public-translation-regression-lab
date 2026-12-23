@@ -75,8 +75,22 @@ def commands(r,counts,encoding,extra=False,review=None):
         # Record literal references to existing data paths; never synthesize commands.
         if isinstance(review,Slots) and op==251 and len(args)==5 and len(fields)==4:
             value=fields[0][2].decode(encoding,errors='replace').replace('\\','/')
-            if len(review.csv_io_refs)<256 and re.fullmatch(r'(?i)Data/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.csv',value):
-                review.csv_io_refs.add(value.casefold())
+            if re.fullmatch(r'(?i)Data/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.csv',value):
+                key=value.casefold()
+                if key in review.csv_io_refs or len(review.csv_io_refs)<256:review.csv_io_refs.add(key)
+                else:review.csv_input_limited=True
+                # Official WOLF 3.396.2024.913 Editor laboratory:
+                # UDB CSV input created with (table,start,max)=(0,0,1)
+                # and (2,3,4) encoded [table,start,0,512,max].
+                # A matching input instruction is still not runtime proof.
+                if (args[2:4]==[0,512] and args[0]<10000 and args[1]<10000
+                        and 0<args[4]<=20000 and not any(raw for _,_,raw in fields[1:])
+                        and route==0):
+                    if review.csv_input_count>=4096 or key not in review.csv_io_refs:
+                        review.csv_input_limited=True
+                    else:
+                        review.csv_input_count+=1
+                        review.csv_input_refs.setdefault(key,set()).add((args[0],args[1],args[4]))
         if isinstance(review,Slots) and op==210 and args and 500000<=args[0]<510000:
             review.calls.setdefault(getattr(review,'event',-1),set()).add(args[0]-500000)
         if isinstance(review,Slots) and op==150 and fields and any(re.fullmatch(r'(?i)(?:Picture[/\\])?(?:OPtext|IntroText|TitleText)[_-]?\d+\.(?:png|bmp|jpg)',raw.decode(encoding,errors='replace')) for _,_,raw in fields):
@@ -284,7 +298,7 @@ LANGUAGE_IDS=frozenset({'ENG','JPN','KOR','CHS','CHT','ZH-cn','ZH-tw','EN','JA',
 
 class Slots(list):
     def __init__(self,character_message=False,center_choices=False,variable_dialogue=False):
-        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set();self.calls={};self.events={};self.native_dialogue={};self.picture_geometry={};self.audit_fields={};self.audit_limited=False;self.field_inventory={};self.field_count=0;self.inventory_limited=False;self.csv_io_refs=set()
+        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set();self.calls={};self.events={};self.native_dialogue={};self.picture_geometry={};self.audit_fields={};self.audit_limited=False;self.field_inventory={};self.field_count=0;self.inventory_limited=False;self.csv_io_refs=set();self.csv_input_refs={};self.csv_input_count=0;self.csv_input_limited=False
 def dialogue_geometry(slots):
     # Inference from original, plain direct message commands in the same
     # event. A custom renderer or control sequence is not assumed to wrap.
