@@ -86,7 +86,12 @@ jobs:
                 public static string Title(IntPtr h) { var t=new StringBuilder(512);GetWindowText(h,t,t.Capacity);return t.ToString(); }
                 public static string Class(IntPtr h) { var t=new StringBuilder(128);GetClassName(h,t,t.Capacity);return t.ToString(); }
                 public static IntPtr[] Windows(uint pid) { var items=new System.Collections.Generic.List<IntPtr>();EnumWindows((h,l)=>{uint p;GetWindowThreadProcessId(h,out p);if(p==pid && IsWindowVisible(h)) items.Add(h);return true;},IntPtr.Zero);return items.ToArray(); }
-                public static IntPtr[] Children(IntPtr parent) { var items=new System.Collections.Generic.List<IntPtr>();EnumChildWindows(parent,(h,l)=>{if(IsWindowVisible(h)) items.Add(h);return true;},IntPtr.Zero);return items.ToArray(); }
+                [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr hwnd,int id);
+            [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hwnd,uint msg,IntPtr w,IntPtr l);
+            [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr hwnd,uint msg,IntPtr w,StringBuilder l);
+            [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr hwnd,uint msg,IntPtr w,string l);
+            public static string ListText(IntPtr h,int index) { int length=SendMessage(h,0x18a,(IntPtr)index,IntPtr.Zero).ToInt32();if(length<0 || length>512)return "";var t=new StringBuilder(length+2);SendMessage(h,0x189,(IntPtr)index,t);return t.ToString(); }
+            public static IntPtr[] Children(IntPtr parent) { var items=new System.Collections.Generic.List<IntPtr>();EnumChildWindows(parent,(h,l)=>{if(IsWindowVisible(h)) items.Add(h);return true;},IntPtr.Zero);return items.ToArray(); }
             }
           '@
             function Read-Menu($menu,$prefix) {
@@ -117,7 +122,48 @@ jobs:
                 }
               }
             } else { Write-Output "WOLF_LAB_COMMON_MENU_MATCHES $($common.Count)" }
-            Write-Output 'WOLF_LAB_MENU_ONLY; no CSV import performed'
+            $commonWindow=@([WolfLab]::Windows([uint32]$p.Id) | Where-Object { [WolfLab]::Title($_) -match '\u30b3\u30e2\u30f3' })
+            if($commonWindow.Count -ne 1) { throw 'Common event dialog absent' }
+            $cw=$commonWindow[0]
+            foreach($id in @(1065,1006)) {
+              $list=[WolfLab]::GetDlgItem($cw,$id)
+              $n=[WolfLab]::SendMessage($list,0x18b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32()
+              Write-Output "WOLF_LAB_LIST $id $n"
+              $blank=@()
+              if($n -gt 0 -and $n -lt 50000) {
+                for($j=0;$j -lt $n;$j++) {
+                  $item=[WolfLab]::ListText($list,$j)
+                  if($item -match '^\s*\d+\s*[:\uFF1A]\s*
+          } finally {
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          }
+) { $blank += $j }
+                }
+                Write-Output ("WOLF_LAB_BLANK {0}|{1}" -f $id,($blank | Select-Object -First 20))
+                if($n -gt 100 -and $blank.Count -gt 0) {
+                  $index=[int]$blank[0]
+                  [void][WolfLab]::SendMessage($list,0x186,[IntPtr]$index,[IntPtr]::Zero)
+                  [void][WolfLab]::PostMessage($cw,0x111,[IntPtr](0x10000+$id),$list)
+                  Write-Output "WOLF_LAB_SELECTED_NEUTRAL_SLOT $index"
+                  Start-Sleep -Milliseconds 600
+                  break
+                }
+              }
+            }
+            if($null -eq $index) { throw 'Could not establish an unused event slot' }
+            $button=[WolfLab]::GetDlgItem($cw,1038)
+            if([WolfLab]::Class($button) -ne 'Button') { throw 'Input button unavailable' }
+            [void][WolfLab]::PostMessage($button,0xf5,[IntPtr]::Zero,[IntPtr]::Zero)
+            Start-Sleep -Seconds 2
+            foreach($win in [WolfLab]::Windows([uint32]$p.Id)) {
+              Write-Output ("WOLF_LAB_COMMAND_WINDOW {0}|{1}|{2}" -f $win,[WolfLab]::Class($win),[WolfLab]::Title($win))
+              if($win -ne $cw -and $win -ne $handle -and [WolfLab]::Class($win) -eq '#32770') {
+                foreach($ch in ([WolfLab]::Children($win) | Select-Object -First 200)) {
+                  Write-Output ("WOLF_LAB_COMMAND_CONTROL {0}|{1}|{2}" -f [WolfLab]::GetDlgCtrlID($ch),[WolfLab]::Class($ch),[WolfLab]::Title($ch))
+                }
+              }
+            }
+            Write-Output 'WOLF_LAB_COMMAND_WINDOW_ONLY; no CSV operation executed'
           } finally {
             if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
           }
