@@ -295,6 +295,21 @@ def commands(r,counts,encoding,extra=False,review=None):
         start_idx=event_slot_start
         shape=[(op,args,indent,len(fields),route,extra_n) for op,args,indent,fields,route,extra_n in menu_rows]
         fingerprint=hashlib.sha256(repr(shape).encode('utf8')).hexdigest()
+        # The inspected visual menu draws five text labels twice. Bind
+        # only those display commands in the exact 434-command event shape;
+        # preserve coordinates, control codes and selection branch operands.
+        if review.event==198 and fingerprint=='aa689782327b219c973cce9ba522f3cc10cc66d71c2740baf3868739bef192e7':
+            options={a for line,(op,args,indent,fields,route,extra_n) in enumerate(menu_rows)
+                     if (161<=line<=165 or 278<=line<=282) and op==150 and len(fields)==1 and len(args)==11 and args[0]==32
+                     and args[1] in (16,18,20,22,24) and args[8]==1600007+args[1]
+                     and args[2:8]==(0,1,1,1,255,10) and args[9:]==(100,0)
+                     for a,_,_ in fields}
+            if len(options)==10:
+                for i in range(event_slot_start,len(review)):
+                    a,b,role,source=review[i]
+                    if a in options and role=='picture':
+                        review[i]=(a,b,'choice',source)
+                        counts['picture']-=1;counts['choice']+=1
         if review.event in (245,290) and fingerprint in MENU_SHAPES:
             for index,members in bound_menu_groups(menu_rows,encoding):
                 gid=(review.event,index)
@@ -355,7 +370,7 @@ def common_events(data,review=None):
         r.take(11);expected=r.u();size=r.u();require(size+19==len(data),'TAMAÑO')
         r=Reader(unpack(r.take(size),expected))
         encoding='utf8'
-    elif data[:10]==b'\0W\0\0OLUFC\0' and data[10:11] in (b'\x90',b'\x91',b'\xc9'):
+    elif data[:10]==b'\0W\0\0OLUFC\0' and data[10:11] in (b'\x90',b'\x91',b'\xc9',b'\xca'):
         r.take(11);encoding='utf8'
     else:
         r.expect(b'\0W\0\0OL\0FC\0\x8f')
@@ -380,7 +395,7 @@ def common_events(data,review=None):
         if marker==146:
             r.string();r.u();r.expect(b'\x92')
         else:require(marker==145,'FIN_EVENTO')
-    r.expect(bytes([{143:143,144:144,145:145,147:146,201:144,204:146}[data[10]]]));require(r.p==len(r.b),'COLA')
+    r.expect(bytes([{143:143,144:144,145:145,147:146,201:144,202:145,204:146}[data[10]]]));require(r.p==len(r.b),'COLA')
     return counts
 
 
@@ -562,13 +577,13 @@ class _BoundDatabaseSchema:
 
 def is_open_database(data):
     return (len(data)>=11 and data[:6]==b'\0W\0\0OL' and data[6] in (0,85)
-            and data[7:10]==b'FM\0' and data[10] in (193,194,196))
+            and data[7:10]==b'FM\0' and data[10] in (193,194,195,196))
 
 def database_payload(data,strict=True):
     # Retain the pre-existing parser contract for an ordinary native project;
     # the export fallback additionally requires a known encoding marker.
     require(len(data)>=11 and data[:6]==b'\0W\0\0OL' and
-            data[7:10]==b'FM\0' and data[10] in (193,194,196)
+            data[7:10]==b'FM\0' and data[10] in (193,194,195,196)
             and (not strict or is_open_database(data)),'DB_VERSION')
     codec='utf8' if data[6]==85 else 'cp932'
     fmt=data[10]
@@ -632,6 +647,9 @@ def database(body,project,codec,fmt,review,evidence=None):
                 if role:
                     counts[role]+=1;review.append((start,r.p,role,source))
                     if table=='【Txt13】イベント会話' and 90<=row<=150 and fields[i]=='英語':review.priority.add(start)
+                    # Typed game menu/system labels: translate before the
+                    # long item and dialogue lists, without touching IDs.
+                    if fmt==195 and role=='choice' and ((table=='用語設定' and unicodedata.normalize('NFKC',field).startswith('[メニュー]')) or (table=='システム設定' and re.fullmatch(r'■特殊メニュー[A-Z]名称',unicodedata.normalize('NFKC',field).strip()))):review.priority.add(start)
                 else:audit_field(review,start,('database',table_idx,i,0),raw,codec)
     r.expect(bytes([fmt]));require(r.p==len(body),'DB_COLA');return counts
 
@@ -840,16 +858,41 @@ class Resource:
 
 OPENING_E_STRUCTURES={'71ab70747311e0296f8f80c9e8b97c79448e129800806c1dec15b927fe86d1b2'}
 
+# Private inspection proved these resource identities and opening event ranges.
+# Only hashes/indices are stored here, not the text or assets of any game.
+OPENING_COMMON_RANGES={
+    'e2e3555287bfe9f27eda39997e9f2bd577df5eea132d159febfd080387b23c30':{101:48,198:37},
+    '924f2ea8be7faafe5b096e68d6cbc2e6a0ae977ae54d74b0548d817bae3bd173':{267:2,431:24},
+}
+OPENING_MAP_RANGES={
+    'ed36afca7093fcb15c10e12f6a4f1771b547fa12118be00a82aeca074e4cec6e':(0,61),
+    '955333008169d3ba25d454440ce1301455a94955f192aa36fde550b0878e781b':(219,239),
+}
 def opening_priority(docs):
     """Prioritize direct startup maps and only their explicit common-event calls."""
     title=re.compile(r'(?i)(?:title(?:map)?|start(?:map)?|opening|prologue|intro|op)(?:[_ -]?\d+)?')
     calls=set();marked=0;common=None
     for path,doc in docs.items():
         if not isinstance(doc,Resource):continue
-        if path.name.casefold()=='commonevent.dat':common=doc;continue
+        if path.name.casefold()=='commonevent.dat':
+            common=doc
+            limits=OPENING_COMMON_RANGES.get(hashlib.sha256(doc.source).hexdigest(),{})
+            seen=collections.Counter()
+            for p,_,role,_ in doc.slots:
+                event=doc.slots.events.get(p)
+                if role in ('dialogue','choice','picture') and seen[event]<limits.get(event,0):
+                    doc.slots.priority.add(p);seen[event]+=1
+            if seen:doc.opening_rank=0;marked+=1
+            continue
+        # Some shipped maps have numerical or localized filenames. Only the
+        # inspected exact resource may activate a known opening range.
+        span=OPENING_MAP_RANGES.get(hashlib.sha256(doc.source).hexdigest()) if path.suffix.lower()=='.mps' else None
+        if span:
+            selected=[p for p,_,role,_ in doc.slots[span[0]:span[1]] if role in ('dialogue','choice','picture')]
+            if selected:doc.slots.priority.update(selected);doc.opening_rank=0;marked+=1
         if path.suffix.lower()=='.mps' and title.fullmatch(path.stem):
             doc.opening_rank=0
-            selected=[p for p,e,role,t in doc.slots if role in ('dialogue','choice')][:128]
+            selected=[p for p,e,role,t in doc.slots if role in ('dialogue','choice','picture')][:128]
             doc.slots.priority.update(selected);marked+=int(bool(selected))
             calls.update(doc.slots.calls.get(-1,set()))
     if common and calls:
@@ -879,3 +922,4 @@ def opening_priority(docs):
             doc.slots.priority.update(selected);doc.opening_rank=0
             marked+=int(bool(selected))
     return marked
+

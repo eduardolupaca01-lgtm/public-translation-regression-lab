@@ -22,7 +22,7 @@ def common(marker):
           cmd(150,[b'Image/Save.png'],[48,0,0,1,1,1,255,0,0,100,0],extra),
           cmd(122,[b'Save'],[1,0,0],extra)]
     e=b'\x8e'+u(0)+bytes(11)+st(b'Neutral')+u(len(rows))+b''.join(rows)+b'\x01'+u(0)+st(b'')+b'\x8f'+u(0)*5+b'\x90'+u(0)+st(b'')*100+b'\x91'+st(b'')+b'\x91'
-    body=u(1)+e+bytes([{144:144,147:146,143:143}[marker]])
+    body=u(1)+e+bytes([{144:144,147:146,143:143,202:145}[marker]])
     head=(b'\0W\0\0OL\0FC\0' if marker==143 else b'\0W\0\0OLUFC\0')+bytes([marker])
     if extra:
         b=compress(body,store_size=False);return head+u(len(body))+u(len(b))+b
@@ -174,6 +174,68 @@ def packed_tests(d):
         assert set(z.namelist())=={'Data/BasicData/CommonEvent.dat','Data/BasicData/CDataBase.dat','Data/BasicData/CDataBase.project','Data/MapData/Map001.mps','informe.json'}
         assert json.loads(z.read('informe.json'))['checks'][0]['critical']
     assert package.read_bytes()==b'DX\x08\0neutral'
+def packed_locale_c3_ca_tests(d):
+    from wolf_archive import packed_english_locale, archives
+    from wolf_memory import content_identity
+    from wolf_launch import native_basic_folder
+    root=Path(d)/'packed-en';root.mkdir();side=root/'private';side.mkdir()
+    data=root/'Data';data.mkdir();game=root/'GamePro.exe';game.write_bytes(b'neutral')
+    cfg=b'[DEFAULT]\nNextBoot_BasicFolder=BasicData_EN\n'
+    (root/'Game.ini').write_bytes(cfg)
+    folder=native_basic_folder(root)
+    for n in ('BasicData','BasicData_EN','BasicData_SC','BasicData_TC','R18_BasicData_EN','MapData','Picture'):
+        (data/(n+'.wolf')).write_bytes(b'DX\x08\0'+n.encode())
+    originals={p:p.read_bytes() for p in data.iterdir()}
+    assert packed_english_locale(root,folder) and not packed_english_locale(root,'BasicData_SC')
+    assert {p.name for p in archives(root,folder)}=={'BasicData_EN.wolf','MapData.wolf'}
+    assert content_identity(root,sha(game),folder)!=content_identity(root,sha(game))
+    raw,project=database();raw=raw[:10]+b'\xc3'+raw[11:-1]+b'\xc3'
+    event=common(202)
+    for source,schema,role,old,new in ((raw,project,'choice','Item','Objeto'),(event,None,'dialogue','Please open the door.','Abre la puerta.')):
+        doc=Resource(source,schema)
+        result,n,_=doc.build(lambda r,t:new if (r,t)==(role,old) else None)
+        assert n==1 and source!=result and doc.same_structure(doc.reopen(result))
+        assert result[10]==source[10] and result[-1]==source[-1]
+        try:Resource(source[:-1]+b'\xff',schema);raise AssertionError('accepted bad EOF')
+        except ValueError:pass
+    reader=side/'provider.exe';reader.write_bytes(b'neutral')
+    worker={};calls=[]
+    def fake(exe,stage,original):
+        calls.append(original.name)
+        if original.name=='GamePro.exe':
+            assert (stage/'Data/BasicData_EN.wolf').is_file()
+            assert not (stage/'Data/BasicData_SC.wolf').exists()
+            # Game-mode reader failed to recognize the selected archive.
+            return 1
+        target=stage/original.stem;target.mkdir()
+        if original.stem==folder:
+            (target/'CommonEvent.dat').write_bytes(event)
+            for name in ('DataBase','CDataBase','SysDatabase'):
+                (target/(name+'.dat')).write_bytes(raw)
+                (target/(name+'.project')).write_bytes(project)
+            for name in ('Game.dat','TileSetData.dat'):(target/name).write_bytes(b'neutral')
+        else:
+            assert original.stem=='MapData'
+            (target/'Map001.mps').write_bytes(bytes(10)+b'WOLFM\0'+u(0)+u(100)+bytes([101])+st(b'Neutral')+u(0)+u(1)+u(1)+u(0)+b'\xa0')
+        return 0
+    exported=obtain(root,side,game,reader,worker,fake,basic_folder=folder)
+    assert worker['archive_valid_resources']==5 and worker['archive_critical_rejections']==0
+    assert calls==['GamePro.exe','BasicData_EN.wolf','MapData.wolf']
+    assert obtain(root,side,game,reader,worker,fake,basic_folder=folder)==exported and len(calls)==3
+    private=side/'game';shutil.copytree(data,private/'Data')
+    (private/'Game.ini').write_bytes(cfg)
+    apply_export(root,private,exported,folder)
+    assert not (private/'Data/BasicData_EN.wolf').exists() and not (private/'Data/MapData.wolf').exists()
+    for p,contents in originals.items():
+        assert p.read_bytes()==contents
+        if p.name not in ('BasicData_EN.wolf','MapData.wolf'):assert (private/'Data'/p.name).read_bytes()==contents
+    assert (private/'Game.ini').read_bytes()==cfg and (root/'Game.ini').read_bytes()==cfg
+    assert (private/'Data/BasicData_EN/CommonEvent.dat').read_bytes()==event
+    broken=exported/'Data'/folder/'DataBase.dat';broken.write_bytes(raw[:-1]+b'\xff')
+    try:verify(exported/'Data',{},folder);raise AssertionError('accepted broken locale DB')
+    except ValueError:pass
+    print('WOLF_C3_CA_NATIVE_SPLIT_EN_READBACK_AND_LOCALE_ISOLATION_OK',flush=True)
+
 def real_provider_smoke(d):
     provider=Path(__file__).with_name('UberWolfCli.exe').resolve()
     if os.name!='nt' or not provider.is_file():return
@@ -764,7 +826,7 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);translation_list_tests(d);translatorpp_tests(d);bound_native_database_tests(d);display_numeric_page_tests(d);native_basic_locale_tests(d);native_basic_scoped_export_tests(d);native_csv_contract_tests(d);evtext_family_tests(d);evtext_page_priority_tests(d);evtext_auto_priority_tests(d);native_bare_e_menu_tests(d);native_startup_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
+        packed_tests(d);packed_locale_c3_ca_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);translation_list_tests(d);translatorpp_tests(d);bound_native_database_tests(d);display_numeric_page_tests(d);native_basic_locale_tests(d);native_basic_scoped_export_tests(d);native_csv_contract_tests(d);evtext_family_tests(d);evtext_page_priority_tests(d);evtext_auto_priority_tests(d);native_bare_e_menu_tests(d);native_startup_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
     print('WOLF432_DETECTION_BUDGET_STORAGE_COVERAGE_OK')
 def regression434(d):
     from wolf_bank import english_residual
@@ -1930,3 +1992,4 @@ def isolated_test_run():
     print('WOLF433_ISOLATED_TEST_VAULT_OK',flush=True)
 
 if __name__=='__main__':isolated_test_run()
+

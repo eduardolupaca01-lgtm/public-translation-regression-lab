@@ -87,7 +87,7 @@ def content_identity(home,exe_sha,basic_folder="BasicData"):
     from wolf_archive import archives,sha
     home=Path(home)
     data=home/'Data'
-    paths=set(archives(home))
+    paths=set(archives(home,basic_folder))
     for folder,ext in ((basic_folder,{'.dat','.project'}),('MapData',{'.mps'}),('Text',{'.txt'}),('Evtext',{'.txt'}),('AddLanguage',{'.txt','.csv'})):
         root=data/folder
         if not ordinary(root) or not root.is_dir():continue
@@ -105,3 +105,4 @@ def content_identity(home,exe_sha,basic_folder="BasicData"):
     for p in sorted(paths,key=lambda p:p.relative_to(home).as_posix().casefold()):
         h.update(p.relative_to(home).as_posix().casefold().encode('utf8')+b'\0'+sha(p).encode('ascii')+b'\0')
     return h.hexdigest()
+

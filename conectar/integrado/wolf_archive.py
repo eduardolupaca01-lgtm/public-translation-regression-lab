@@ -13,10 +13,19 @@ def sha(p):
     if not ordinary(p) or not p.is_file():raise ValueError('ARCHIVO_RUTA')
     with p.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
 
-def archives(home):
+def packed_english_locale(home,folder):
+    # Only the game's own selected English pack. Other language packs stay
+    # completely untouched; no guessed aliases or language config edits.
+    return bool(re.fullmatch(r'(?:R18_)?BasicData_EN',folder,re.I) and
+                ordinary(home/'Data'/(folder+'.wolf')) and
+                (home/'Data'/(folder+'.wolf')).is_file() and
+                not (home/'Data.wolf').exists())
+
+def archives(home,basic_folder='BasicData'):
     # Never treat image/audio packs as text or remove them from a split game.
+    if basic_folder!='BasicData' and not packed_english_locale(home,basic_folder):return []
     if (home/'Data.wolf').is_file():return [home/'Data.wolf']
-    return [home/n for n in ('Data/BasicData.wolf','Data/MapData.wolf') if (home/n).is_file()]
+    return [home/n for n in ('Data/'+basic_folder+'.wolf','Data/MapData.wolf') if (home/n).is_file()]
 
 def alternate_dx8(home):
     """Recognize the alternate extension by bounded metadata only."""
@@ -90,14 +99,22 @@ def resource_kind(p,raw):
         return {'kind':'database' if raw[7:10]==b'FM\0' else 'common','marker':raw[10] if len(raw)>10 else None,'unicode':raw[6:7]==b'U'}
     return {'kind':'unrecognized_header'}
 
-def verify(data,worker=None):
+def verify(data,worker=None,basic_folder='BasicData'):
     files=walk(data)
-    common=data/'BasicData/CommonEvent.dat';maps=sorted((data/'MapData').glob('*.mps'))
+    basic=data/basic_folder
+    if basic_folder!='BasicData':
+        # A split locale must have its own complete core, not an unrelated
+        # default folder or a partial export that masks a missing archive.
+        if not all(ordinary(basic/n) and (basic/n).is_file() and (basic/n).stat().st_size>0 for n in ('Game.dat','TileSetData.dat','CommonEvent.dat','DataBase.dat','CDataBase.dat','SysDatabase.dat')):
+            raise ValueError('ARCHIVO_LOCALE_INCOMPLETO')
+        if any(p.relative_to(data).parts[0] not in (basic_folder,'MapData') for p in files):raise ValueError('ARCHIVO_LOCALE_DISTINTO')
+    common=basic/'CommonEvent.dat';maps=sorted((data/'MapData').glob('*.mps'))
     if not common.is_file() or not maps:raise ValueError('ARCHIVO_SIN_MAPAS_EVENTOS')
     sources=[common,*maps]
     for n in ('DataBase.dat','CDataBase.dat','SysDatabase.dat'):
-        p=data/'BasicData'/n
+        p=basic/n
         if p.is_file() and p.with_suffix('.project').is_file():sources.append(p)
+        elif basic_folder!='BasicData':raise ValueError('ARCHIVO_LOCALE_ESQUEMA')
     slots=0;total=0;valid=0;problems=[];critical=0
     for p in sources:
         size=p.stat().st_size;total+=size
@@ -111,7 +128,7 @@ def verify(data,worker=None):
             doc=Resource(raw,project);slots+=len(doc.slots);valid+=1
         except (ValueError,IndexError,UnicodeError,RecursionError,KeyError) as e:
             code=str(e) if isinstance(e,ValueError) and re.fullmatch(r'[A-Z_Ñ]{2,48}',str(e)) else type(e).__name__
-            core=p==common or p in maps
+            core=p==common or p in maps or basic_folder!='BasicData'
             critical+=int(core)
             problems.append(dict(file=p.relative_to(data).as_posix(),bytes=size,code=code,critical=core,**resource_kind(p,raw)))
     if worker is not None:
@@ -124,7 +141,7 @@ def verify(data,worker=None):
     if not slots:raise ValueError('ARCHIVO_SIN_TEXTO_VERIFICABLE')
     return files,valid,slots
 
-def probe_archive(side,data,worker,identity):
+def probe_archive(side,data,worker,identity,basic_folder='BasicData'):
     # A bounded, private diagnostic sample. It is never delivered to a server.
     # Original assets, saves, executables, provider logs/keys are not collected.
     if not ordinary(data) or not data.is_dir():return
@@ -135,7 +152,7 @@ def probe_archive(side,data,worker,identity):
         with zipfile.ZipFile(tmp,'w',zipfile.ZIP_DEFLATED) as out:
             for p in files:
                 rel=p.relative_to(data).as_posix()
-                if not re.fullmatch(r'(?i)(?:BasicData/(?:CommonEvent\.dat|(?:CDataBase|DataBase|SysDatabase)\.(?:dat|project))|MapData/[^/]+\.mps|(?:Evtext|AddLanguage)/.+\.(?:txt|csv|json|dat|project|tsv))',rel):continue
+                if not re.fullmatch(r'(?i)(?:'+re.escape(basic_folder)+r'/(?:CommonEvent\.dat|(?:CDataBase|DataBase|SysDatabase)\.(?:dat|project))|MapData/[^/]+\.mps|(?:Evtext|AddLanguage)/.+\.(?:txt|csv|json|dat|project|tsv))',rel):continue
                 if re.search(r'(?i)key|password|protect',p.name):continue
                 size=p.stat().st_size
                 if size>32<<20 or total+size>96<<20:continue
@@ -157,20 +174,20 @@ def provider_run(provider,stage,game):
                      timeout=45 if game.name in ('AddLanguage.wolf','Evtext.wolf') else 300,creationflags=flags)
     return r.returncode
 
-def obtain(home,side,game,provider,worker,runner=provider_run):
-    packs=archives(home)
+def obtain(home,side,game,provider,worker,runner=provider_run,basic_folder='BasicData'):
+    packs=archives(home,basic_folder)
     if not packs:return None
-    worker.update(archive_formats={p.name:profile(p) for p in packs},archive_phase='inspect',
+    worker.update(archive_formats={p.name:profile(p) for p in packs},archive_phase='inspect',archive_basic_folder=basic_folder,
                   archive_auxiliary=[n for n in ('AddLanguage.wolf','Evtext.wolf') if (home/'Data'/n).is_file()])
     if not ordinary(provider) or not provider.is_file():raise ValueError('ARCHIVO_LECTOR_NO_DISPONIBLE')
     identity={'version':1,'game':sha(game),'archives':{p.relative_to(home).as_posix():sha(p) for p in packs}}
-    cached=side/'wolf-export-v1'
+    cached=side/('wolf-export-v1' if basic_folder=='BasicData' else 'wolf-export-v1-'+basic_folder)
     if cached.exists():
         # Never silently adopt an unrelated export or one changed by another tool.
         if not ordinary(cached) or not ordinary(cached/'receipt.json'):raise ValueError('ARCHIVO_EXPORTACION_DISTINTA')
         saved=json.loads((cached/'receipt.json').read_text('utf8'))
         if saved.get('identity')!=identity:raise ValueError('ARCHIVO_EXPORTACION_DISTINTA')
-        files,count,slots=verify(cached/'Data',worker)
+        files,count,slots=verify(cached/'Data',worker,basic_folder)
         if saved.get('files')!={p.relative_to(cached/'Data').as_posix():sha(p) for p in files}:raise ValueError('ARCHIVO_EXPORTACION_DISTINTA')
         worker.update(archive_phase='structurally_verified',archive_files=count,archive_slots=slots,archive_reused=True)
         discover_auxiliary(home,side,provider,worker,runner)
@@ -196,18 +213,35 @@ def obtain(home,side,game,provider,worker,runner=provider_run):
                 if (stage/'Data').exists():shutil.rmtree(stage/'Data')
                 (direct/'Data').rename(stage/'Data')
                 code=0
+        # The game-mode provider can miss a non-default language pack.
+        # Retry each named split archive independently, using its supported
+        # direct-file entry. Never relabel a default extraction as English.
+        if basic_folder!='BasicData' and (code or not (stage/'Data'/basic_folder/'CommonEvent.dat').is_file() or
+                (any(p.stem=='MapData' for p in packs) and not (stage/'Data/MapData').is_dir())):
+            result=stage/'locale-result';result.mkdir()
+            for p in packs:
+                direct=stage/('direct-'+p.stem);direct.mkdir()
+                shutil.copyfile(game,direct/game.name)
+                if (stage/'Game.ini').is_file():shutil.copyfile(stage/'Game.ini',direct/'Game.ini')
+                shutil.copyfile(p,direct/p.name)
+                dc=runner(provider,direct,p) or 0
+                worker.setdefault('archive_locale_direct',{})[p.name]=dc
+                root=direct/p.stem
+                if dc or not root.is_dir():raise ValueError('ARCHIVO_LOCALE_LECTOR')
+                walk(root);root.rename(result/p.stem)
+            shutil.rmtree(stage/'Data',ignore_errors=True);result.rename(stage/'Data');code=0
         if code:raise ValueError('ARCHIVO_LECTOR_FALLO')
         # Split packs may coexist with a loose companion directory. Import it
         # only when that component wasn't packed; never override extracted data.
-        for n in ('BasicData','MapData'):
+        for n in (basic_folder,'MapData'):
             dst=stage/'Data'/n;src=home/'Data'/n
             if not dst.exists() and src.is_dir() and not any(p.stem==n or p.stem=='Data' for p in packs):
                 walk(src);shutil.copytree(src,dst)
         data=stage/'Data'
         worker['archive_phase']='validate_extracted'
-        try:_,count,slots=verify(data,worker)
+        try:_,count,slots=verify(data,worker,basic_folder)
         except (ValueError,OSError,IndexError,KeyError) as exc:
-            probe_archive(side,data,worker,identity)
+            probe_archive(side,data,worker,identity,basic_folder)
             raise
         manifest={p.relative_to(data).as_posix():sha(p) for p in walk(data)}
         export=stage/'export';export.mkdir();data.rename(export/'Data')
@@ -272,8 +306,8 @@ def discover_auxiliary(home,side,provider,worker,runner):
             except OSError:worker['archive_auxiliary_receipt_error']='IO'
             finally:tmp.unlink(missing_ok=True)
 
-def apply_export(home,copy,export):
-    data=export/'Data';files,_,_=verify(data)
+def apply_export(home,copy,export,basic_folder='BasicData'):
+    data=export/'Data';files,_,_=verify(data,basic_folder=basic_folder)
     # Every write targets only the private copy. Keep non-text split packs.
     for p in files:
         relative=p.relative_to(data)
@@ -289,7 +323,7 @@ def apply_export(home,copy,export):
         shutil.copyfile(p,target)
     # Only after full validation/copy, remove the duplicated packed files
     # competing with the loose resources. Original archives never change.
-    for p in archives(home):
+    for p in archives(home,basic_folder):
         dst=copy/p.relative_to(home)
         if dst.exists():
             if sha(dst)!=sha(p):raise ValueError('ARCHIVO_COPIA_DISTINTA')
@@ -515,3 +549,4 @@ def install_catalogs(home,copy,side,worker):
             if not dst.exists():shutil.copyfile(pack,dst)
     if applied:worker['catalog_imports']=applied
     return root if any(x['state']=='loose_verified' for x in applied.values()) else None
+

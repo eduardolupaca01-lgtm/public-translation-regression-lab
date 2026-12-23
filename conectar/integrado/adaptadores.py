@@ -5,7 +5,7 @@ from collections import deque,defaultdict,Counter
 from wolf_text import Resource, translation_role
 from wolf_bank import WolfBank, ACTOR, AT_ACTOR, COLON_ACTOR
 from wolf_memory import content_identity
-from wolf_archive import archives, obtain, apply_export, install_catalogs, alternate_dx8
+from wolf_archive import archives, obtain, apply_export, install_catalogs, alternate_dx8, packed_english_locale
 from wolf_catalog import ExternalCatalog, catalog_kind, opening_slots
 from wolf_launch import startup_mode, preparation_budget, native_basic_folder, verify_native_basic, NATIVE_CORE
 from regiones import Locale,Visible
@@ -150,9 +150,10 @@ class Adapter:
             try:
                 self.wolf_basic_folder=native_basic_folder(launch_root)
                 if self.wolf_basic_folder!='BasicData':
-                    if archives(self.home) or alternate_dx8(self.home):raise ValueError('WOLF_BASIC_PAQUETE_NO_VERIFICADO')
-                    verify_native_basic(self.home,self.wolf_basic_folder,private=launch_root if launch_root!=self.home else None)
-                self.worker['native_basic_mode']='default' if self.wolf_basic_folder=='BasicData' else 'game_selected_loose'
+                    if not packed_english_locale(self.home,self.wolf_basic_folder):
+                        if archives(self.home) or alternate_dx8(self.home):raise ValueError('WOLF_BASIC_PAQUETE_NO_VERIFICADO')
+                        verify_native_basic(self.home,self.wolf_basic_folder,private=launch_root if launch_root!=self.home else None)
+                self.worker['native_basic_mode']='default' if self.wolf_basic_folder=='BasicData' else 'game_selected_packed_en' if packed_english_locale(self.home,self.wolf_basic_folder) else 'game_selected_loose'
             except (ValueError,OSError,IndexError,RecursionError) as exc:
                 reason=str(exc) if isinstance(exc,ValueError) and str(exc).startswith('WOLF_BASIC_') else 'WOLF_BASIC_ESTRUCTURA'
                 self.worker.update(state='unsupported',reason=reason,native_status='locale_unverified');return
@@ -174,16 +175,16 @@ class Adapter:
                     return
             self.wolf_content_id=content_identity(self.home,self.sha,self.wolf_basic_folder)
             self.worker['content_sha']=self.wolf_content_id[:12]
-            if archives(self.home):
+            if archives(self.home,self.wolf_basic_folder):
                 try:
                     self.worker.update(state='archive_import',reason='')
                     self.s.persist(True)
-                    self.wolf_source=obtain(self.home,self.side,self.game,Path(__file__).with_name('UberWolfCli.exe'),self.worker)
+                    self.wolf_source=obtain(self.home,self.side,self.game,Path(__file__).with_name('UberWolfCli.exe'),self.worker,basic_folder=self.wolf_basic_folder)
                     clone(self.home,self.copy,self.game.name,self.sha)
                     from wolf_storage import restore_assets
                     try:self.worker["storage_restored_bytes"]=restore_assets(self.home,self.copy)
                     except OSError as e:raise ValueError("ALMACEN_RESTAURAR") from e
-                    apply_export(self.home,self.copy,self.wolf_source)
+                    apply_export(self.home,self.copy,self.wolf_source,self.wolf_basic_folder)
                     self.wolf_catalog_source=install_catalogs(self.home,self.copy,self.side,self.worker)
                     self.worker.update(archive_phase='private_resources',native_status='archive_render_unverified')
                 except (OSError,ValueError,subprocess.TimeoutExpired,RuntimeError) as ex:
@@ -203,7 +204,7 @@ class Adapter:
             self.worker.update(state='unsupported',reason='JS_SIN_RECURSOS_EXTERNOS');return
         self.worker.update(state='copy')
         clone(self.home,self.copy,self.game.name,self.sha)
-        if self.slug=='WOLF' and not archives(self.home):
+        if self.slug=='WOLF' and not archives(self.home,self.wolf_basic_folder):
             if native_basic_folder(self.copy)!=self.wolf_basic_folder:raise ValueError('WOLF_BASIC_CAMBIO')
             from wolf_storage import restore_assets
             self.worker['storage_restored_bytes']=restore_assets(self.home,self.copy)
@@ -921,5 +922,6 @@ class Adapter:
             self.s.error(('WOLF_'+self.s.opus.get('phase','resource').upper()) if self.slug=='WOLF' else 'ADAPTADOR',exc)
         finally:
             if self.bank:self.bank.close()
+
 
 
