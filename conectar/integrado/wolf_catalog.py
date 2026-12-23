@@ -179,7 +179,7 @@ class ExternalCatalog:
         if changed:require(self.same_structure(self.reopen(raw)),'CATALOGO_RELECTURA')
         return raw,changed,choices
 
-def native_csv_table_proof(table):
+def native_csv_table_proof(table, *, preview_multiline=False):
     from wolf_text import database_role
     require(isinstance(table,dict) and isinstance(table.get('name'),str) and isinstance(table.get('fields'),list) and isinstance(table.get('data'),list),'CSV_NATIVO_ESQUEMA')
     fields=tuple(f.get('name') if isinstance(f,dict) else None for f in table['fields'])
@@ -203,7 +203,9 @@ def native_csv_table_proof(table):
             value=cell['value'];role=database_role(table['name'],fields[ci],ri)
             # Protect identity/name columns and generic descriptions.
             if ci!=first_text and isinstance(value,str) and value.strip() and role in ('dialogue','choice') and unicodedata.normalize('NFKC',fields[ci]).strip() not in ('説明','アイテム説明','スキル説明','解説','Description','Help Text'):
-                if any(c in value for c in '\r\n'):multiline+=1
+                if any(c in value for c in '\r\n'):
+                    multiline+=1
+                    if preview_multiline:eligible[(ri,ci)]=role
                 else:eligible[(ri,ci)]=role
         expected.append(tuple(values))
     return fields,tuple(expected),eligible,multiline
@@ -279,6 +281,61 @@ def preview_native_csv(table):
                     visible_cells=len(eligible)+multiline,eligible_single_line=len(eligible),
                     visible_multiline=multiline,multiline_rows=multiline_rows,
                     csv_bytes=len(raw),structural_verified=True,runtime_verified=False)
+
+
+
+def preview_native_csv_replacements(table, replacements):
+    """Validate exact cell substitutions in memory, including physical newlines.
+
+    Never used by the live translator. Only an already open typed source is
+    accepted. Input to a real WOLF import remains blocked until verified.
+    """
+    baseline, report = preview_native_csv(table)
+    proof = native_csv_table_proof(table, preview_multiline=True)
+    fields, expected, eligible, _ = proof
+    require(isinstance(replacements,dict) and all(
+        isinstance(key,tuple) and len(key)==2 and all(type(i) is int for i in key)
+        and key in eligible and isinstance(dst,str) for key,dst in replacements.items()
+    ), 'CSV_PREVIEW_CAMPO')
+    rows = csv_row_spans(baseline.body)
+    edits = []
+    new_values = [list(row) for row in expected]
+    for (ri,ci),dst in sorted(replacements.items()):
+        a,b,src = rows[ri+1][ci]
+        if src == dst:continue
+        require('\x00' not in dst and dst.strip() and visible_payload(dst), 'CSV_PREVIEW_INVISIBLE')
+        # The same physical separators must occur in exactly the same order.
+        # Preserve per-line command sequences and empty/control-only lines.
+        old_parts = re.split(r'(\r\n|\r|\n)',src)
+        new_parts = re.split(r'(\r\n|\r|\n)',dst)
+        require(old_parts[1::2]==new_parts[1::2], 'CSV_PREVIEW_SALTOS')
+        for before,after in zip(old_parts[::2],new_parts[::2]):
+            require(ESCAPE.findall(before)==ESCAPE.findall(after), 'CSV_PREVIEW_CONTROL')
+            require(not re.search(r'<<#|<</#>>',after) and not after.lstrip().startswith(('/','@','---')), 'CSV_PREVIEW_CONTROL')
+            require(not any(unicodedata.category(c) in ('Cc','Cs') for c in ESCAPE.sub('',after)), 'CSV_PREVIEW_CONTROL')
+            if visible_payload(before):
+                require(visible_payload(after), 'CSV_PREVIEW_INVISIBLE')
+            else:
+                require(before==after, 'CSV_PREVIEW_INVISIBLE')
+        raw_value = '"'+dst.replace('"','""')+'"'
+        edits.append((a,b,raw_value))
+        new_values[ri][ci] = dst
+    chunks=[];pos=0
+    for a,b,dst in edits:
+        chunks.extend((baseline.body[pos:a],dst));pos=b
+    chunks.append(baseline.body[pos:])
+    raw=''.join(chunks).encode('utf8')
+    require(len(raw)<=8<<20, 'CSV_NATIVO_TAMANO')
+    checked=NativeDatabaseCSV(raw,None,proof)
+    complete_baseline=NativeDatabaseCSV(baseline.source,table,proof)
+    require(complete_baseline.same_structure(checked), 'CSV_PREVIEW_ESTRUCTURA')
+    result_rows=csv_row_spans(checked.body)
+    require([[v for _,_,v in row] for row in result_rows]==
+            [list(fields)+['']]+[row+[''] for row in new_values], 'CSV_PREVIEW_RELECTURA')
+    return raw,dict(report, replaced_cells=len(edits),
+                    replaced_multiline=sum(any(c in expected[r][i] for c in '\r\n')
+                        for r,i in replacements if expected[r][i]!=replacements[(r,i)]),
+                    csv_bytes=len(raw),runtime_verified=False)
 
 
 def catalog_kind(relative):

@@ -1390,7 +1390,7 @@ def native_basic_scoped_export_tests(d):
 def native_csv_contract_tests(d):
     import copy, threading, types, hashlib
     from wolf_export_runtime import native_csv_contracts
-    from wolf_catalog import NativeDatabaseCSV,preview_native_csv
+    from wolf_catalog import NativeDatabaseCSV,preview_native_csv,preview_native_csv_replacements,csv_row_spans
     from adaptadores import Adapter, digest
     home=Path(d)/'native-csv-source';basic=home/'Data'/'BasicData';basic.mkdir(parents=True)
     game=home/'GamePro.exe';game.write_bytes(b'Neutral launcher fixture');h=digest(game)
@@ -1445,6 +1445,30 @@ def native_csv_contract_tests(d):
         elif bad=='header':wrong['fields'][0]['name']='Internal\nName';wrong['data'][0]['data'][0]['name']='Internal\nName'
         else:wrong['data'][0]['data'][0]['value']='Key\0'
         reject(lambda:preview_native_csv(wrong))
+    # Preview only: preserve exact physical line breaks and controls in each
+    # selected data cell, protect adjacent columns, and validate all cells.
+    multi_fixture=copy.deepcopy(complex_table)
+    multi_fixture['data'][1]['data'][2]['value']='First, "wait".\\c[1]\r\nNext line.\nLast line.'
+    before=copy.deepcopy(multi_fixture)
+    target_text='Primero, "espera".\\c[1]\r\nSiguiente línea.\nÚltima línea.'
+    raw,verified=preview_native_csv_replacements(multi_fixture,{(0,2):translated,(1,2):target_text})
+    assert multi_fixture==before and verified['replaced_cells']==2 and verified['replaced_multiline']==1
+    assert verified['structural_verified'] and not verified['runtime_verified']
+    cells=csv_row_spans(raw.decode('utf8'))
+    assert cells[1][2][2]==translated and cells[2][2][2]==target_text
+    assert [c[2] for c in cells[2]][:2]==['Second, "key"','-2147483648']
+    assert [c[2] for c in cells[2]][3:]==['','']
+    for replacements in (
+        {(1,0):'Not an identity'}, {(1,1):'999'}, {(1,3):'Hidden text'},
+        {(1,2):target_text.replace('\r\n','\n')},
+        {(1,2):target_text.replace('\\c[1]','\\c[2]')},
+        {(1,2):target_text.replace('Siguiente línea.','')},
+        {(1,2):target_text.replace('Siguiente línea.','@command')},
+        {(1,2):target_text.replace('Siguiente línea.','Invalid\0control')},
+        {(1,2):target_text.replace('Siguiente línea.','Invalid\tcontrol')},
+    ):
+        reject(lambda:preview_native_csv_replacements(multi_fixture,replacements))
+    print('WOLF_NATIVE_CSV_MULTILINE_PREVIEW_NO_RUNTIME_CLAIM_OK',flush=True)
     print('WOLF_NATIVE_CSV_OPEN_TABLE_PREVIEW_ROUND_TRIP_OK',flush=True)
     doc=NativeDatabaseCSV(csvraw,table)
     assert len(doc.slots)==1 and doc.slots[0][3]==source
