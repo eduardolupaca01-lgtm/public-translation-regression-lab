@@ -237,6 +237,29 @@ class NativeStartup:
         require(record.get('schema')==2 and record.get('profile')==PROFILE_EXE and re.fullmatch(r'[0-9a-f]{32}',record.get('nonce','')) and 1<=len(record['maps'])<=8,'CSV_ARRANQUE_RECIBO')
         self.restore(record)
         self.collect(record)
+    def prioritize(self,bank,pending,cancelled=lambda:False):
+        # Native-bound display cells take priority over the remaining export
+        # catalog. This runs only once in the background, never delays opening.
+        if not self.profile or cancelled():return
+        try:
+            tables=load_tables(self.folder/'db'/'DataBase.json')
+            keys={}
+            for table in tables.values():
+                _,expected,eligible,_=native_csv_table_proof(table,preview_multiline=True)
+                for (r,c),role in sorted(eligible.items()):
+                    if cancelled():return
+                    src=expected[r][c]
+                    if not safe_value(src):continue
+                    for key in bank.segments(translation_role(role,src),src):
+                        if not bank.prior(*key) and key not in bank.rejected:keys[key]=None
+            # Preserve the normal native queue, but move the actual compatible
+            # UDB candidates ahead of unbound exported contexts.
+            if keys:
+                remaining=[key for key in pending if key not in keys]
+                pending.clear();pending.extend(keys);pending.extend(remaining)
+            self.worker['native_startup_priority_keys']=len(keys)
+        except (OSError,ValueError,UnicodeError,TypeError,IndexError,KeyError) as exc:
+            self.worker['native_startup_priority_error']=type(exc).__name__
     def prepare_plan(self,bank):
         if not self.profile or self.previous is None or self.worker.get('native_startup_state')=='native_udb_readback_mismatch':return
         try:

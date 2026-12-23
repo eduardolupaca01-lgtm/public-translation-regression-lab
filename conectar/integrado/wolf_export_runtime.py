@@ -320,6 +320,7 @@ class WolfExportAdapter(Adapter):
         # Large JSON is intentionally not parsed during startup/installation.
         # The native reader retains priority; the new queue appends after it.
         if self.wolf_running and not self.s.done.is_set():
+            if self.native_startup:self.native_startup.prioritize(self.bank,self.pending,self.s.done.is_set)
             self.open_export.load(self.bank, self.docs, self.pending,
                                   cancelled=self.s.done.is_set)
             self.s.persist(True)
