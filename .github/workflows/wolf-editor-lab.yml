@@ -53,8 +53,10 @@ jobs:
           S=lambda b:U(len(b)+1)+b+b'\0'
           def C(op,args=(),fields=(),indent=0):
            return bytes([len(args)+1])+U(op)+b''.join(map(U,args))+bytes([indent,len(fields)])+b''.join(S(x) for x in fields)+b'\0'
-          before='Data/IaWolfLabBefore.csv';inp='Data/IaWolfLabIn.csv';after='Data/IaWolfLabAfter.csv'
-          def csvcmd(name,mode):return C(251,[0,0,0,mode,1],[name.encode(),b'',b'',b''])
+          folder=data/'IaWolfNativeV2'/('a'*32);folder.mkdir(parents=True)
+          prefix='Data/IaWolfNativeV2/'+('a'*32)+'/'
+          before=prefix+'before.csv';inp=prefix+'input.csv';after=prefix+'after.csv'
+          def csvcmd(name,mode,start=0,count=4):return C(251,[2,start,0,mode,count],[name.encode(),b'',b'',b''])
           commands=[csvcmd(before,4608)]
           mapfile=data/'MapData'/'TitleMap.mps';original=mapfile.read_bytes();raw=original
           print('MAP_LAB_HEADER',raw[:25].hex())
@@ -143,7 +145,7 @@ jobs:
            assert good,'No one-shot native event verified'
            baseline=(root/before).read_bytes()
            s=baseline.decode('utf-8-sig');rows=list(csv.reader(io.StringIO(s,newline=''),strict=True))
-           assert len(rows)==2 and len(rows[0])==len(rows[1])
+           assert len(rows)==5 and all(len(r)==len(rows[0]) for r in rows), ('sample table shape',list(map(len,rows)))
            # Change one non-identity string and no other cells.
            # Identify the exact second quoted field; empty strings are allowed.
            spans=[];pos=0;record=[]
@@ -168,21 +170,26 @@ jobs:
             assert ch in '\r\n'
             if ch=='\r' and pos<len(s) and s[pos]=='\n':pos+=1
             spans.append(record);record=[]
-           quoted=[i for i,(a,b) in enumerate(spans[1]) if s[a:b].startswith('"')]
+           quoted=[i for i,(a,b) in enumerate(spans[3]) if s[a:b].startswith('"')]
            assert len(quoted)>1
-           idx=quoted[1];b,end=spans[1][idx];needle=s[b:end]
+           idx=quoted[1];b,end=spans[3][idx];needle=s[b:end]
            new='Primera l\u00ednea, "comillas".\r\nSegunda l\u00ednea.\r\nTercera l\u00ednea.'
            changed=s[:b]+'"'+new.replace('"','""')+'"'+s[b+len(needle):]
-           rows[1][idx]=new;assert list(csv.reader(io.StringIO(changed,newline=''),strict=True))==rows
+           rows[3][idx]=new;assert list(csv.reader(io.StringIO(changed,newline=''),strict=True))==rows
+           # Only header and updated row at index 2, preserve exact field quoting.
+           header=s[:spans[1][0][0]]
+           piece=header+s[spans[3][0][0]:b]+'"'+new.replace('"','""')+'"'+s[end:spans[4][0][0]]
+           assert list(csv.reader(io.StringIO(piece,newline=''),strict=True))==[rows[0],rows[3]]
+           changed=piece
            (root/inp).write_bytes(changed.encode('utf-8'));plan={'encoding':'utf-8','expected':rows}
-           commands=[csvcmd(before,4608),csvcmd(inp,512),csvcmd(after,4608)]
+           commands=[csvcmd(before,4608),csvcmd(inp,512,2,1),csvcmd(after,4608)]
            assert run(good[0]),'native map import failed'
            assert run(good[0],True),'compressed map failed'
-           print('MAP_LAB_READY',good[0])
+           print('MAP_LAB_NATIVE_OFFSET_ROW_ONLY_VERIFIED',good[0],'table=2 start=2 count=1 total_rows=4 nested_path=true')
           finally:mapfile.write_bytes(original)
           
           '@
           $scriptPath=Join-Path $root 'map-native.py'
           [IO.File]::WriteAllText($scriptPath,$script,[Text.UTF8Encoding]::new($false))
           python $scriptPath
-          if($LASTEXITCODE -ne 0){throw 'Neutral map proof incomplete'}
+          if($LASTEXITCODE -ne 0){throw 'Neutral map range proof incomplete'}
