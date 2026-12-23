@@ -33,6 +33,7 @@ class SessionActive(Exception):
 
 def startup_mode(config,pending,variable_dialogues,opening_pending=0,static_pending=0):
     """Default: apply cached resources, then translate asynchronously."""
+    if config=='evtext':return 'evtext'
     if config=='30s':return 'opening'
     if config=='full':return 'full'
     if config=='auto' and pending and ((pending<=250 and static_pending>0) or (pending>=200 and static_pending>=max(120,pending*.6))):return 'static'
@@ -45,6 +46,7 @@ def preparation_budget(mode,startup,warm=False,wolf=True):
     if not wolf:return 30.0 if startup else 3.0
     if startup and mode=='full':return float('inf')
     if startup and mode=='cached':return 0.0
+    if startup and mode=='evtext':return 20.0
     if startup or warm:return 15.0
     return 3.0
 

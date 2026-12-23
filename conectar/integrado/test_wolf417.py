@@ -764,7 +764,7 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);translation_list_tests(d);translatorpp_tests(d);bound_native_database_tests(d);display_numeric_page_tests(d);native_basic_locale_tests(d);native_basic_scoped_export_tests(d);native_csv_contract_tests(d);evtext_family_tests(d);native_startup_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
+        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);translation_list_tests(d);translatorpp_tests(d);bound_native_database_tests(d);display_numeric_page_tests(d);native_basic_locale_tests(d);native_basic_scoped_export_tests(d);native_csv_contract_tests(d);evtext_family_tests(d);evtext_page_priority_tests(d);native_startup_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
     print('WOLF432_DETECTION_BUDGET_STORAGE_COVERAGE_OK')
 def regression434(d):
     from wolf_bank import english_residual
@@ -1623,6 +1623,72 @@ def evtext_family_tests(d):
     assert not ad.worker['presentation_verified']
     ad.bank.db.close()
     print('WOLF_EVTEXT_237_SIX_FAMILIES_PRIVATE_WRITE_AND_GRAMMAR_OK',flush=True)
+
+
+def evtext_page_priority_tests(d):
+    from wolf_export_runtime import WolfExportAdapter,evtext_queue,evtext_focus
+    from wolf_launch import startup_mode,preparation_budget
+    import hashlib,threading,types
+    raw=b'/fin\r\nLook, the trail is here:\r\nThen walk beside the river.\r\n\r\nJordan:\r\nPlease open the window.\r\nPlease wait by the gate.\r\n'
+    doc=ExternalCatalog(raw,'evtext')
+    assert len(doc.slots)==4
+    words={'Look, the trail is here:':'Mira el sendero:', 'Then walk beside the river.':'Luego camina junto al rio.',
+           'Please open the window.':'Abre la ventana, por favor.', 'Please wait by the gate.':'Espera junto a la puerta.'}
+    def lookup(role,text):return words.get(text,text)
+    lookup.needs_translation=lambda role,text: True
+    localized,n,c=doc.build(lookup)
+    assert n==4 and c==0 and doc.actor_collision_adjusted==1
+    assert b'Mira el sendero -\r\n' in localized and b'Jordan:\r\n' in localized
+    assert doc.same_structure(doc.reopen(localized))
+    # Lack of one page line preserves that page, but not unrelated pages.
+    words.pop('Then walk beside the river.')
+    localized,n,c=doc.build(lookup)
+    assert n==2 and b'Look, the trail is here:' in localized and b'Abre la ventana' in localized
+    # Verified catalog only; the selected target must already be indexed.
+    root=Path(d).resolve()/'evtext-pages'
+    events=root/'Data'/'Evtext';events.mkdir(parents=True)
+    basic=root/'Data'/'BasicData';basic.mkdir()
+    (basic/'CommonEvent.dat').write_bytes(common(144))
+    game=root/'Game.exe';game.write_bytes(b'neutral fixture, never executed')
+    scripts={'hev_00_01h.txt':b'/fin\r\nJordan:\r\nOpen the red door.\r\nClose the red door.\r\n',
+             'hev_23_01h.txt':b'/fin\r\nJordan:\r\nFind the blue book.\r\nRead the blue book.\r\n',
+             'npcy_001.txt':b'/fin\r\nJordan:\r\nWalk past the station.\r\nWait for the train.\r\n'}
+    for name,data in scripts.items():(events/name).write_bytes(data)
+    source={p:p.read_bytes() for p in root.rglob('*') if p.is_file()}
+    side=Path(d).resolve()/'evtext-page-private';side.mkdir()
+    session=types.SimpleNamespace(slug='WOLF',worker={},live={},opus=collections.defaultdict(int),
+                            common={'revision':'neutral'},done=threading.Event())
+    session.persist=lambda *args:None
+    sha=hashlib.sha256(game.read_bytes()).hexdigest()
+    ad=WolfExportAdapter(session,game,side,sha,side/'exchange');ad.prepare()
+    (side/'wolf-focus.txt').write_text('hev_23_01h.txt','ascii')
+    ad.bank=WolfBank(root,side,sha,ad.s.opus,ad.wolf_content_id);ad.native_warm_launch=True;ad.index()
+    focus=ad.copy/'Data'/'Evtext'/'hev_23_01h.txt'
+    assert ad.evtext_focus_target==focus and ad.worker['evtext_focus_active']
+    keys=[('dialogue','Find the blue book.'),('dialogue','Read the blue book.')]
+    assert list(ad.pending)[:2]==keys and ad.wolf_policy=='evtext',list(ad.pending)[:2]
+    assert ad.worker['evtext_focus_pending']==2
+    assert startup_mode(ad.wolf_policy,len(ad.pending),0)=='evtext'
+    assert preparation_budget('evtext',True)==20
+    assert preparation_budget('opening',True)==15 and preparation_budget('cached',True)==0
+    ad.bank.known[keys[0]]='Encuentra el libro azul.'
+    ad.dirty.add(focus);ad.flush()
+    assert focus.read_bytes()==scripts[focus.name]
+    ad.bank.known[keys[1]]='Lee el libro azul.'
+    ad.dirty.add(focus);ad.flush();ad.evtext_report(force=True)
+    assert b'Encuentra el libro azul.\r\nLee el libro azul.' in focus.read_bytes()
+    assert ad.worker['evtext_focus_pending']==0 and ad.worker['evtext_focus_applied']==2
+    assert all(p.read_bytes()==data for p,data in source.items())
+    (side/'wolf-focus.txt').write_text('../hev_23_01h.txt','ascii')
+    assert evtext_focus(side,ad.docs) is None
+    (side/'wolf-focus.txt').unlink()
+    # No manual focus: native opening priority remains bounded; remaining
+    # Evtext keys are grouped per file rather than round robin.
+    order,by_file=evtext_queue(ad.pending,ad.slots,ad.docs,(),None)
+    assert order[:2]==[('dialogue','Open the red door.'),('dialogue','Close the red door.')]
+    assert set(order)==set(ad.pending)
+    ad.bank.db.close()
+    print('WOLF_EVTEXT_PAGE_PRIORITY_20S_COLLISION_SAFE_PRIVATE_OK',flush=True)
 
 
 def native_startup_tests(d):

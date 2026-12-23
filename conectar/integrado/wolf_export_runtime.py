@@ -273,6 +273,44 @@ class ExportPrefetch:
 from adaptadores import Adapter
 
 
+def evtext_queue(pending, slot_targets, docs, native_priority=(), focus=None):
+    """Complete scripts in order instead of distributing first lines.
+    Only already indexed, still queued keys may be reordered. A manual focus
+    is a known target, not a path supplied to the file writer.
+    """
+    from wolf_catalog import ExternalCatalog
+    waiting=set(pending)
+    targets={p for p,d in docs.items() if isinstance(d,ExternalCatalog) and d.kind=='evtext'}
+    by_file={p:[] for p in targets}
+    for key,paths in slot_targets.items():
+        if key in waiting:
+            for p in paths:
+                if p in by_file:by_file[p].append(key)
+    evkeys={k for keys in by_file.values() for k in keys}
+    if not evkeys:return list(pending),by_file
+    # The original opening-file heuristic is retained. For the rest prefer
+    # nearly completed files, then stable path order. Missing keys keep their
+    # source-slot insertion order, including all lines of the same page.
+    ranked=sorted((p for p in targets if by_file[p]),key=lambda p:(
+        0 if p==focus else 1 if getattr(docs[p],'opening_priority',()) else 2,
+        len(by_file[p])/max(1,len(docs[p].slots)),p.as_posix().casefold()))
+    heads=[] if focus in targets else [k for k in native_priority if k in waiting and k not in evkeys][:24]
+    ordered=list(dict.fromkeys((*heads,*(k for p in ranked for k in by_file[p]),*pending)))
+    return ordered,by_file
+
+def evtext_focus(side,docs):
+    """One optional filename, never an arbitrary path; invalid input is inert."""
+    from wolf_catalog import ExternalCatalog
+    path=Path(side)/'wolf-focus.txt'
+    try:
+        if not ordinary(path) or not path.is_file() or path.stat().st_size>256:return None
+        name=path.read_text('utf-8-sig').strip()
+        if not re.fullmatch(r'[A-Za-z0-9_-]{1,80}\.txt',name,re.I):return None
+        matches=[p for p,d in docs.items() if isinstance(d,ExternalCatalog) and d.kind=='evtext' and p.name.casefold()==name.casefold()]
+        return matches[0] if len(matches)==1 else None
+    except (OSError,UnicodeError):return None
+
+
 class WolfExportAdapter(Adapter):
     def __init__(self, s, game, side, sha, exchange):
         if s.slug != "WOLF":
@@ -281,6 +319,9 @@ class WolfExportAdapter(Adapter):
         self.open_export = ExportPrefetch(self.home, self.worker)
         self.native_startup = None
         self.native_warm_launch = False
+        self.evtext_by_file={}
+        self.evtext_focus_target=None
+        self.evtext_report_next=0.0
 
     def prepare(self):
         super().prepare()
@@ -293,7 +334,9 @@ class WolfExportAdapter(Adapter):
 
     def work(self,warm=False,startup=False):
         self.native_warm_launch=bool(warm and startup)
-        super().work(warm,startup)
+        policy=self.wolf_policy
+        try:super().work(warm,startup)
+        finally:self.wolf_policy=policy
         if self.native_warm_launch and self.native_startup and self.worker.get("state") not in ("error","unsupported") and not self.s.done.is_set():
             try:self.native_startup.install()
             except (OSError,ValueError,UnicodeError,TypeError,IndexError) as exc:
@@ -314,7 +357,19 @@ class WolfExportAdapter(Adapter):
         super().flush(limit,after_exit)
 
     def index(self):
+        self.evtext_by_file={}
+        self.evtext_focus_target=None
+        self.evtext_report_next=0.0
         super().index()
+        if not self.s.done.is_set():
+            self.evtext_focus_target=evtext_focus(self.side,self.docs)
+            order,self.evtext_by_file=evtext_queue(self.pending,self.slots,self.docs,self.wolf_start_priority,self.evtext_focus_target)
+            if any(self.evtext_by_file.values()):
+                self.pending.clear();self.pending.extend(order)
+                # Only the WOLF Evtext startup changes. Warm installs and
+                # other WOLF catalog types retain the original policy.
+                if self.native_warm_launch and self.wolf_policy=='auto':self.wolf_policy='evtext'
+            self.evtext_report()
         if self.native_warm_launch and self.native_startup and not self.s.done.is_set():
             self.native_startup.prepare_plan(self.bank)
         # Large JSON is intentionally not parsed during startup/installation.
@@ -325,7 +380,26 @@ class WolfExportAdapter(Adapter):
                                   cancelled=self.s.done.is_set)
             self.s.persist(True)
 
+    def evtext_report(self,force=False):
+        if not self.evtext_by_file:return
+        now=time.monotonic()
+        if not force and now<self.evtext_report_next:return
+        self.evtext_report_next=now+2
+        keys={k for ks in self.evtext_by_file.values() for k in ks}
+        missing={k for k in keys if not self.bank.known.get(k)}
+        pending=missing-self.bank.rejected
+        focus=self.evtext_focus_target
+        self.worker.update(evtext_schedule='file-page-v1',evtext_files=len(self.evtext_by_file),
+            evtext_applied=sum(self.ready.get(p,(0,0))[0] for p in self.evtext_by_file),
+            evtext_pending_keys=len(pending),evtext_rejected_keys=len(missing&self.bank.rejected),
+            evtext_pending_files=sum(bool(pending.intersection(ks)) for ks in self.evtext_by_file.values()),
+            evtext_actor_adjustments=sum(getattr(self.docs[p],'actor_collision_adjusted',0) for p in self.evtext_by_file),
+            evtext_structural_pages_skipped=sum(self.wolf_doc_misses.get(p,{}).get('structure_page',0) for p in self.evtext_by_file),
+            evtext_focus_active=focus in self.evtext_by_file,
+            evtext_focus_pending=sum(k in pending for k in self.evtext_by_file.get(focus,())),
+            evtext_focus_applied=self.ready.get(focus,(0,0))[0])
     def coverage(self, force=False):
         super().coverage(force)
         if self.bank:
+            self.evtext_report(force=force)
             self.open_export.report(self.bank, force=force)

@@ -38,7 +38,9 @@ def tagged(text):
             if v.strip() and not v.lstrip().startswith(('<<','//','@','---')):
                 yield p,q,role,v
 
-def event_lines(text):
+EVTEXT_ACTOR=re.compile(r"[A-Za-zÀ-ÿぁ-ヿ一-鿿0-9 ・.'’!?()（）-]{1,35}[:：]")
+
+def event_lines(text,narration_starts=None):
     """Slash commands/comments and the initial actor line of each page are immutable."""
     actor=True
     for p,q,v in lines(text):
@@ -50,7 +52,8 @@ def event_lines(text):
             actor=False
             # The first line is only an actor when explicitly labelled.
             # Narration-only pages have no actor and must not lose line 1.
-            if re.fullmatch(r"[A-Za-zÀ-ÿぁ-ヿ一-鿿0-9 ・.'’!?()（）-]{1,35}[:：]",s):continue
+            if EVTEXT_ACTOR.fullmatch(s):continue
+            if narration_starts is not None:narration_starts.add(p)
         yield p,q,'dialogue',v
 
 SCENE_ACTOR=re.compile(r'[＠@](?:[0-9０-９]{1,3}[+＋]?|[?？]{1,3})(?:[ \t　].*)?\Z')
@@ -129,7 +132,8 @@ class ExternalCatalog:
         require('\0' not in self.body and self.bom+self.body.encode(self.codec)==raw,'CATALOGO_CODEC')
         if kind=='evtext':
             require(re.search(r'(?m)^/(?:evcg|bgvv|fin|fout|sese|f|wait|/)',self.body),'CATALOGO_EVENTO')
-            self.slots=list(event_lines(self.body))
+            self.evtext_narration_starts=set()
+            self.slots=list(event_lines(self.body,self.evtext_narration_starts))
         elif kind=='tags':
             require(TAG.search(self.body),'CATALOGO_TAGS')
             self.slots=list(tagged(self.body))
@@ -155,7 +159,7 @@ class ExternalCatalog:
             else:groups.append([slot])
         return groups
     def build(self,lookup):
-        chunks=[];pos=0;changed=choices=0;self.misses.clear();self.encoding_normalized=0
+        groups=[];self.misses.clear();self.encoding_normalized=0;self.actor_collision_adjusted=0
         needs=getattr(lookup,'needs_translation',None)
         for group in self.groups():
             replacements=[];blocked=False
@@ -174,6 +178,13 @@ class ExternalCatalog:
                     self.misses['invalid_display_control']+=1;blocked=True;continue
                 if (self.kind=='scene_script' and SCENE_CONTROL.match(dst.strip())) or ESCAPE.findall(src)!=ESCAPE.findall(dst) or '\0' in dst or re.search(r'<<#|<</#>>',dst) or dst.lstrip().startswith(('/', '@','---')) or not dst.strip() or '\r' in dst or '\n' in dst:
                     self.misses['control']+=1;blocked=True;continue
+                # The translated first narration line must never become a
+                # speaker declaration. Retain an introductory punctuation
+                # mark, using a dash instead of a colon in this exact case.
+                if self.kind=='evtext' and a in self.evtext_narration_starts and EVTEXT_ACTOR.fullmatch(dst.strip()):
+                    tail=dst[len(dst.rstrip()):]
+                    dst=dst.rstrip()[:-1].rstrip()+' -'+tail
+                    self.actor_collision_adjusted+=1
                 if self.kind in ('restaurant','native_db_csv') and (self.body[a:b].startswith('"') or any(c in dst for c in ',"')):dst='"'+dst.replace('"','""')+'"'
                 try:dst.encode(self.codec)
                 except UnicodeError:self.misses['encoding']+=1;blocked=True;continue
@@ -181,11 +192,29 @@ class ExternalCatalog:
             if needs and blocked and len(group)>1:
                 if replacements:self.misses['incomplete_page']+=1
                 continue
-            for a,b,role,dst in replacements:
-                chunks.extend((self.body[pos:a],dst));pos=b;changed+=1;choices+=int(role=='choice')
-        chunks.append(self.body[pos:]);raw=self.bom+''.join(chunks).encode(self.codec)
-        if changed:require(self.same_structure(self.reopen(raw)),'CATALOGO_RELECTURA')
-        return raw,changed,choices
+            if replacements:groups.append(replacements)
+        def render(selected):
+            chunks=[];pos=changed=choices=0
+            for group in selected:
+                for a,b,role,dst in group:
+                    chunks.extend((self.body[pos:a],dst));pos=b;changed+=1;choices+=int(role=='choice')
+            chunks.append(self.body[pos:])
+            return self.bom+''.join(chunks).encode(self.codec),changed,choices
+        def checked(selected):
+            raw,n,c=render(selected)
+            try:return (raw,n,c) if not n or self.same_structure(self.reopen(raw)) else None
+            except (ValueError,UnicodeError):return None
+        result=checked(groups)
+        if result is None and self.kind=='evtext':
+            # Rare safety fallback: isolate only the structurally unsafe
+            # page. Never discard already validated unrelated pages.
+            good=[]
+            for group in groups:
+                if checked([group]) is not None:good.append(group)
+                else:self.misses['structure_page']+=1
+            result=checked(good)
+        require(result is not None,'CATALOGO_RELECTURA')
+        return result
 
 def native_csv_table_proof(table, *, preview_multiline=False):
     from wolf_text import database_role
