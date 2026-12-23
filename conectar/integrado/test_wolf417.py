@@ -764,7 +764,7 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);translation_list_tests(d);translatorpp_tests(d);bound_native_database_tests(d);display_numeric_page_tests(d);native_basic_locale_tests(d);native_basic_scoped_export_tests(d);native_csv_contract_tests(d);evtext_family_tests(d);evtext_page_priority_tests(d);native_startup_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
+        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);translation_list_tests(d);translatorpp_tests(d);bound_native_database_tests(d);display_numeric_page_tests(d);native_basic_locale_tests(d);native_basic_scoped_export_tests(d);native_csv_contract_tests(d);evtext_family_tests(d);evtext_page_priority_tests(d);evtext_auto_priority_tests(d);native_startup_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
     print('WOLF432_DETECTION_BUDGET_STORAGE_COVERAGE_OK')
 def regression434(d):
     from wolf_bank import english_residual
@@ -1689,6 +1689,82 @@ def evtext_page_priority_tests(d):
     assert set(order)==set(ad.pending)
     ad.bank.db.close()
     print('WOLF_EVTEXT_PAGE_PRIORITY_20S_COLLISION_SAFE_PRIVATE_OK',flush=True)
+
+
+def evtext_auto_priority_tests(d):
+    import hashlib
+    from wolf_export_runtime import (choose_evtext_focus,evtext_queue,evtext_move_to_front,
+         EVTEXT_REPRO_FOCUS,evtext_accept_observation,evtext_read_hint)
+    from wolf_runtime import scene_names
+    root=Path(d).resolve()/'evtext-auto';root.mkdir()
+    side=root/'private';side.mkdir()
+    a=side/'Data'/'Evtext'/'hev_00_01h.txt'
+    b=side/'Data'/'Evtext'/'hev_23_01h.txt'
+    docs={a:ExternalCatalog(b'/fin\r\nJordan:\r\nOpen the window.\r\n','evtext'),
+          b:ExternalCatalog(b'/fin\r\nJordan:\r\nRead the blue book.\r\nWait by the gate.\r\n','evtext')}
+    k1=('dialogue','Open the window.')
+    k2=('dialogue','Read the blue book.')
+    k3=('dialogue','Wait by the gate.')
+    keys={k1:[a],k2:[b],k3:[b]};pending=[k1,k2,k3]
+    sha='1'*64;identity='2'*64
+    profile=(sha,identity);EVTEXT_REPRO_FOCUS[profile]=(b.name,hashlib.sha256(docs[b].source).hexdigest())
+    try:
+        target,source=choose_evtext_focus(side,docs,sha,identity,keys,pending)
+        assert target==b and source=='verified_profile'
+        order,_=evtext_queue(pending,keys,docs,(),target)
+        assert order==[k2,k3,k1] and len(set(order))==3
+        assert choose_evtext_focus(side,docs,'3'*64,identity,keys,pending)==(None,'automatic_order')
+        assert choose_evtext_focus(side,docs,sha,'3'*64,keys,pending)==(None,'automatic_order')
+        assert choose_evtext_focus(side,docs,sha,identity,keys,[k1])==(None,'automatic_order')
+        wrong=dict(docs);wrong[b]=ExternalCatalog(b'/fin\r\nPlease open the gate.\r\n','evtext')
+        assert choose_evtext_focus(side,wrong,sha,identity,keys,pending)==(None,'automatic_order')
+        (side/'wolf-focus.txt').write_text(a.name,'ascii')
+        assert choose_evtext_focus(side,docs,sha,identity,keys,pending)==(a,'manual')
+        (side/'wolf-focus.txt').unlink()
+    finally:EVTEXT_REPRO_FOCUS.pop(profile,None)
+    hint=dict(schema='ia-wolf-evtext-active-v1',game=sha,content=identity,name=b.name,source=hashlib.sha256(docs[b].source).hexdigest())
+    state=side/'wolf-evtext-active-v1.json';state.write_text(json.dumps(hint),'utf8')
+    assert choose_evtext_focus(side,docs,sha,identity,keys,pending)==(b,'observed_previous')
+    hint['source']='0'*64;state.write_text(json.dumps(hint),'utf8')
+    assert evtext_read_hint(side,docs,sha,identity) is None
+    allowed={a.name,b.name}
+    assert scene_names(b'Data/Evtext/HEV_23_01H.TXT\0',allowed)=={b.name}
+    assert scene_names('Data\\Evtext\\hev_00_01h.txt'.encode('utf-16-le')+b'\0\0',allowed)=={a.name}
+    assert scene_names(b'Other/NotEvtext/hev_23_01h.txt\0 Evtext/hev_00_01h.txt.bak\0 Evtext/foreign.txt\0',allowed)==set()
+    assert scene_names(b'Data/Evtext/hev_00_01h.txt\0 Data/Evtext/hev_23_01h.txt\0',allowed)==allowed
+    last,accepted=evtext_accept_observation((None,0),'resident_path',b.name)
+    assert accepted is None
+    last,accepted=evtext_accept_observation(last,'resident_path',b.name)
+    assert accepted==b.name
+    last,accepted=evtext_accept_observation(last,'ambiguous',None)
+    assert accepted is None and last==(None,0)
+    _,accepted=evtext_accept_observation(last,'open_file',a.name)
+    assert accepted==a.name
+    assert evtext_move_to_front(pending,[k2,k3],{},set())==[k2,k3,k1]
+    assert evtext_move_to_front(pending,[k2,k3],{k2:'known'},set())==[k3,k1,k2]
+    if os.name=='nt':
+        import sys,time
+        from wolf_runtime import scene_observation
+        a.parent.mkdir(parents=True);a.write_bytes(docs[a].source)
+        ready=root/'observer-ready'
+        child=subprocess.Popen([sys.executable,'-c',
+            'import sys,time,pathlib; f=open(sys.argv[1],"rb"); pathlib.Path(sys.argv[2]).touch(); time.sleep(20)',
+            str(a),str(ready)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        try:
+            deadline=time.monotonic()+5
+            while not ready.exists() and child.poll() is None and time.monotonic()<deadline:time.sleep(.05)
+            assert ready.exists(),'neutral observation fixture did not start'
+            observation=('unavailable',None)
+            for _ in range(3):
+                observation=scene_observation(child.pid,Path(sys.executable),[a],seconds=1.2)
+                if observation[1]:break
+            if observation[1]:
+                assert observation[1]==a.name and observation[0] in ('open_file','resident_path')
+                print('WOLF_EVTEXT_OBSERVER_REAL_NEUTRAL_OK',observation[0],flush=True)
+            else:print('WOLF_EVTEXT_OBSERVER_REAL_NEUTRAL_UNCONFIRMED',observation[0],flush=True)
+        finally:
+            child.terminate();child.wait(timeout=5)
+    print('WOLF_EVTEXT_AUTOMATIC_PROFILE_OBSERVATION_QUEUE_OK',flush=True)
 
 
 def native_startup_tests(d):

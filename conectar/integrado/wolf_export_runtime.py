@@ -7,6 +7,7 @@ Only Adapter.flush may write a structurally validated private native resource.
 """
 import re
 import time
+import hashlib,json,os,queue,threading
 from pathlib import Path
 
 from wolf_inventory import ordinary
@@ -311,6 +312,59 @@ def evtext_focus(side,docs):
     except (OSError,UnicodeError):return None
 
 
+# Reproduction focus for an exact audited loose-resource edition. This
+# contains hashes and a filename only, never text, assets or game logic.
+# A different executable, data identity or source script cannot match.
+EVTEXT_REPRO_FOCUS={
+    ('bc849d6cbd4455938baadebca848f86397533314039ece42e3c89b738ad6748f',
+     '583b0f5833ad04c47dc5b0cae7d9c3d8c4e99f187cdcd49fc0e72d6d6c095558'):
+    ('hev_23_01h.txt','e3e8bb3397faf5330179423eb7a75202b430960593b91b3a6d1a4b95e9e77fae')
+}
+
+def evtext_target(docs,name):
+    from wolf_catalog import ExternalCatalog
+    if not isinstance(name,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,80}\.txt',name,re.I):return None
+    matches=[p for p,d in docs.items() if isinstance(d,ExternalCatalog) and d.kind=='evtext' and p.name.casefold()==name.casefold()]
+    return matches[0] if len(matches)==1 else None
+
+def evtext_read_hint(side,docs,sha,identity):
+    path=Path(side)/'wolf-evtext-active-v1.json'
+    try:
+        if not ordinary(path) or not path.is_file() or path.stat().st_size>1024:return None
+        val=json.loads(path.read_bytes())
+        if val.get('schema')!='ia-wolf-evtext-active-v1' or val.get('game')!=sha or val.get('content')!=identity:return None
+        target=evtext_target(docs,val.get('name'))
+        if target is None or hashlib.sha256(docs[target].source).hexdigest()!=val.get('source'):return None
+        return target
+    except (OSError,UnicodeError,ValueError,AttributeError,TypeError):return None
+
+def choose_evtext_focus(side,docs,sha,identity,slot_targets,pending):
+    manual=evtext_focus(side,docs)
+    if manual is not None:return manual,'manual'
+    wanted=EVTEXT_REPRO_FOCUS.get((sha,identity))
+    if wanted:
+        target=evtext_target(docs,wanted[0])
+        if target is not None and hashlib.sha256(docs[target].source).hexdigest()==wanted[1]:
+            # Do not stick to a resource whose entire indexed queue is done.
+            if any(target in slot_targets.get(k,()) for k in pending):return target,'verified_profile'
+    hint=evtext_read_hint(side,docs,sha,identity)
+    if hint is not None and any(hint in slot_targets.get(k,()) for k in pending):return hint,'observed_previous'
+    return None,'automatic_order'
+
+def evtext_move_to_front(pending,focus_keys,known,rejected):
+    waiting=set(pending)
+    first=list(dict.fromkeys(k for k in focus_keys if k in waiting and not known.get(k) and k not in rejected))
+    selected=set(first)
+    return first+[k for k in pending if k not in selected]
+
+def evtext_accept_observation(last,method,name):
+    # An exact open handle is stronger than a resident path. Require two
+    # consecutive unique residency samples; an ambiguity resets the streak.
+    if not name or method not in ('open_file','resident_path'):return (None,0),None
+    count=last[1]+1 if last[0]==name else 1
+    return (name,count),name if method=='open_file' or count>=2 else None
+
+
 class WolfExportAdapter(Adapter):
     def __init__(self, s, game, side, sha, exchange):
         if s.slug != "WOLF":
@@ -322,6 +376,10 @@ class WolfExportAdapter(Adapter):
         self.evtext_by_file={}
         self.evtext_focus_target=None
         self.evtext_report_next=0.0
+        self.evtext_focus_source="automatic_order"
+        self.evtext_observer=None
+        self.evtext_observer_queue=queue.Queue(maxsize=1)
+        self.evtext_observation_count=0
 
     def prepare(self):
         super().prepare()
@@ -362,7 +420,7 @@ class WolfExportAdapter(Adapter):
         self.evtext_report_next=0.0
         super().index()
         if not self.s.done.is_set():
-            self.evtext_focus_target=evtext_focus(self.side,self.docs)
+            self.evtext_focus_target,self.evtext_focus_source=choose_evtext_focus(self.side,self.docs,self.sha,self.wolf_content_id,self.slots,self.pending)
             order,self.evtext_by_file=evtext_queue(self.pending,self.slots,self.docs,self.wolf_start_priority,self.evtext_focus_target)
             if any(self.evtext_by_file.values()):
                 self.pending.clear();self.pending.extend(order)
@@ -379,6 +437,54 @@ class WolfExportAdapter(Adapter):
             self.open_export.load(self.bank, self.docs, self.pending,
                                   cancelled=self.s.done.is_set)
             self.s.persist(True)
+            self.start_evtext_observer()
+
+    def start_evtext_observer(self):
+        if os.name!='nt' or not self.evtext_by_file or self.evtext_focus_source=='manual' or self.evtext_observer is not None:return
+        pid=getattr(self.s,'session',{}).get('pid',0)
+        if not pid or self.procgame==self.game:return
+        targets=tuple(self.evtext_by_file)
+        def watch():
+            from wolf_runtime import scene_observation
+            last=(None,0)
+            while not self.s.done.is_set():
+                try:
+                    method,name=scene_observation(pid,self.procgame,targets)
+                    last,accepted=evtext_accept_observation(last,method,name)
+                    try:self.evtext_observer_queue.get_nowait()
+                    except queue.Empty:pass
+                    try:self.evtext_observer_queue.put_nowait((method,accepted))
+                    except queue.Full:pass
+                except (OSError,ValueError,RuntimeError,AttributeError,ImportError):break
+                if self.s.done.wait(3.0):break
+        self.evtext_observer=threading.Thread(target=watch,daemon=True,name='wolf-evtext-observe')
+        self.evtext_observer.start()
+        self.worker['evtext_observer_state']='sampling'
+
+    def poll_evtext_observer(self):
+        try:method,name=self.evtext_observer_queue.get_nowait()
+        except queue.Empty:return
+        self.worker['evtext_observer_state']=method
+        if name is None or self.evtext_focus_source=='manual':return
+        target=evtext_target(self.docs,name)
+        if target not in self.evtext_by_file:return
+        # Persist only the verified filename and resource identity. Never
+        # export process memory or infer that a resident path was rendered.
+        if self.evtext_focus_source=='verified_profile' and method!='open_file' and target!=self.evtext_focus_target:
+            if any(not self.bank.known.get(k) and k not in self.bank.rejected for k in self.evtext_by_file.get(self.evtext_focus_target,())):return
+        self.evtext_observation_count+=1
+        if target!=self.evtext_focus_target or self.evtext_focus_source not in ('open_file','resident_path'):
+            self.evtext_focus_target=target;self.evtext_focus_source=method
+            order=evtext_move_to_front(self.pending,self.evtext_by_file[target],self.bank.known,self.bank.rejected)
+            self.pending.clear();self.pending.extend(order)
+            try:
+                from adaptadores import atom
+                path=self.side/'wolf-evtext-active-v1.json'
+                if ordinary(self.side) and (not path.exists() and not path.is_symlink() or ordinary(path) and path.is_file()):
+                    atom(path,json.dumps(dict(schema='ia-wolf-evtext-active-v1',game=self.sha,content=self.wolf_content_id,
+                         name=target.name,source=hashlib.sha256(self.docs[target].source).hexdigest()),separators=(',',':')).encode('utf8'))
+            except OSError:pass
+            self.evtext_report(force=True)
 
     def evtext_report(self,force=False):
         if not self.evtext_by_file:return
@@ -389,17 +495,19 @@ class WolfExportAdapter(Adapter):
         missing={k for k in keys if not self.bank.known.get(k)}
         pending=missing-self.bank.rejected
         focus=self.evtext_focus_target
-        self.worker.update(evtext_schedule='file-page-v1',evtext_files=len(self.evtext_by_file),
+        self.worker.update(evtext_schedule='file-page-v2',evtext_files=len(self.evtext_by_file),
             evtext_applied=sum(self.ready.get(p,(0,0))[0] for p in self.evtext_by_file),
             evtext_pending_keys=len(pending),evtext_rejected_keys=len(missing&self.bank.rejected),
             evtext_pending_files=sum(bool(pending.intersection(ks)) for ks in self.evtext_by_file.values()),
             evtext_actor_adjustments=sum(getattr(self.docs[p],'actor_collision_adjusted',0) for p in self.evtext_by_file),
             evtext_structural_pages_skipped=sum(self.wolf_doc_misses.get(p,{}).get('structure_page',0) for p in self.evtext_by_file),
             evtext_focus_active=focus in self.evtext_by_file,
+            evtext_focus_source=self.evtext_focus_source,evtext_observations=self.evtext_observation_count,
             evtext_focus_pending=sum(k in pending for k in self.evtext_by_file.get(focus,())),
             evtext_focus_applied=self.ready.get(focus,(0,0))[0])
     def coverage(self, force=False):
         super().coverage(force)
         if self.bank:
+            if self.wolf_running:self.poll_evtext_observer()
             self.evtext_report(force=force)
             self.open_export.report(self.bank, force=force)

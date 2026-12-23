@@ -66,3 +66,71 @@ def probe(pid,exe,pairs,byte_limit=64<<20,seconds=1.8):
         finally:k.CloseHandle(handle)
     except (OSError,ValueError,psutil.Error,AttributeError):report['state']='unavailable'
     return report
+
+
+
+# WOLF Evtext scene hints: bounded match of known file names, not dialogue,
+# not raw dumps. A resident path is a queue hint, never draw/read proof.
+_SCENE_ASCII=re.compile(rb'(?i)(?<![a-z0-9_-])evtext[\\/]([a-z0-9_-]{1,80}\.txt)(?![a-z0-9_.-])')
+_SCENE_UTF16=re.compile(rb'(?i)(?<![a-z0-9_-]\x00)e\x00v\x00t\x00e\x00x\x00t\x00[\\/]\x00((?:[a-z0-9_-]\x00){1,80}\.\x00t\x00x\x00t\x00)(?![a-z0-9_.-]\x00)')
+
+
+def scene_names(data,allowed):
+    out=set()
+    for pattern,wide in ((_SCENE_ASCII,False),(_SCENE_UTF16,True)):
+        for m in pattern.finditer(data):
+            name=m[1].decode('utf-16-le' if wide else 'ascii').casefold()
+            if name in allowed:out.add(name)
+    return out
+
+
+def scene_observation(pid,exe,targets,byte_limit=48<<20,seconds=0.9):
+    """Sample only the exact launched private process. No hooks, no writes,
+    no save decoding, no file handles opened by us to the original game.
+    Return one known name or an ambiguous/unavailable state.
+    """
+    import os
+    if os.name!='nt' or not targets:return 'unavailable',None
+    import ctypes,psutil
+    from ctypes import wintypes as w
+    try:
+        proc=psutil.Process(int(pid))
+        if not proc.is_running() or Path(proc.exe()).resolve()!=Path(exe).resolve():return 'unavailable',None
+        allowed={p.name.casefold():p.resolve() for p in targets}
+        try:
+            paths={Path(f.path).resolve() for f in proc.open_files()}
+            hit={n for n,p in allowed.items() if p in paths}
+        except (OSError,psutil.Error):hit=set()
+        if len(hit)==1:return 'open_file',next(iter(hit))
+        if len(hit)>1:return 'ambiguous',None
+        k=ctypes.WinDLL('kernel32',use_last_error=True)
+        k.OpenProcess.argtypes=[w.DWORD,w.BOOL,w.DWORD];k.OpenProcess.restype=w.HANDLE
+        k.CloseHandle.argtypes=[w.HANDLE]
+        class MBI(ctypes.Structure):
+            _fields_=[('BaseAddress',ctypes.c_void_p),('AllocationBase',ctypes.c_void_p),('AllocationProtect',w.DWORD),('PartitionId',w.WORD),('RegionSize',ctypes.c_size_t),('State',w.DWORD),('Protect',w.DWORD),('Type',w.DWORD)]
+        k.VirtualQueryEx.argtypes=[w.HANDLE,ctypes.c_void_p,ctypes.POINTER(MBI),ctypes.c_size_t];k.VirtualQueryEx.restype=ctypes.c_size_t
+        k.ReadProcessMemory.argtypes=[w.HANDLE,ctypes.c_void_p,ctypes.c_void_p,ctypes.c_size_t,ctypes.POINTER(ctypes.c_size_t)];k.ReadProcessMemory.restype=w.BOOL
+        handle=k.OpenProcess(0x0400|0x0010,False,pid)
+        if not handle:return 'unavailable',None
+        try:
+            addr=used=0;end=time.monotonic()+seconds;buf=ctypes.create_string_buffer(1<<20);got=ctypes.c_size_t();m=MBI();hit=set()
+            while addr<0x800000000000 and used<byte_limit and time.monotonic()<end:
+                if not k.VirtualQueryEx(handle,addr,ctypes.byref(m),ctypes.sizeof(m)):break
+                start=m.BaseAddress or 0;size=m.RegionSize;next_addr=start+size
+                if not size or next_addr<=addr:break
+                # Exclude mapped executable images and inaccessible/guard pages.
+                if m.State==0x1000 and m.Type in (0x20000,0x40000) and m.Protect&0xff in (2,4,8,0x20,0x40,0x80) and not m.Protect&0x100:
+                    off=0;tail=b''
+                    while off<size and used<byte_limit and time.monotonic()<end:
+                        n=min(len(buf),size-off,byte_limit-used);got.value=0
+                        if k.ReadProcessMemory(handle,start+off,buf,n,ctypes.byref(got)) and got.value:
+                            chunk=tail+buf.raw[:got.value]
+                            hit.update(scene_names(chunk,allowed));tail=chunk[-384:];used+=got.value
+                            if len(hit)>1:return 'ambiguous',None
+                        else:tail=b''
+                        off+=n
+                addr=next_addr
+            if len(hit)==1:return 'resident_path',next(iter(hit))
+            return ('not_seen' if used else 'unavailable'),None
+        finally:k.CloseHandle(handle)
+    except (OSError,ValueError,psutil.Error,AttributeError):return 'unavailable',None
