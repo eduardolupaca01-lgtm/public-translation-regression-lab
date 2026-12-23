@@ -652,6 +652,10 @@ def regression426(d):
 
 def run():
     with tempfile.TemporaryDirectory() as d:
+        # Match lectura.py: its executable directory is already resolved.
+        # GitHub Windows may return the DOS short alias RUNNER~1 from TEMP.
+        # Canonicalize the fixture root, without weakening any path check.
+        d=str(Path(d).resolve())
         stats=collections.defaultdict(int);bank=WolfBank(d,d,'neutral',stats)
         assert bank.lookup('choice','Start')=='Jugar'
         assert bank.lookup('choice','Continue')=='Seguir'
@@ -1178,7 +1182,7 @@ def bound_native_database_tests(d):
     ad.bank=WolfBank(home,side,'test-open-db',session.opus)
     ad.bank.known[('dialogue',source)]='Abre la puerta.'
     ad.index()
-    assert ad.worker['database_export_bound']==1 and ad.worker['database_files']==1
+    assert ad.worker['database_export_bound']==1 and ad.worker['database_files']==1, (ad.worker['database_export_bound'],ad.worker['database_files'],ad.worker.get('skip_reasons'))
     assert ad.live['resource_replacements']==1 and ad.worker['disk_verified_resources']==1
     assert path.read_bytes()==original and target.read_bytes()!=original
     assert ad.docs[target].same_structure(ad.docs[target].reopen(target.read_bytes()))
