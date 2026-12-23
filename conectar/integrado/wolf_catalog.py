@@ -61,7 +61,7 @@ def scene_script(text):
         if active:yield p,q,'dialogue',v
 
 
-def csv_fields(text):
+def csv_row_spans(text):
     # Parse the exact physical fields including original quoting. Newlines
     # inside quotes are supported, delimiters/nonselected fields stay intact.
     pos=0;row=[];rows=[]
@@ -90,8 +90,14 @@ def csv_fields(text):
             continue
         if c=='\r' and pos<len(text) and text[pos]=='\n':pos+=1
         rows.append(row);row=[]
+    try:parsed=list(csv.reader(io.StringIO(text,newline=''),strict=True))
+    except csv.Error:raise ValueError('CATALOGO_CSV_LECTURA') from None
+    require([[x[2] for x in r] for r in rows]==parsed,'CATALOGO_CSV_LECTURA')
+    return rows
+
+def csv_fields(text):
+    rows=csv_row_spans(text)
     require(rows and [x[2] for x in rows[0]]==RESTAURANT and all(len(r)==21 for r in rows),'CATALOGO_CSV_ESQUEMA')
-    require([[x[2] for x in r] for r in rows]==list(csv.reader(io.StringIO(text,newline=''),strict=True)),'CATALOGO_CSV_LECTURA')
     for row in rows[1:]:
         # Header and explanatory row are immutable; only actual English columns.
         if row is rows[1]:continue
@@ -160,7 +166,7 @@ class ExternalCatalog:
                     self.misses['invalid_display_control']+=1;blocked=True;continue
                 if (self.kind=='scene_script' and SCENE_CONTROL.match(dst.strip())) or ESCAPE.findall(src)!=ESCAPE.findall(dst) or '\0' in dst or re.search(r'<<#|<</#>>',dst) or dst.lstrip().startswith(('/', '@','---')) or not dst.strip() or '\r' in dst or '\n' in dst:
                     self.misses['control']+=1;blocked=True;continue
-                if self.kind=='restaurant' and (self.body[a:b].startswith('"') or any(c in dst for c in ',"')):dst='"'+dst.replace('"','""')+'"'
+                if self.kind in ('restaurant','native_db_csv') and (self.body[a:b].startswith('"') or any(c in dst for c in ',"')):dst='"'+dst.replace('"','""')+'"'
                 try:dst.encode(self.codec)
                 except UnicodeError:self.misses['encoding']+=1;blocked=True;continue
                 replacements.append((a,b,role,dst))
@@ -172,6 +178,71 @@ class ExternalCatalog:
         chunks.append(self.body[pos:]);raw=self.bom+''.join(chunks).encode(self.codec)
         if changed:require(self.same_structure(self.reopen(raw)),'CATALOGO_RELECTURA')
         return raw,changed,choices
+
+class NativeDatabaseCSV(ExternalCatalog):
+    """Existing WOLF native CSV, scoped to a matching complete typed table.
+
+    This class does not create CSV from a protected resource or add a loader.
+    Existing headers, rows, indices, non-display cells, and encoding stay
+    unchanged. Input execution is a separate game-owned contract.
+    """
+    native_static=True
+    def __init__(self,raw,table,proof=None):
+        from wolf_text import database_role
+        self.source=raw;self.kind='native_db_csv';self.misses=collections.Counter();self.layout={}
+        require(0<len(raw)<=8<<20 and not raw.startswith((codecs.BOM_UTF32_LE,codecs.BOM_UTF32_BE)),'CSV_NATIVO_TAMANO')
+        self.bom=b'';self.codec='utf8'
+        for marker,codec in ((codecs.BOM_UTF8,'utf8'),(codecs.BOM_UTF16_LE,'utf-16-le'),(codecs.BOM_UTF16_BE,'utf-16-be')):
+            if raw.startswith(marker):self.bom=marker;self.codec=codec;break
+        self.body=raw[len(self.bom):].decode(self.codec)
+        require('\0' not in self.body and self.bom+self.body.encode(self.codec)==raw,'CSV_NATIVO_CODEC')
+        rows=csv_row_spans(self.body)
+        require(2<=len(rows)<=20001,'CSV_NATIVO_FILAS')
+        if proof is None:
+            require(isinstance(table,dict) and isinstance(table.get('name'),str) and isinstance(table.get('fields'),list) and isinstance(table.get('data'),list),'CSV_NATIVO_ESQUEMA')
+            fields=tuple(f.get('name') if isinstance(f,dict) else None for f in table['fields'])
+            require(0<len(fields)<=100 and all(isinstance(f,str) and f for f in fields) and len(set(fields))==len(fields),'CSV_NATIVO_ESQUEMA')
+            require(len(table['data'])==len(rows)-1,'CSV_NATIVO_FILAS')
+            expected=[];eligible={};types=None;multiline=0
+            for ri,record in enumerate(table['data']):
+                cells=record.get('data') if isinstance(record,dict) else None
+                require(isinstance(cells,list) and len(cells)==len(fields),'CSV_NATIVO_CELDAS')
+                values=[]
+                for ci,cell in enumerate(cells):
+                    require(isinstance(cell,dict) and cell.get('name')==fields[ci] and 'value' in cell and type(cell['value']) in (int,str),'CSV_NATIVO_CELDA')
+                    value=cell['value'];values.append(str(value))
+                    if type(value)is int:
+                        require(-(1<<31)<=value<1<<32,'CSV_NATIVO_NUMERO')
+                signature=tuple(type(cell['value']) for cell in cells)
+                if types is None:types=signature
+                require(signature==types,'CSV_NATIVO_TIPOS')
+                first_text=next((ci for ci,cell in enumerate(cells) if isinstance(cell['value'],str)),None)
+                for ci,cell in enumerate(cells):
+                    value=cell['value'];role=database_role(table['name'],fields[ci],ri)
+                    # Protect identity/name columns and generic descriptions.
+                    if ci!=first_text and isinstance(value,str) and value.strip() and role in ('dialogue','choice') and unicodedata.normalize('NFKC',fields[ci]).strip() not in ('説明','アイテム説明','スキル説明','解説','Description','Help Text'):
+                        if any(c in value for c in '\r\n'):multiline+=1
+                        else:eligible[(ri,ci)]=role
+                expected.append(tuple(values))
+            proof=(fields,tuple(expected),eligible,multiline)
+        fields,expected,eligible,self.unsupported_multiline=proof
+        header=tuple(x[2] for x in rows[0])
+        trailing=header==fields+('',)
+        require(header==fields or trailing,'CSV_NATIVO_CABECERA')
+        require(len(rows)==len(expected)+1 and all(len(r)==len(header) and (not trailing or r[-1][2]=='') for r in rows),'CSV_NATIVO_DIMENSION')
+        self.slots=[]
+        for ri,row in enumerate(rows[1:]):
+            for ci,original in enumerate(expected[ri]):
+                a,b,value=row[ci]
+                role=eligible.get((ri,ci))
+                # Original source must match EVERY cell. On validated reopen,
+                # only the already proven visible positions may differ.
+                require(value==original or (table is None and role is not None),'CSV_NATIVO_VALOR')
+                if role:self.slots.append((a,b,role,value))
+        self.proof=proof;self.counts=collections.Counter(role for _,_,role,_ in self.slots)
+    def reopen(self,raw):
+        return NativeDatabaseCSV(raw,None,self.proof)
+
 
 def catalog_kind(relative):
     p=relative.parts

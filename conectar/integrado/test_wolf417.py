@@ -760,7 +760,7 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);translation_list_tests(d);translatorpp_tests(d);bound_native_database_tests(d);display_numeric_page_tests(d);native_basic_locale_tests(d);native_basic_scoped_export_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
+        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);translation_list_tests(d);translatorpp_tests(d);bound_native_database_tests(d);display_numeric_page_tests(d);native_basic_locale_tests(d);native_basic_scoped_export_tests(d);native_csv_contract_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
     print('WOLF432_DETECTION_BUDGET_STORAGE_COVERAGE_OK')
 def regression434(d):
     from wolf_bank import english_residual
@@ -1386,6 +1386,109 @@ def native_basic_scoped_export_tests(d):
     path.write_bytes(db_raw)
     for path,raw in originals.items():assert path.read_bytes()==raw
     print('WOLF_ALL_FOUR_OPEN_CORE_SCOPED_SCHEMA_AND_RELAUNCH_OK',flush=True)
+
+def native_csv_contract_tests(d):
+    import copy, threading, types, hashlib
+    from wolf_export_runtime import native_csv_contracts
+    from wolf_catalog import NativeDatabaseCSV
+    from adaptadores import Adapter, digest
+    home=Path(d)/'native-csv-source';basic=home/'Data'/'BasicData';basic.mkdir(parents=True)
+    game=home/'GamePro.exe';game.write_bytes(b'Neutral launcher fixture');h=digest(game)
+    field_names=['Internal Name','Counter','表示メッセージ','Internal ID']
+    source='Please open the door.'
+    translated='Abre la puerta, por favor.'
+    table={'name':'GeneralEv基本情報','fields':[{'name':f} for f in field_names],
+           'data':[{'data':[{'name':f,'value':v} for f,v in zip(field_names,['Key',7,source,'Immutable'])]}]}
+    csv_path=home/'Data'/'Localization'/'Messages.csv';csv_path.parent.mkdir()
+    csvraw=('"Internal Name","Counter","表示メッセージ","Internal ID",\r\n"Key",7,"'+source+'","Immutable",\r\n').encode('utf8')
+    csv_path.write_bytes(csvraw)
+    loader=basic/'CommonEvent.dat'
+    # Structural I/O-reference fixture only. Numeric operation direction is
+    # intentionally NOT inferred or presented as a runtime-tested input.
+    rows=[cmd(251,[b'Data/Localization/Messages.csv',b'',b'',b''],[0,0,0,0,0])]
+    e=b'\x8e'+u(0)+bytes(11)+st(b'Neutral CSV reference')+u(len(rows))+b''.join(rows)+b'\x01'+u(0)+st(b'')+b'\x8f'+u(0)*5+b'\x90'+u(0)+st(b'')*100+b'\x91'+st(b'')+b'\x91'
+    loadraw=b'\0W\0\0OLUFC\0'+bytes([144])+u(1)+e+bytes([144])
+    loader.write_bytes(loadraw)
+    assert Resource(loadraw).slots.csv_io_refs=={'data/localization/messages.csv'}
+    export=home/'dump'/'db'/'DataBase.json';export.parent.mkdir(parents=True)
+    export.write_text(json.dumps({'types':[table]},ensure_ascii=False),'utf8')
+    def reject(fn):
+        try:fn()
+        except (ValueError,IndexError):return
+        raise AssertionError('WOLF_NATIVE_CSV_UNSAFE')
+    doc=NativeDatabaseCSV(csvraw,table)
+    assert len(doc.slots)==1 and doc.slots[0][3]==source
+    output,n,c=doc.build(lambda r,t:translated)
+    assert (n,c)==(1,0) and doc.same_structure(doc.reopen(output))
+    assert b'7,"Abre la puerta, por favor.","Immutable",' in output
+    assert b'"Key",7,' in output
+    reject(lambda:NativeDatabaseCSV(csvraw.replace(b',7,',b',8,'),table))
+    reject(lambda:NativeDatabaseCSV(csvraw.replace(b'Immutable',b'Wrong'),table))
+    reject(lambda:NativeDatabaseCSV(csvraw.replace(b'Internal ID',b'Counter'),table))
+    # A native multiline source is inventoried, but untouched until the
+    # runtime's actual CSV parser and multiline rendering are verified.
+    multiline_table=copy.deepcopy(table)
+    multiline_table['data'][0]['data'][2]['value']='First line.\nSecond line.'
+    multiline_raw=csvraw.replace(source.encode(),b'First line.\nSecond line.')
+    multi=NativeDatabaseCSV(multiline_raw,multiline_table)
+    assert multi.unsupported_multiline==1 and not multi.slots
+    assert multi.build(lambda r,t:translated)==(multiline_raw,0,0)
+    mismatched=copy.deepcopy(table)
+    mismatched['data'][0]['data'][1]['value']='7'
+    mismatched['data'].append(copy.deepcopy(table['data'][0]))
+    reject(lambda:NativeDatabaseCSV(csvraw+csvraw.split(b'\r\n')[1]+b'\r\n',mismatched))
+
+    worker={}
+    assert native_csv_contracts(home,'BasicData',worker)==[] and worker['native_csv_state']=='absent'
+    manifest=home/'DataTL'/'native-csv-v1.json';manifest.parent.mkdir()
+    contract={'schema':'ia-wolf-native-csv-v1','entries':[{'mode':'input','csv':'Data/Localization/Messages.csv',
+            'loader':'Data/BasicData/CommonEvent.dat','loader_sha256':hashlib.sha256(loadraw).hexdigest(),
+            'csv_sha256':hashlib.sha256(csvraw).hexdigest(),'database':'DataBase.json','table':0}]}
+    def put(obj):
+        manifest.write_text(json.dumps(obj),'utf8')
+    put(contract)
+    assert len(native_csv_contracts(home,'BasicData',worker))==1
+    assert worker['native_csv_state']=='declared_resource_verified' and not worker['native_csv_runtime_verified']
+    # Additional neutral fixture representing a v3 compressed map page.
+    # It proves the parser sees the reference in open maps as well as common
+    # events; it does NOT prove WOLF executes this synthetic opcode as import.
+    cmdref=cmd(251,[b'Data/Localization/Messages.csv',b'',b'',b''],[0,0,0,0,0],extra=True)
+    page=b'y'+u(0)+st(b'')+bytes(47)+u(0)+u(1)+cmdref+u(4)+bytes(4)+b'z'
+    event=b'o9\x30\0\0'+u(0)+st(b'Neutral event')+bytes(8)+u(1)+bytes(4)+page+b'p'
+    map_body=st(b'Neutral map')+u(0)+u(1)+u(1)+u(1)+u(3)+u(3)+u(0xffffffff)+event+b'f'
+    packed=compress(map_body,store_size=False)
+    map_raw=bytes(10)+b'WOLFM\0'+u(85)+u(103)+bytes([105])+u(len(map_body))+u(len(packed))+packed
+    map_loader=home/'Data'/'MapData'/'Neutral.mps';map_loader.parent.mkdir();map_loader.write_bytes(map_raw)
+    assert Resource(map_raw).slots.csv_io_refs=={'data/localization/messages.csv'}
+    map_contract=copy.deepcopy(contract)
+    map_contract['entries'][0].update(loader='Data/MapData/Neutral.mps',loader_sha256=hashlib.sha256(map_raw).hexdigest())
+    put(map_contract)
+    assert len(native_csv_contracts(home,'BasicData',worker))==1
+    put(contract)
+
+    for key,bad in (('mode','output'),('csv','../outside.csv'),('loader_sha256','0'*64),('csv_sha256','0'*64),('table',1)):
+        wrong=copy.deepcopy(contract);wrong['entries'][0][key]=bad;put(wrong)
+        assert native_csv_contracts(home,'BasicData',worker)==[] and worker['native_csv_state']=='unverified_contract'
+    put(contract)
+    originals={p:p.read_bytes() for p in home.rglob('*') if p.is_file()}
+    side=Path(d)/'native-csv-private';side.mkdir()
+    session=types.SimpleNamespace(slug='WOLF',worker={},live={},opus=collections.defaultdict(int),common={'revision':'neutral'},done=threading.Event())
+    ad=Adapter(session,game,side,h,side/'exchange');ad.prepare()
+    assert ad.worker['state']=='index'
+    ad.bank=WolfBank(home,side,h,ad.s.opus,ad.wolf_content_id)
+    ad.bank.known[('dialogue',source)]=translated
+    ad.index()
+    target=ad.copy/'Data'/'Localization'/'Messages.csv'
+    assert target in ad.docs and ad.worker['native_csv_resources']==1
+    assert ad.live['resource_replacements']==1 and target.read_bytes()==output
+    assert not ad.worker['native_csv_runtime_verified'] and not ad.worker['presentation_verified']
+    # Native database import is static. During play the writer must defer it.
+    ad.wolf_running=True;ad.dirty.add(target);ad.flush()
+    assert target in ad.wolf_deferred and target.read_bytes()==output
+    assert (ad.copy/'Data'/'BasicData'/'CommonEvent.dat').read_bytes()==loadraw
+    for p,b in originals.items():assert p.read_bytes()==b
+    ad.bank.db.close()
+    print('WOLF_DECLARED_NATIVE_CSV_EXACT_TABLE_PRIVATE_STATIC_OK',flush=True)
 
 def isolated_test_run():
     # Each regression process gets its own recovery vault. On Windows,

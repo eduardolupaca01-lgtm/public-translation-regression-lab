@@ -93,6 +93,96 @@ def open_native_database(data, project, path, home, ascii_compat=False):
         if len(raw)!=size:raise ValueError("DB_EXPORT_CAMBIO")
         return bind_open_database(data,parse(raw),ascii_compat)
 
+# Optional developer-declared CSV input contract. A game must already provide
+# an ordinary CSV, a native I/O reference and its exact typed export. An I/O
+# opcode alone does not establish direction, execution, or presentation.
+# No manifest, CSV, map event, or protected database is fabricated here.
+class NativeCSVContract:
+    native_csv_contract=True
+    def __init__(self, digest, table):
+        self.digest=digest;self.table=table
+    def open(self, raw):
+        import hashlib
+        from wolf_catalog import NativeDatabaseCSV
+        if hashlib.sha256(raw).hexdigest()!=self.digest:
+            raise ValueError("CSV_NATIVO_CAMBIO")
+        return NativeDatabaseCSV(raw,self.table)
+
+
+def native_csv_contracts(home, basic_folder, worker, private=None):
+    import hashlib
+    home=Path(home)
+    base=home/"DataTL"
+    if basic_folder!="BasicData":
+        base=base/basic_folder
+    manifest=base/"native-csv-v1.json"
+    worker.update(native_csv_state="absent",native_csv_contracts=0,native_csv_resources=0,native_csv_cells=0,native_csv_multiline=0,
+                  native_csv_runtime_verified=False)
+    if not manifest.exists() and not manifest.is_symlink():
+        return []
+    def need(ok):
+        if not ok:
+            raise ValueError("CSV_NATIVO_CONTRATO")
+    def read_checked(path, ceiling, root=home):
+        chain=[path,*[p for p in path.parents if p!=root and p.is_relative_to(root)]]
+        need(ordinary(root) and root.is_dir() and path.is_relative_to(root) and all(ordinary(p) for p in chain) and path.is_file()
+             and path.resolve().is_relative_to(root.resolve()) and 0<path.stat().st_size<=ceiling)
+        with path.open("rb") as stream:
+            raw=stream.read(ceiling+1)
+        need(0<len(raw)<=ceiling)
+        return raw
+    try:
+        data=parse(read_checked(manifest,64<<10))
+        need(isinstance(data,dict) and data.get("schema")=="ia-wolf-native-csv-v1" and isinstance(data.get("entries"),list) and 0<len(data["entries"])<=16)
+        export,status=export_location(home,basic_folder)
+        need(status=="detected")
+        seen=set();loaders={};tables={};out=[];total=0
+        for item in data["entries"]:
+            need(isinstance(item,dict) and item.get("mode")=="input" and item.get("database") in ("DataBase.json","CDataBase.json","SysDatabase.json"))
+            path=item.get("csv");loader=item.get("loader")
+            need(isinstance(path,str) and re.fullmatch(r"Data/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.csv",path)
+                 and path.casefold() not in seen and isinstance(loader,str)
+                 and (loader==f"Data/{basic_folder}/CommonEvent.dat" or re.fullmatch(r"Data/MapData/[A-Za-z0-9_-]+\.mps",loader)))
+            need(all(isinstance(item.get(key),str) and re.fullmatch(r"[0-9a-f]{64}",item[key]) for key in ("csv_sha256","loader_sha256")))
+            seen.add(path.casefold())
+            cp=home/path
+            raw=read_checked(cp,8<<20);total+=len(raw);need(total<=32<<20)
+            need(hashlib.sha256(raw).hexdigest()==item["csv_sha256"])
+            if loader not in loaders:
+                blob=read_checked(home/loader,32<<20)
+                total+=len(blob);need(total<=32<<20)
+                actual=hashlib.sha256(blob).hexdigest()
+                doc=Resource(blob)
+                if private is not None:
+                    root=Path(private)
+                    current=read_checked(root/loader,32<<20,root=root)
+                    if current!=blob:
+                        need(doc.same_structure(doc.reopen(current)))
+                loaders[loader]=(actual,doc.slots.csv_io_refs)
+            actual,refs=loaders[loader]
+            # Direction is explicitly declared by the game provider, not
+            # inferred from undocumented numeric operands. No command is changed.
+            need(actual==item["loader_sha256"] and path.casefold() in refs)
+            name=item["database"]
+            if name not in tables:
+                raw_export=read_checked(export/"db"/name,8<<20)
+                total+=len(raw_export);need(total<=32<<20)
+                parsed=parse(raw_export)
+                need(isinstance(parsed,dict) and isinstance(parsed.get("types"),list))
+                tables[name]=parsed["types"]
+            table_id=item.get("table")
+            need(type(table_id)is int and 0<=table_id<len(tables[name]))
+            contract=NativeCSVContract(item["csv_sha256"],tables[name][table_id])
+            # Reject the entire contract set before modifying any copy if one
+            # table does not have exact source/field/row/value evidence.
+            contract.open(raw)
+            out.append((cp,contract))
+        worker.update(native_csv_state="declared_resource_verified",native_csv_contracts=len(out))
+        return out
+    except (OSError,ValueError,IndexError,TypeError,RecursionError,UnicodeError):
+        worker["native_csv_state"]="unverified_contract"
+        return []
+
 
 class ExportPrefetch:
     def __init__(self, home, worker, basic_folder="BasicData"):

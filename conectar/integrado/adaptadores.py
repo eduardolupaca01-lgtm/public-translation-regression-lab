@@ -337,6 +337,9 @@ class Adapter:
                         rel=p.relative_to(data);kind=catalog_kind(rel)
                         if kind and p.is_file() and safe(p) and p.resolve().is_relative_to(directory.resolve()):
                             catalogs[rel]=(root,p,kind)
+            from wolf_export_runtime import native_csv_contracts
+            for p,contract in native_csv_contracts(self.home,basic_folder,self.worker,private=self.copy):
+                catalogs[p.relative_to(self.home/'Data')]=(self.home,p,contract)
             paths.extend(catalogs.values())
             # Scope is independent of parser coverage: metadata only.
             from wolf_inventory import metadata_inventory
@@ -351,8 +354,15 @@ class Adapter:
                 if size>32<<20 or total+size>160<<20:raise ValueError('LIMITE')
                 data=path.read_bytes();total+=size
                 if self.slug=='WOLF' and kind:
-                    doc=ExternalCatalog(data,kind)
-                    doc.opening_priority=opening_slots(path.relative_to(root/'Data'),doc)
+                    if getattr(kind,'native_csv_contract',False):
+                        doc=kind.open(data)
+                        doc.opening_priority={a for a,_,_,_ in doc.slots[:128]}
+                        self.worker['native_csv_resources']+=1
+                        self.worker['native_csv_cells']+=len(doc.slots)
+                        self.worker['native_csv_multiline']+=doc.unsupported_multiline
+                    else:
+                        doc=ExternalCatalog(data,kind)
+                        doc.opening_priority=opening_slots(path.relative_to(root/'Data'),doc)
                     self.worker['external_catalog_files']=self.worker.get('external_catalog_files',0)+1
                     self.worker['external_catalog_slots']=self.worker.get('external_catalog_slots',0)+len(doc.slots)
                 elif self.slug=='WOLF':
@@ -416,7 +426,7 @@ class Adapter:
         if not self.wolf_running:self.wolf_probe_pairs=[]
         for target,doc in sorted(self.docs.items(),key=lambda item: 0 if self.slug=='WOLF' and getattr(item[1],'opening_rank',1)==0 else 1):
             first=0;scene_first=0;slot_keys={}
-            static=self.slug=='WOLF' and not isinstance(doc,ExternalCatalog) and target.suffix.lower()!='.mps'
+            static=self.slug=='WOLF' and (not isinstance(doc,ExternalCatalog) or getattr(doc,'native_static',False)) and target.suffix.lower()!='.mps'
             for start,_,role,text in doc.slots:
                 keys=[] if role=='hud' else self.bank.segments(translation_role(role,text) if self.slug=='WOLF' else role,text)
                 if not keys:self.worker['filtered']+=1
@@ -500,6 +510,8 @@ class Adapter:
         pending_signals={
             'queue':self.worker.get('pending',0),
             'native_core_unparsed':self.worker.get('native_core_unparsed',0),
+            'native_csv_unverified':self.worker.get('native_csv_state','absent')!='absent' and not self.worker.get('native_csv_runtime_verified',False),
+            'native_csv_multiline':self.worker.get('native_csv_multiline',0),
             'unresolved_keys':len(missing),
             'not_selected_files':self.worker.get('metadata_inventory',{}).get('not_selected_files',0),
             'unclassified_fields':self.worker['unclassified_text_fields'],
@@ -524,7 +536,7 @@ class Adapter:
                     display_references=dict(refs),resources=resources,presentation_verified=False,resources_audited=len(resources),resources_without_verified_slots=len(getattr(self,'wolf_audit_only',{})),
                     field_inventory=dict(inventory),inventory_scope='parsed command string arguments and database row string fields; excludes metadata, catalogs, images, runtime-generated text and unparsed resources',
                     inventory_limited_resources=limited_resources,parsed_resource_gap=self.worker['parsed_resource_gap'],
-                    skipped_resources=self.worker.get('skipped',0),skip_reasons=self.worker.get('skip_reasons',{}),native_core_files=self.worker.get('native_core_files',{}),native_core_validation=self.worker.get('native_core_validation','unverified'),native_basic_mode=self.worker.get('native_basic_mode','default'),metadata_inventory=self.worker.get('metadata_inventory',{}),coverage_status=self.worker['coverage_status'],coverage_signals=pending_signals,disk_verified_resources=self.worker.get('disk_verified_resources',0))
+                    skipped_resources=self.worker.get('skipped',0),skip_reasons=self.worker.get('skip_reasons',{}),native_core_files=self.worker.get('native_core_files',{}),native_core_validation=self.worker.get('native_core_validation','unverified'),native_csv_state=self.worker.get('native_csv_state','absent'),native_csv_runtime_verified=False,native_basic_mode=self.worker.get('native_basic_mode','default'),metadata_inventory=self.worker.get('metadata_inventory',{}),coverage_status=self.worker['coverage_status'],coverage_signals=pending_signals,disk_verified_resources=self.worker.get('disk_verified_resources',0))
         try:atom(self.side/'wolf-coverage-v1.json',json.dumps(report,ensure_ascii=True,separators=(',',':')).encode())
         except (OSError,ValueError):self.worker['coverage_report']='unavailable'
 
@@ -561,7 +573,7 @@ class Adapter:
             # loaded databases or promise live renderer updates. External
             # scripts and non-aliased maps can be atomically replaced for
             # subsequent reads during the session.
-            deferred={p for p in self.dirty if not isinstance(self.docs[p],ExternalCatalog) and
+            deferred={p for p in self.dirty if (not isinstance(self.docs[p],ExternalCatalog) or getattr(self.docs[p],'native_static',False)) and
                       (p.suffix.lower()!='.mps' or (self.worker.get('legacy_path_aliases',0) and (getattr(self,'wolf_alias_sources',None) is None or p.name.casefold() in self.wolf_alias_sources)))}
             self.worker['deferred_static_files']=len(set(getattr(self,'wolf_deferred',set()))|deferred)
             self.wolf_deferred=set(getattr(self,'wolf_deferred',set()))|deferred

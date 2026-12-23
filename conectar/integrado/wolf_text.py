@@ -71,6 +71,12 @@ def commands(r,counts,encoding,extra=False,review=None):
                 r.one();r.take(r.one()*4);r.expect(b'\x01\x00')
         if extra:r.take(r.one())
         counts['commands']+=1
+        # Metadata only: 251 is CSV I/O, not proof of import direction or execution.
+        # Record literal references to existing data paths; never synthesize commands.
+        if isinstance(review,Slots) and op==251 and len(args)==5 and len(fields)==4:
+            value=fields[0][2].decode(encoding,errors='replace').replace('\\','/')
+            if len(review.csv_io_refs)<256 and re.fullmatch(r'(?i)Data/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.csv',value):
+                review.csv_io_refs.add(value.casefold())
         if isinstance(review,Slots) and op==210 and args and 500000<=args[0]<510000:
             review.calls.setdefault(getattr(review,'event',-1),set()).add(args[0]-500000)
         if isinstance(review,Slots) and op==150 and fields and any(re.fullmatch(r'(?i)(?:Picture[/\\])?(?:OPtext|IntroText|TitleText)[_-]?\d+\.(?:png|bmp|jpg)',raw.decode(encoding,errors='replace')) for _,_,raw in fields):
@@ -278,7 +284,7 @@ LANGUAGE_IDS=frozenset({'ENG','JPN','KOR','CHS','CHT','ZH-cn','ZH-tw','EN','JA',
 
 class Slots(list):
     def __init__(self,character_message=False,center_choices=False,variable_dialogue=False):
-        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set();self.calls={};self.events={};self.native_dialogue={};self.picture_geometry={};self.audit_fields={};self.audit_limited=False;self.field_inventory={};self.field_count=0;self.inventory_limited=False
+        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set();self.calls={};self.events={};self.native_dialogue={};self.picture_geometry={};self.audit_fields={};self.audit_limited=False;self.field_inventory={};self.field_count=0;self.inventory_limited=False;self.csv_io_refs=set()
 def dialogue_geometry(slots):
     # Inference from original, plain direct message commands in the same
     # event. A custom renderer or control sequence is not assumed to wrap.
