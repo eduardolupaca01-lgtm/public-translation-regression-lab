@@ -344,3 +344,14 @@ def event_page_queue(primary,groups,opening,repair,labels,ordered):
     add(ordered)
     result.update((key,None) for key in ordered if key not in result)
     return list(result)
+
+def active_page_queue(primary,active,active_groups,all_groups,opening,secondary,repair,labels,ordered):
+    # Retain the existing round-robin within each active page. A secondary
+    # locale must not consume half the first translation batches.
+    active=set(active);primary=set(primary)
+    a=event_page_queue(active,active_groups,opening,repair,labels,
+                       {k:None for k in ordered if k in active})
+    remaining=primary-active
+    b=event_page_queue(remaining,all_groups,secondary,repair,labels,
+                       {k:None for k in ordered if k in remaining})
+    return list(dict.fromkeys((*a,*b,*ordered)))

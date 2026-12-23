@@ -1204,12 +1204,62 @@ def regression_v16(d):
     assert ad.live['resource_replacements']==1 and ad.live['resource_choices']==0 and common_file in ad.wolf_deferred and common_file.read_bytes()==pre
     print('WOLF_V16_LEGACY_TXT_TWO_FOLDERS_ALIAS_SAFETY_AND_PERSISTENT_COUNTS_OK',flush=True)
 
+
+def v17_indirect_and_storage_tests(d):
+    import hashlib,types
+    from unittest.mock import patch
+    import wolf_text as wt
+    from wolf_launch import active_page_queue
+    from wolf_storage import copy_game_file,support_bundle,media_candidate
+    name=b'NeutralRenderer';notice=b'NeutralNotice';sentinel=b'No output'
+    sha=lambda b:hashlib.sha256(b).hexdigest()
+    rows=[cmd(300,[name,b'Please open the door.',b'Alex'],[0,12320,1,0]),
+          cmd(300,[notice,b'Welcome to town.'],[0,4113,1,0]),
+          cmd(300,[notice,sentinel],[0,4113,1,0]),
+          cmd(300,[b'WrongRenderer',b'Please open the door.',b'Alex'],[0,12320,1,0]),
+          cmd(210,[b'',b'Please open the door.'],[500246,4116,1,2,3,4,5])]
+    e=b'\x8e'+u(0)+bytes(11)+st(b'Neutral')+u(len(rows))+b''.join(rows)+b'\x01'+u(0)+st(b'')+b'\x8f'+u(0)*5+b'\x90'+u(0)+st(b'')*100+b'\x91'+st(b'')+b'\x91'
+    raw=b'\0W\0\0OLUFC\0\x90'+u(1)+e+b'\x90'
+    assert not Resource(raw).slots
+    with patch.object(wt,'MY_WRAPPER_NAMES',{sha(name)}),patch.object(wt,'MY_NOTICE_NAMES',{sha(notice):(4113,4)}),patch.object(wt,'MY_NOTICE_SENTINEL',sha(sentinel)):
+        doc=Resource(raw,indirect_display_profile='my-v210')
+        assert [t for _,_,_,t in doc.slots]==['Please open the door.','Welcome to town.']
+        out,n,c=doc.build(lambda r,t:{'Please open the door.':'Abre la puerta.','Welcome to town.':'Bienvenido.'}.get(t,t))
+        assert n==2 and c==0 and doc.same_structure(doc.reopen(out))
+        assert name in out and b'Alex' in out and sentinel in out and b'WrongRenderer' in out
+        assert b'Please open the door.' in out # unverified target remains
+    cos=Resource(raw,indirect_display_profile='cos-en')
+    assert len(cos.slots)==1 and cos.slots[0][3]=='Please open the door.'
+    assert database_role('つぶやきデータ','内容')=='dialogue'
+    assert database_role('メールデータ','差出人') is None
+    assert database_role('実績リスト','詳細説明テキスト')=='dialogue'
+    a,b,c,e=('dialogue','A'),('dialogue','B'),('dialogue','C'),('dialogue','alt')
+    assert active_page_queue({a,b,c},{a,b},[[a],[b]],[[a],[b],[c]],[b],[c],[],[],[c,a,b,e])==[b,a,c,e]
+    root=Path(d)/'v17-media';home=root/'source';copy=root/'copy';side=root/'side'
+    for path in (home,copy): (path/'Data/Picture').mkdir(parents=True)
+    side.mkdir()
+    src=home/'Data/Picture/small.png';dst=copy/'Data/Picture/small.png'
+    src.write_bytes(b'X'*131072);report={}
+    copy_game_file(src,dst,Path('Data/Picture/small.png'),report)
+    assert dst.read_bytes()==src.read_bytes() and not os.path.samefile(src,dst)
+    dst.write_bytes(b'changed');assert src.read_bytes()==b'X'*131072
+    assert not media_candidate(Path('Data/R18_BasicData_EN.wolf')) and media_candidate(Path('Data/BGM.wolf'))
+    (home/'Data/Unknown.txt').write_text('Please open the door.',encoding='utf8')
+    (copy/'Data/Unknown.txt').write_text('Abre la puerta.',encoding='utf8')
+    (home/'Data/Save').mkdir();(home/'Data/Save/private.txt').write_text('not included')
+    result=support_bundle(types.SimpleNamespace(home=home,copy=copy,docs={},wolf_locale_sources={}),side)
+    assert result['diagnostic_audit_resources']==1
+    with zipfile.ZipFile(side/'wolf-diagnostico.zip') as z:
+        assert set(z.namelist())=={'audit-original/Data/Unknown.txt','audit-private/Data/Unknown.txt','manifest.json'}
+    print('WOLF_V17_INDIRECT_DISPLAY_ACTIVE_PAGES_AND_LITE_MEDIA_OK',flush=True)
+
 def run():
     with tempfile.TemporaryDirectory() as d:
         # Match lectura.py: its executable directory is already resolved.
         # GitHub Windows may return the DOS short alias RUNNER~1 from TEMP.
         # Canonicalize the fixture root, without weakening any path check.
         d=str(Path(d).resolve())
+        v17_indirect_and_storage_tests(d)
         stats=collections.defaultdict(int);bank=WolfBank(d,d,'neutral',stats)
         assert bank.lookup('choice','Start')=='Jugar'
         assert bank.lookup('choice','Continue')=='Seguir'

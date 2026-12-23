@@ -186,6 +186,103 @@ def verified_display_call_map(resource_sha,locale_cores):
 
 DISPLAY_CALL_NAME='da80e81aa3e75a7f9928f5cdeae987df399af40deed548884371c84fb6f64b9c'
 
+# Exact MY v2.10 resource, independently recovered from the diagnostic.
+# Each hashed named wrapper forwards local text 5 to common event 622,
+# which draws it as a native text picture. Variable 6 is left alone:
+# observed values include speaker labels. Never translate the call name.
+MY_DISPLAY_CORE='cc13b4054215b417fdc867285ae09979f38dff332c7ccf04e84bdcc847d5c200'
+MY_WRAPPER_NAMES=frozenset((
+    '001b8028a74672bcb025038303d8b236ec5cca1a847368417ff5c93112e56acb',
+    '0bcc866acc7a90935604f786b5370accf1c7382ad41254dce3dd534d50b07a94',
+    '0fc0c1d75bd22e0d2cc27c062456e8000e5a277e8e81ecb2e743567c2943bd0f',
+    '125a5ee783fe8e81b8732af11ce4e62f1097378f0759db0fa83fcba1763e20b9',
+    '172c6b080d56eb41a32d82505ef89dc1499656772f14b698aecae2553d935d1a',
+    '1b9164a8dc0f0b690a2a655e0c88e73ff36c77252356fb65ad96b1d8ad43bf16',
+    '224bf96fb813bfe261138533eaacb0074fa5299a22b7897fcd7cca8fca947680',
+    '29c5643a2aad2df397118591bf9d91a1e4524cf2b8242a3e53a4a2046c9eb4b4',
+    '29edcd30350ea187da44c182b3695198e64551cb2616e224f4a9a34eb723300d',
+    '2de025e8539b0be89558468051f0bfdc83be24c808f177b5173f6094fb95513f',
+    '320574f7c2d4baffdeea4de912e5ff524f1493b53207466db3f9026727374cc1',
+    '34aed5e4f6e01ba88ca872a00d3019766ff67686164915d55d0f546cc8e57e5a',
+    '3aafd9093f27a93a2e8d8170a7d8f681d55e18cfc11885467168d4e6f510e8f7',
+    '40f645f87925819889b5ba3438ad09d5bb996fede525cc7c70476bd85d00b8be',
+    '421065c880e3b0ed5e1eee858ddebfa037c93a5a7b0472e99fa4e0f0c1dbd4fd',
+    '46c373d0f5ed288c39663bd20a4141dfe7342760c3ada4ae41de751f265c3485',
+    '4d1ec6065bd4e440168de1be29ffdd2fb0585bc53c8d0d1dbcc24cbf7614c3cd',
+    '4e2d4495279471199af3d5e83b1856a624981e358db1a1c83b888ce6a9b36ef6',
+    '5420a60a9ddb2a0dc58c234dcb4dab68143a66915d53d6df1585fb6c050621ac',
+    '556da1089de3f0a50f5d3ff72d8c18e31d75eb8417fc1b7955653daf9e1fb5fd',
+    '572dac61239fb72348168bb64de58f02e1de166ff2a99293fff9fb3ded59ce45',
+    '5c9e0b74f82625bc941d9652d047a1c7d1d3c88e202e68ff09995b605f7d1da3',
+    '5d37bcbb68cb20adbe56b015c3d6ac738c026b5ecbb86d815c9ffafb8f1acbc9',
+    '63de3f3a3d48cd7eb663e2c2cfb727462f3de1b2005b7e26f76797c52b9b3e8a',
+    '6746ceae1e1003086a01dd2898e74c3b854b66fdde90c1ca3d38f78eac8186e9',
+    '68acaa231850e8e0ac14178faa5ae4ae2f4eeca04e57d38ad522a318f03e0aec',
+    '6b8f6d7bb9a059f4b42c47453216db644f6c2fc9fdf871369725f099c31f9445',
+    '6c8efce7dd81e0456835a5b9e1588caed7685e06e0eff0d80b6c8c40f998b305',
+    '6e71304e77ba4c41b44a2a0c2e8e0e3462ee1431d8e711c62b387a3800375fd9',
+    '701803f929b29e316a860fe2467707116ed99c1f3126312b100418e6181ce193',
+    '74b06c2eed721b4a66ea9336e3a2bd9f87fb29dc339e3d5e250f12db056fb113',
+    '7964576adabd7d223a5b19ba3cda29e12363c7118148758bd4470ac556664841',
+    '7ad840b07b04ccefdc9c9010d4fd3751e6ce146a59acacd23a19a83d9f2474cd',
+    '7e2d8849a7bf1503cd4ed646b3e517f795701b2638649adbdc6cf1f25910752f',
+    '863b4133eaca831a7fcda4f8359fb225130f0b33d5546588fa4119eb9becd267',
+    '87549c9093f7e17c7cbb9480dd34bbfd2187cdd35c1b5ca4fcba64a2fa0cd8b1',
+    '962f151de3a89ea2bcd21752c0834aa9e2f515689b3b3e55ba36d2ed5c62ac21',
+    '971051783bb9b8c8574707254b257d1f6daa8db63287e25e8c59ccf53a87a931',
+    '99f1221410fa75537dd77a672513c4e38c9c1fc2e20bcdd251ba2aae44595db4',
+    '9b24ec7ee64b375342ef4f7322cce59f856dbbf65e50a185ab687c8d6bea13b7',
+    'a2fc5bb9f256c90d97de705a805f6c0471c8b4bc61497f7663951cd9dc5d8195',
+    'a4d41c3ba98c64a35533e21f9a44e961d740689a19cc7d53ebf5e93292e5e439',
+    'a9c93261573345959e97062fbb807d51fc133b3337782d4851225e5bcf57a3d9',
+    'ab2f768e2974264289142e13d758f0742f166c8e0f8c8373b21d5ae0ef5aa0d2',
+    'adb526f7e09fef6858f56a8b0db98dee1c02733c1c8d3bb9e0bd312482e13d9d',
+    'af754ccdc671c1bf44f73dee0fd46cafa1f749ce09db4f80b3fa5144f8f8377c',
+    'ba9eabc606e13f09af2d5cb4438a8582afc15f8e8640c8ad361440e027837ffe',
+    'bb256e0a92d2e39dea9f54a3c553884cfd950e50334a89e2e723b54c544aafe6',
+    'bf0571ef346db156f174dcdcebfe64b496f8acf4258989e95041513673f619b9',
+    'c2f2abffc52f639df03d66af18ff332013e5e858208abdd4e206a423125a0de0',
+    'c31fc3c67ae1b531e566f517aee2567cb295020ce3aa512211c3a21fb8bf53d9',
+    'c3bafbc31aefed23481b370dfab198eefbcdf84fc19b0c42a5b0c7294e5654b0',
+    'd06bad7778c7d6c611957aa31974da5eb9881fa1f5de8b26bb7815b47b57180a',
+    'd2a8c5d057b927a4e952839dc841fa3e42a224cf90172f35d8e095194fa95686',
+    'd31134107e19eb5fa7b209caf37cedd1c5980e7f55dab9239340c454738ff144',
+    'd64d27145aaedf9573a4cde16495e5cf12caed0351349928b384939cedf7a972',
+    'd8bb4ac328331f3bdef4f7ab673fd467be681b76a9a616c5381947f84a08f775',
+    'dbd049aa89b160198157d1fc1fcc6b2042f33a492a3d1b989a2f44f145c35589',
+    'ddc40a5fd6a163c8501cbf910ae1d93a32ce9cc01df54c8ac21a57c6888a33b6',
+    'e17aee3ef8c631e7f955214fc81aa8bcd1628cc9bab0f9e2e405ae80e55afb4d',
+    'e590e0ad291ad778d33f95f411c2e1387cb88325b1816834e6f5d44bd2f7a729',
+    'e71a40784e7d26747acff2d61e6eb399efd26f9a5581d885ff08e2cdfcfe5760',
+    'e82b76db92fbc49970e5474bd8cabb8f6dcbeb030325e7dc503c9b971c5047ab',
+    'e8f9cb73d047cf05b5164e23ce1abbf2ad005f2c289dff750480798ef1dc3024',
+    'e9b4eb65dbba19912f1659557ec0b2b5c40d80cd3c9d7c7192c043638367defd',
+    'ea543d22bb13744dcdc0286bc69412a805938805b69a289f280a9e869a21621b',
+    'ecac783ec6929d51b6371d7cf3dd71284320576f0aa685373272f2e96f923e57',
+    'f7602767b311c3883ec0fae37534c47242417b35669b186c1b157d727464201c',
+    'f99a4c2b436968da37fb96f6f129e6b981064d91131ce75c35408892c3714220',
+))
+MY_NOTICE_NAMES={
+    '71257079278d8f96576ebbb75ee276db665db42c0498a2e6196888b706142394':(4113,4),
+    '9ca13a3d8b77ee4bf28cc5b8a6cc6e23cb7f7f657904d64e6711e7b509959d9f':(4114,5),
+}
+# Event 397 compares a special literal before drawing its argument.
+# Keep the sentinel unchanged, even in its forwarding wrapper 256.
+MY_NOTICE_SENTINEL='17afdd23d8fb4aa399ac232b5314be15ada66fda084587c9dc5861df95b6cd53'
+COS_PICTURE_CALLS={500246:(4116,7),500367:(4116,7),500654:(16781330,6),500505:(4113,4)}
+
+def verified_indirect_display(profile,op,args,fields,route):
+    if route or len(fields)<2 or not fields[1][2]:return None
+    if profile=='my-v210' and op==300 and len(args)>=2 and args[0]==0:
+        name=hashlib.sha256(fields[0][2]).hexdigest()
+        if len(fields)==3 and len(args)==4 and args[1]==12320 and name in MY_WRAPPER_NAMES:
+            return 'dialogue'
+        if len(fields)==2 and MY_NOTICE_NAMES.get(name)==(args[1],len(args)) and hashlib.sha256(fields[1][2]).hexdigest()!=MY_NOTICE_SENTINEL:
+            return 'dialogue'
+    if profile=='cos-en' and op==210 and len(fields)==2 and not fields[0][2] and len(args)>=2 and COS_PICTURE_CALLS.get(args[0])==(args[1],len(args)):
+        return 'dialogue'
+    return None
+
 def commands(r,counts,encoding,extra=False,review=None):
     pending=None;scene_pending=None
     menu_rows=[] if isinstance(review,Slots) and getattr(review,'common_event',False) else None
@@ -287,6 +384,8 @@ def commands(r,counts,encoding,extra=False,review=None):
                 review.events[start]=review.event;counts['dialogue']+=1
             except UnicodeError:pass
             role='choice';selected=fields[2:4];counts['variable_choice']+=2
+        elif verified_indirect_display(getattr(review,'indirect_display_profile',None),op,args,fields,route):
+            role='dialogue';selected=fields[1:2];counts['variable_dialogue']+=1;counts['indirect_display_dialogue']+=1
         elif getattr(review,'display_call_profile',False) and op==300 and len(args)==4 and args[:2]==[0,4113] and len(fields)==2 and route==0 and hashlib.sha256(fields[0][2]).hexdigest()==DISPLAY_CALL_NAME:
             role='dialogue';selected=fields[1:];counts['variable_dialogue']+=1;counts['display_call_dialogue']+=1
         elif (getattr(review,'display_call_profile',False) and op==210 and route==0
@@ -322,6 +421,7 @@ def commands(r,counts,encoding,extra=False,review=None):
                     review.append((start,end,role,source))
                     if isinstance(review,Slots):
                         review.events[start]=getattr(review,'event',-1)
+                        if getattr(review,'map_page',None) is not None:review.slot_pages[start]=review.map_page
                         if op==101:review.native_dialogue[start]=getattr(review,'layout_group',getattr(review,'event',-1))
                         elif op==150 and role=='picture':review.picture_geometry[start]=(getattr(review,'layout_group',getattr(review,'event',-1)),tuple(args))
                     if getattr(review,'variable_dialogue',False) and getattr(review,'event',-1) in (110,111,112,113,114):review.priority.add(start)
@@ -382,7 +482,8 @@ def map_events(data,review=None):
         r.expect(b'o9\x30\0\0')
         event_id=r.u();r.string();r.take(8);pages=r.count(500);r.expect(bytes(4))
         if isinstance(review,Slots):review.layout_group=event_id
-        for _ in range(pages):
+        for page_index in range(pages):
+            if isinstance(review,Slots):review.map_page=(event_id,page_index)
             r.expect(b'y');r.u();r.string();r.take(41+6)
             for _ in range(r.count(65536)):
                 r.one();r.take(r.one()*4);r.expect(b'\x01\x00')
@@ -504,7 +605,7 @@ LANGUAGE_IDS=frozenset({'ENG','JPN','KOR','CHS','CHT','ZH-cn','ZH-tw','EN','JA',
 
 class Slots(list):
     def __init__(self,character_message=False,center_choices=False,variable_dialogue=False):
-        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set();self.calls={};self.events={};self.native_dialogue={};self.picture_geometry={};self.audit_fields={};self.audit_limited=False;self.field_inventory={};self.field_count=0;self.inventory_limited=False;self.csv_io_refs=set();self.csv_input_refs={};self.csv_input_count=0;self.csv_input_limited=False;self.menu_groups={};self.menu_members={};self.npc_scripts=set()
+        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set();self.calls={};self.events={};self.slot_pages={};self.native_dialogue={};self.picture_geometry={};self.audit_fields={};self.audit_limited=False;self.field_inventory={};self.field_count=0;self.inventory_limited=False;self.csv_io_refs=set();self.csv_input_refs={};self.csv_input_count=0;self.csv_input_limited=False;self.menu_groups={};self.menu_members={};self.npc_scripts=set()
 def dialogue_geometry(slots):
     # Inference from original, plain direct message commands in the same
     # event. A custom renderer or control sequence is not assumed to wrap.
@@ -586,6 +687,24 @@ def database_role(table,field,row=None):
     if table_norm=='技能' and field in ('使用時文章[移動](人名~','使用時文章[戦闘](人名~','失敗時文章[(対象)～]'):return 'dialogue'
     if table_norm=='目標テキスト' and field in ('目標','期限'):return 'dialogue'
     if table_norm=='探索ふきだし' and field in ('開始','ポジティブ','ネガティブ','取得'):return 'dialogue'
+    # Typed UI columns independently found in the MY and Cosplayer schemas.
+    # Never select actor names, sender names, user handles, paths or command IDs.
+    if table_norm=='つぶやきデータ' and (field=='内容' or re.fullmatch(r'【[A-Z]】┗リプライ内容',field)):return 'dialogue'
+    if table_norm=='メールデータ' and field=='件名':return 'choice'
+    if table_norm=='メールデータ' and field in ('本文','内容','メール本文','メール内容'):return 'dialogue'
+    if table_norm=='心身状態データ' and field=='吹き出し内容':return 'dialogue'
+    if table_norm=='実績リスト' and field in ('実績名',):return 'choice'
+    if table_norm=='実績リスト' and field in ('実績解除ヒントテキスト','詳細説明テキスト'):return 'dialogue'
+    if table_norm=='Ev再生データ' and field=='イベント名称':return 'choice'
+    if table_norm=='画像ギャラリー用' and field=='ピクチャタイトル':return 'choice'
+    if table_norm=='マップ設定' and field=='表示マップ名':return 'choice'
+    if table_norm=='惨劇スケジュール' and field=='エピソード名称':return 'choice'
+    if table_norm=='┗ ┗ 惨劇ヒント項目' and re.fullmatch(r'(?:説明文|項目内容)\([12]段階\)',field):return 'dialogue'
+    if table_norm=='【お店】各セリフ設定' and re.fullmatch(r'【[0-9]+回目】.+のセリフ',field):return 'dialogue'
+    if table_norm=='【RPG】装備' and field=='装備の説明':return 'dialogue'
+    if table_norm=='トランプデータ' and field=='カード名':return 'choice'
+    if table_norm=='ランダム入手:月花' and field=='入手無し表示文':return 'dialogue'
+    if table_norm in ('状態設定','【RPG】状態設定') and field in ('状態異常の説明','行動制限時文章(空欄:ナシ','発生時の文章[(人名)~]','回復時の文章[(人名)~]'):return 'dialogue'
     if table_norm=='状態設定':
         if field=='状態名':return 'choice'
         if field in ('発生時の文章[(人名)~]','発生時の文章[(人名)～]','回復時の文章[(人名)~]','回復時の文章[(人名)～]'):return 'dialogue'
@@ -800,7 +919,7 @@ def bind_open_database(data,export,ascii_compat=False):
 
 class Resource:
     """Offsets accepted only after full schema/EOF validation."""
-    def __init__(self,data,project=None,ascii_compat=False,character_message=False,center_choices=False,variable_dialogue=False,scene_profile=None,display_call_profile=None,npc_script_profile=None):
+    def __init__(self,data,project=None,ascii_compat=False,character_message=False,center_choices=False,variable_dialogue=False,scene_profile=None,display_call_profile=None,npc_script_profile=None,indirect_display_profile=None):
         self.source=data;self.project=project;self.ascii_compat=ascii_compat;self.character_message=character_message;self.probe_pairs=[]
         self.export_schema_bound=isinstance(project,_BoundDatabaseSchema)
         self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.slots=Slots(character_message,center_choices,variable_dialogue);self.slots.opening_events=(73,72) if __import__('hashlib').sha256(data).hexdigest()=='57dabd0b7e09faa663510cf4f30e55e606f4f6da2f537a0710faacc241f3d54d' else ();self.fit_skipped=0;self.misses=collections.Counter();self.layout_applied=0
@@ -810,6 +929,9 @@ class Resource:
         self.slots.scene_profile=self.scene_profile
         self.display_call_profile=(hashlib.sha256(data).hexdigest() in DISPLAY_CALL_CORES) if display_call_profile is None else display_call_profile
         self.slots.display_call_profile=self.display_call_profile
+        resource_hash=hashlib.sha256(data).hexdigest()
+        self.indirect_display_profile=indirect_display_profile or ('my-v210' if resource_hash==MY_DISPLAY_CORE else 'cos-en' if resource_hash in DISPLAY_CALL_CORES else None)
+        self.slots.indirect_display_profile=self.indirect_display_profile
         self.npc_script_profile=(isinstance(project,bytes) and
             (hashlib.sha256(data).hexdigest(),hashlib.sha256(project).hexdigest())==NPC_SCRIPT_PROOFS) if npc_script_profile is None else npc_script_profile
         self.slots.npc_script_profile=self.npc_script_profile
@@ -851,7 +973,7 @@ class Resource:
                 for control in ESCAPE.findall(value):
                     m=re.match(r'\\(udb|cdb|sdb|cself|self|s)\[',control)
                     if m:self.references[m[1]]+=1
-    def reopen(self,data):return Resource(data,self.project,self.ascii_compat,self.character_message,self.center_choices,self.variable_dialogue,self.scene_profile,self.display_call_profile,self.npc_script_profile)
+    def reopen(self,data):return Resource(data,self.project,self.ascii_compat,self.character_message,self.center_choices,self.variable_dialogue,self.scene_profile,self.display_call_profile,self.npc_script_profile,self.indirect_display_profile)
     def normalized_body(self):
         if not self.slots.layout:return self.body
         body=bytearray(self.body)

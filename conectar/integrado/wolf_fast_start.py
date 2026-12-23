@@ -21,7 +21,7 @@ STATS=('native_basic_mode','archive_phase','archive_formats','native_status','na
        'legacy_path_unresolved','legacy_asset_aliases','legacy_asset_unresolved','disk_verified_resources',
        'opening_pending','static_pending','candidate_keys','unresolved_keys','rejected_keys','npc_script_fields',
        'npc_script_pages','npc_script_pages_applied','notification_dialogues','event_csv_files',
-       'event_csv_slots','files','messages','choices','indexed','fit_retry_pending','legacy_evtext_state','legacy_evtext_files','legacy_evtext_slots','legacy_script_aliases','legacy_script_alias_unresolved')
+       'event_csv_slots','files','messages','choices','indexed','fit_retry_pending','legacy_evtext_state','legacy_evtext_files','legacy_evtext_slots','legacy_script_aliases','legacy_script_alias_unresolved','indirect_display_contract','indirect_display_dialogues','media_clone_files','media_clone_bytes','media_copy_files','media_copy_bytes','media_clone_supported')
 
 def checkpoint(deadline,clock=time.monotonic):
     if deadline is not None and clock()>=deadline:raise TimeoutError('WOLF_ARRANQUE_LIMITE')

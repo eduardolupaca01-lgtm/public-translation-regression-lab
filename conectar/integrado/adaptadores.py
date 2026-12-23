@@ -28,7 +28,7 @@ def atom(path,data):
         tmp=Path(f.name);f.write(data)
     try:tmp.replace(path)
     finally:tmp.unlink(missing_ok=True)
-def clone(src,dst,exe,sha):
+def clone(src,dst,exe,sha,wolf_media_report=None):
     receipt=dst/'.ia-copia-3'
     if dst.exists():
         if not safe(dst) or not safe(receipt) or receipt.read_text()!=sha or digest(dst/exe)!=sha:raise ValueError('COPIA_DISTINTA')
@@ -42,7 +42,11 @@ def clone(src,dst,exe,sha):
                 files=[n for n in files if not n.lower().endswith(' ia.exe') and not n.startswith('.ia-')]
             if any(not safe(parent/n) for n in sub+files):raise ValueError('ENLACE')
             target=temp/parent.relative_to(src);target.mkdir(exist_ok=True)
-            for name in files:shutil.copyfile(parent/name,target/name)
+            for name in files:
+                if wolf_media_report is None:shutil.copyfile(parent/name,target/name)
+                else:
+                    from wolf_storage import copy_game_file
+                    copy_game_file(parent/name,target/name,(parent/name).relative_to(src),wolf_media_report)
         if digest(temp/exe)!=sha:raise ValueError('COPIA')
         (temp/'.ia-copia-3').write_text(sha)
         temp.rename(dst)
@@ -202,7 +206,7 @@ class Adapter:
                     provider=Path(__file__).with_name('UberWolfCli.exe')
                     config_root=launch_root if native_basic_folder(launch_root)==self.wolf_basic_folder else None
                     self.wolf_source=obtain(self.home,self.side,self.game,provider,self.worker,basic_folder=self.wolf_basic_folder,config_root=config_root)
-                    clone(self.home,self.copy,self.game.name,self.sha)
+                    clone(self.home,self.copy,self.game.name,self.sha,self.worker if self.slug=='WOLF' else None)
                     from wolf_storage import restore_assets
                     try:self.worker["storage_restored_bytes"]=restore_assets(self.home,self.copy)
                     except OSError as e:raise ValueError("ALMACEN_RESTAURAR") from e
@@ -248,7 +252,7 @@ class Adapter:
         if self.slug=='JavaScript' and not (self.home/'package.json').exists() and not any(p.suffix.lower()=='.json' for p in candidates(self.home,self.slug)):
             self.worker.update(state='unsupported',reason='JS_SIN_RECURSOS_EXTERNOS');return
         self.worker.update(state='copy')
-        clone(self.home,self.copy,self.game.name,self.sha)
+        clone(self.home,self.copy,self.game.name,self.sha,self.worker if self.slug=='WOLF' else None)
         if self.slug=='WOLF' and not archives(self.home,self.wolf_basic_folder):
             if native_basic_folder(self.copy)!=self.wolf_basic_folder:raise ValueError('WOLF_BASIC_CAMBIO')
             from wolf_storage import restore_assets
@@ -376,7 +380,16 @@ class Adapter:
                         if candidate.is_file() and safe(candidate) and candidate.resolve().is_relative_to(root.resolve()) and candidate.stat().st_size<=32<<20:
                             map_call_cores[folder]=digest(candidate)
                     except (OSError,ValueError):pass
-            self.worker.update(map_display_call_resources=0,map_display_call_slots=0,npc_script_fields=0,npc_script_pages=0)
+            from wolf_text import MY_DISPLAY_CORE,DISPLAY_CALL_CORES
+            indirect_map=None
+            try:
+                common=basic/'CommonEvent.dat'
+                if safe(common) and common.is_file() and common.stat().st_size<=32<<20 and digest(common)==MY_DISPLAY_CORE:
+                    indirect_map='my-v210'
+                elif map_call_cores and set(map_call_cores.values())==set(DISPLAY_CALL_CORES):
+                    indirect_map='cos-en'
+            except (OSError,ValueError):pass
+            self.worker.update(indirect_display_contract=indirect_map or 'absent',indirect_display_dialogues=0,map_display_call_resources=0,map_display_call_slots=0,npc_script_fields=0,npc_script_pages=0)
             cores={root/'Data'/folder:{name:('not_parsed' if (root/'Data'/folder/name).is_file() else 'absent') for name in NATIVE_CORE} for folder,root in locales.items()}
             for folder,root in locales.items():
                 if folder==basic_folder:continue
@@ -476,10 +489,12 @@ class Adapter:
                         map_call_profile=(path.parent==source/'Data'/'MapData' and path.suffix.lower()=='.mps'
                                           and verified_display_call_map(resource_sha,map_call_cores))
                         doc=Resource(data,None,self.wolf_ascii,character_message,center_choices,variable_dialogue,
-                                     display_call_profile=True if map_call_profile else None)
+                                     display_call_profile=True if map_call_profile else None,
+                                     indirect_display_profile=indirect_map if path.parent==source/'Data'/'MapData' else None)
                         if map_call_profile:
                             self.worker['map_display_call_resources']+=1
                             self.worker['map_display_call_slots']+=doc.counts['display_call_dialogue']
+                    self.worker['indirect_display_dialogues']+=doc.counts['indirect_display_dialogue']
                     self.worker['npc_script_fields']+=doc.counts['npc_script_fields']
                     self.worker['npc_script_pages']+=sum(sum(active for active,_ in npc_script_parts(text)) for start,_,_,text in doc.slots if start in getattr(doc.slots,'npc_scripts',()))
                     self.worker['variable_dialogues']=self.worker.get('variable_dialogues',0)+doc.counts['variable_dialogue']
@@ -532,10 +547,13 @@ class Adapter:
         if not self.wolf_running:self.wolf_probe_pairs=[]
         # Native large-event games need complete dialogue assemblies rather
         # than all alternate fragmentations mixed into the opening queue.
-        page_mode=(self.slug=='WOLF' and any(p.name.casefold()=='commonevent.dat' and len(d.slots)>=2000 for p,d in self.docs.items())
+        page_mode=(self.slug=='WOLF' and (self.worker.get('indirect_display_contract')=='my-v210' or any(p.name.casefold()=='commonevent.dat' and len(d.slots)>=2000 for p,d in self.docs.items()))
                    and not any(isinstance(d,ExternalCatalog) for d in self.docs.values()))
-        page_primary=set();page_groups={}
-        for target,doc in sorted(self.docs.items(),key=lambda item: 0 if self.slug=='WOLF' and getattr(item[1],'opening_rank',1)==0 else 1):
+        page_primary=set();page_groups={};active_primary=set();active_groups={};secondary_openers={}
+        inactive_folders=set(getattr(self,'wolf_locale_sources',{}))- {getattr(self,'wolf_basic_folder','BasicData')}
+        def active_resource(p):
+            return not (self.slug=='WOLF' and p.parent.name in inactive_folders and p.parent.parent.name=='Data')
+        for target,doc in sorted(self.docs.items(),key=lambda item:(not active_resource(item[0]),0 if self.slug=='WOLF' and getattr(item[1],'opening_rank',1)==0 else 1)):
             first=0;scene_first=0;slot_keys={}
             static=self.slug=='WOLF' and (not isinstance(doc,ExternalCatalog) or getattr(doc,'native_static',False)) and target.suffix.lower()!='.mps'
             for start,_,role,text in doc.slots:
@@ -559,8 +577,10 @@ class Adapter:
                 if page_mode and keys:
                     primary=[k for k in (script_primary if script_primary is not None else getattr(self.bank,'last_primary_keys',())) if k in keys] or keys
                     page_primary.update(primary)
-                    group=(target,getattr(doc.slots,'events',{}).get(start,-1))
+                    group=(target,getattr(doc.slots,'slot_pages',{}).get(start,getattr(doc.slots,'events',{}).get(start,-1)))
                     page_groups.setdefault(group,{}).update((k,None) for k in primary)
+                    if active_resource(target):
+                        active_primary.update(primary);active_groups.setdefault(group,{}).update((k,None) for k in primary)
                 if self.slug=='WOLF' and role=='dialogue' and any(self.bank.prior(*k) for k in keys):
                     for k in primary:
                         if not self.bank.prior(*k):completions.setdefault(k,None)
@@ -573,7 +593,7 @@ class Adapter:
                     known=self.bank.prior(*k)
                     if not known:
                         if self.slug=='WOLF' and start in getattr(doc.slots,'visible_miss_priority',()):visible_misses.setdefault(k,None)
-                        if priority:openers.setdefault(k,None)
+                        if priority:(openers if active_resource(target) else secondary_openers).setdefault(k,None)
                         if first<(24 if self.slug=='WOLF' else 8):heads.setdefault(k,None);first+=1
                         if static:static_keys.setdefault(k,None)
                         if self.slug=='WOLF' and k[0]=='dialogue' and scene_first<24:
@@ -599,7 +619,12 @@ class Adapter:
             from wolf_launch import event_page_queue
             primary_pending=page_primary.intersection(ordered)
             priority_order=dict.fromkeys((*visible_misses,*openers))
-            self.pending.extend(event_page_queue(primary_pending,page_groups.values(),priority_order,completions,labels,ordered))
+            active_pending=active_primary.intersection(ordered)
+            # First active language/map pages and UI, then the other language
+            # and fallback fragmentations. No double work for shared keys.
+            from wolf_launch import active_page_queue
+            self.pending.extend(active_page_queue(primary_pending,active_pending,active_groups.values(),page_groups.values(),priority_order,secondary_openers,completions,labels,ordered))
+            self.worker['active_primary_pending']=len(active_pending)
             self.worker.update(page_queue_enabled=True,page_primary_pending=len(primary_pending),page_alternate_pending=len(ordered)-len(primary_pending),page_priority_groups=len(page_groups))
             self.wolf_page_primary=page_primary
             if self.wolf_policy=='auto':self.wolf_policy='event-page'
@@ -619,7 +644,7 @@ class Adapter:
             self.wolf_opening=opening_all
             self.wolf_repair=list(completions);self.wolf_static_keys=list(static_keys);self.wolf_keys=all_keys;self.wolf_all_static=all_static
             self.wolf_start_priority=dict.fromkeys(k for k in (*opening_all,*list(completions)[:128],*list(scene_heads)[:96],*list(heads)[:48]) if not page_mode or k in page_primary)
-            self.worker.update(opening_keys=len(opening_all),opening_pending=len(openers),repair_pending=len(completions),static_pending=len(static_keys),startup_pending=sum(not self.bank.prior(*k) for k in self.wolf_start_priority))
+            self.worker.update(opening_keys=len(opening_all),opening_pending=len(set(openers)|set(secondary_openers)),repair_pending=len(completions),static_pending=len(static_keys),startup_pending=sum(not self.bank.prior(*k) for k in self.wolf_start_priority))
         self.flush()
         if self.slug=='WOLF':self.coverage(True)
         if not self.pending and self.s.opus["cached"]:self.s.opus["state"]="memoria"

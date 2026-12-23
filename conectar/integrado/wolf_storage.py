@@ -25,6 +25,69 @@ def permitted(relative):
     return (len(parts)>=2 and parts[0]=='Data' and not any(x.casefold() in SAVE_DIRS or x in ('.','..') or ':' in x or '\\' in x for x in parts)
         and (relative.suffix.lower() in MEDIA or len(parts)==2 and relative.suffix.lower()=='.wolf' and relative.name.casefold() not in EXCLUDED))
 
+MEDIA_PACKS=frozenset(('battleeffect','bgm','charachip','enemygraphic','ficon','fog_background','mapchip','picture','r18_charchip','r18_charachip','r18_enemygraphic','r18_picture','r18_se','se','transition','voice','sound','movie'))
+def media_candidate(rel):
+    return permitted(rel) and (rel.suffix.lower() in MEDIA or rel.suffix.lower()=='.wolf' and rel.stem.casefold() in MEDIA_PACKS)
+
+def clone_extents(source,target):
+    """Private copy-on-write extents if the volume supports them.
+    No hard links, symbolic links, junctions, attribute or ACL changes.
+    The target is exclusively created; on unsupported volume remove it
+    before the caller falls back to an ordinary independent copy.
+    """
+    size=source.stat().st_size
+    if size<65536 or source.stat().st_dev!=target.parent.stat().st_dev:return False
+    if target.exists() or target.is_symlink() or not ordinary(source):return False
+    created=False;success=False
+    try:
+        with source.open('rb') as a,target.open('x+b') as b:
+            created=True
+            if os.name=='nt':
+                import ctypes,msvcrt
+                from ctypes import wintypes as w
+                class Extents(ctypes.Structure):
+                    _fields_=[('FileHandle',w.HANDLE),('SourceFileOffset',ctypes.c_longlong),('TargetFileOffset',ctypes.c_longlong),('ByteCount',ctypes.c_longlong)]
+                ioctl=ctypes.WinDLL('kernel32',use_last_error=True).DeviceIoControl
+                ioctl.argtypes=[w.HANDLE,w.DWORD,ctypes.c_void_p,w.DWORD,ctypes.c_void_p,w.DWORD,ctypes.POINTER(w.DWORD),ctypes.c_void_p]
+                ioctl.restype=w.BOOL
+                b.truncate(size)
+                # ReFS cluster size is 4 or 64 KiB. Copy the last partial
+                # cluster normally. Never claim it as shared storage.
+                aligned=size//65536*65536
+                for offset in range(0,aligned,1<<30):
+                    q=Extents(msvcrt.get_osfhandle(a.fileno()),offset,offset,min(1<<30,aligned-offset));returned=w.DWORD()
+                    if not ioctl(msvcrt.get_osfhandle(b.fileno()),0x98344,ctypes.byref(q),ctypes.sizeof(q),None,0,ctypes.byref(returned),None):
+                        return False
+                a.seek(aligned);b.seek(aligned);shutil.copyfileobj(a,b)
+            else:
+                import fcntl
+                # FICLONE. Filesystems without reflink reject it; no symlink
+                # or hardlink fallback and no changes to the source file.
+                fcntl.ioctl(b.fileno(),0x40049409,a.fileno())
+            b.flush()
+        success=ordinary(target) and target.stat().st_size==size and not os.path.samefile(source,target)
+        return success
+    except (OSError,ValueError,AttributeError,ImportError):return False
+    finally:
+        if created and not success:target.unlink(missing_ok=True)
+
+def copy_game_file(source,target,relative,report):
+    if not media_candidate(relative):
+        shutil.copyfile(source,target);return
+    size=source.stat().st_size
+    # Cache unsupported volumes for this clone. A first small media file
+    # does not establish support; large files are the only useful candidates.
+    if size>=65536 and report.get('media_clone_supported') is not False:
+        if clone_extents(source,target):
+            report['media_clone_supported']=True
+            report['media_clone_files']=report.get('media_clone_files',0)+1
+            report['media_clone_bytes']=report.get('media_clone_bytes',0)+(size//65536*65536 if os.name=='nt' else size)
+            return
+        if 'media_clone_supported' not in report:report['media_clone_supported']=False
+    shutil.copyfile(source,target)
+    report['media_copy_files']=report.get('media_copy_files',0)+1
+    report['media_copy_bytes']=report.get('media_copy_bytes',0)+size
+
 def checked(root,rel):
     if not ordinary(root) or not root.is_dir() or not permitted(rel):raise ValueError('ALMACEN_RUTA')
     path=root
@@ -130,6 +193,34 @@ def support_bundle(adapter,side,limit=256<<20):
                 if a and b:records.append({'path':name,'source_sha256':hashlib.sha256(original).hexdigest(),'private_sha256':hashlib.sha256(current).hexdigest()})
                 project=getattr(doc,'project',None)
                 if isinstance(project,bytes):add(z,'original/'+relative.with_suffix('.project').as_posix(),project)
+            # Include previously unselected text-like resources for diagnosis,
+            # not translation. This is what allows us to inspect a missed
+            # loader/TXT/CSV/JSON without requesting all media in the game.
+            known={r['path'].casefold() for r in records};audit_records=[];audit_bytes=0;audit_examined=0
+            sources=list(dict.fromkeys([getattr(adapter,'home',root),getattr(adapter,'wolf_source',root),*getattr(adapter,'wolf_locale_sources',{}).values()]))
+            for source in sources:
+                data=source/'Data'
+                if not ordinary(data) or not data.is_dir():continue
+                for folder,dirs,files in os.walk(data,followlinks=False):
+                    directory=Path(folder)
+                    dirs[:]=[n for n in dirs if ordinary(directory/n) and n.casefold() not in SAVE_DIRS|{'picture','bgm','se','sound','voice','movie','models','backup','backups'}]
+                    for name in files:
+                        audit_examined+=1
+                        if audit_examined>30000 or audit_bytes>=64<<20:break
+                        path=directory/name;relative=path.relative_to(source);rel=relative.as_posix()
+                        if rel.casefold() in known or path.suffix.lower() not in ('.txt','.csv','.tsv','.json','.dat','.project','.mps'):continue
+                        if any(x.casefold() in SAVE_DIRS for x in relative.parts) or not ordinary(path) or not path.is_file():continue
+                        size=path.stat().st_size
+                        if not 0<size<=4<<20 or audit_bytes+size>64<<20:continue
+                        raw=read_safe(path,source)
+                        if raw is None:continue
+                        if add(z,'audit-original/'+rel,raw):
+                            known.add(rel.casefold());audit_bytes+=len(raw);audit_records.append({'path':rel,'size':len(raw),'sha256':hashlib.sha256(raw).hexdigest()})
+                            private=root/relative
+                            current=read_safe(private,root)
+                            if current is not None and current!=raw and audit_bytes+len(current)<=64<<20 and add(z,'audit-private/'+rel,current):audit_bytes+=len(current)
+                    if audit_examined>30000 or audit_bytes>=64<<20:break
+                if audit_examined>30000 or audit_bytes>=64<<20:break
             for filename in ('worker.json','live.json','opus.json','session.json','launch.json','wolf-coverage-v1.json','wolf-selected-locale-v1.json'):
                 raw=read_safe(side/filename,side)
                 if raw is not None:add(z,'diagnostico/'+filename,raw)
@@ -139,7 +230,7 @@ def support_bundle(adapter,side,limit=256<<20):
             if isinstance(identity,str) and len(identity)==64 and all(c in '0123456789abcdef' for c in identity):
                 name='memoria-3-'+identity+'.sqlite';raw=read_safe(side/name,side)
                 if raw is not None:add(z,'memoria/'+name,raw)
-            z.writestr('manifest.json',json.dumps({'schema':'ia-wolf-support-v1','resources':records,'omitted':omitted,'contains_media':False,'contains_executables':False,'contains_saves':False},ensure_ascii=True,separators=(',',':')))
+            z.writestr('manifest.json',json.dumps({'schema':'ia-wolf-support-v1','resources':records,'audit_resources':audit_records,'audit_bytes':audit_bytes,'audit_limited':audit_examined>30000 or audit_bytes>=64<<20,'omitted':omitted,'contains_media':False,'contains_executables':False,'contains_saves':False},ensure_ascii=True,separators=(',',':')))
         tmp.replace(destination)
-        return {'diagnostic_bundle_state':'complete' if not omitted else 'limited','diagnostic_bundle_file':destination.name,'diagnostic_bundle_bytes':destination.stat().st_size,'diagnostic_bundle_resources':len(records),'diagnostic_bundle_omitted':omitted}
+        return {'diagnostic_bundle_state':'complete' if not omitted else 'limited','diagnostic_bundle_file':destination.name,'diagnostic_bundle_bytes':destination.stat().st_size,'diagnostic_bundle_resources':len(records),'diagnostic_bundle_omitted':omitted,'diagnostic_audit_resources':len(audit_records),'diagnostic_audit_bytes':audit_bytes}
     finally:tmp.unlink(missing_ok=True)
