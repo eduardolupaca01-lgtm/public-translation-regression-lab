@@ -8,7 +8,7 @@ permissions:
 jobs:
   editor-neutral:
     runs-on: windows-2022
-    timeout-minutes: 7
+    timeout-minutes: 9
     steps:
       - name: Abrir editor oficial en laboratorio sin datos del usuario
         shell: powershell
@@ -42,62 +42,513 @@ jobs:
           Write-Output "WOLF_LAB_EDITOR_VERSION $($exe.VersionInfo.FileVersion) $($exe.VersionInfo.ProductVersion)"
           Write-Output "WOLF_LAB_EDITOR_SHA $((Get-FileHash $exe.FullName -Algorithm SHA256).Hash)"
           Write-Output "WOLF_LAB_INTERACTIVE $([Environment]::UserInteractive)"
-          $env:LAB_ROOT=$exe.DirectoryName
-          python -m pip install --disable-pip-version-check lz4==4.4.4
-          $script=@'
+          $originalCore = [IO.File]::ReadAllBytes((Join-Path $exe.DirectoryName 'Data\BasicData\CommonEvent.dat'))
+          Add-Type -AssemblyName UIAutomationClient
+          Add-Type -AssemblyName UIAutomationTypes
+          $p = Start-Process -FilePath $exe.FullName -WorkingDirectory $exe.DirectoryName -PassThru
+          try {
+            $handle = [IntPtr]::Zero
+            for ($i=0; $i -lt 30; $i++) {
+              Start-Sleep -Seconds 1
+              $p.Refresh()
+              if ($p.HasExited) { throw "Editor exited: $($p.ExitCode)" }
+              if ($p.MainWindowHandle -ne [IntPtr]::Zero) { $handle=$p.MainWindowHandle; break }
+            }
+            if ($handle -eq [IntPtr]::Zero) { throw 'Editor did not expose a window' }
+            Write-Output "WOLF_LAB_WINDOW $($p.MainWindowTitle)"
+            $element = [Windows.Automation.AutomationElement]::FromHandle($handle)
+            $all = $element.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
+            Write-Output "WOLF_LAB_UI_CONTROLS $($all.Count)"
+            for ($i=0; $i -lt [Math]::Min(240,$all.Count); $i++) {
+              try {
+                $c = $all.Item($i).Current
+                Write-Output ("WOLF_LAB_UI {0}|{1}|{2}|{3}" -f $c.ControlType.ProgrammaticName,$c.ClassName,$c.AutomationId,$c.Name)
+              } catch { Write-Output 'WOLF_LAB_UI_UNAVAILABLE' }
+            }
+            Add-Type -TypeDefinition @'
+            using System;
+            using System.Text;
+            using System.Runtime.InteropServices;
+            public static class WolfLab {
+                public delegate bool Callback(IntPtr hwnd, IntPtr lParam);
+                [DllImport("user32.dll")] public static extern IntPtr GetMenu(IntPtr hwnd);
+                [DllImport("user32.dll")] public static extern IntPtr GetSubMenu(IntPtr menu, int pos);
+                [DllImport("user32.dll")] public static extern int GetMenuItemCount(IntPtr menu);
+                [DllImport("user32.dll")] public static extern uint GetMenuItemID(IntPtr menu,int pos);
+                [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern int GetMenuString(IntPtr menu,uint item,StringBuilder s,int cap,uint flags);
+                [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd,uint msg,IntPtr w,IntPtr l);
+                [DllImport("user32.dll")] public static extern bool EnumWindows(Callback cb,IntPtr l);
+                [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr hwnd,Callback cb,IntPtr l);
+                [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
+                [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hwnd,StringBuilder buf,int length);
+                [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr hwnd,StringBuilder buf,int length);
+                [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+                [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr hwnd);
+                public static string Title(IntPtr h) { var t=new StringBuilder(512);GetWindowText(h,t,t.Capacity);return t.ToString(); }
+                public static string Class(IntPtr h) { var t=new StringBuilder(128);GetClassName(h,t,t.Capacity);return t.ToString(); }
+                public static IntPtr[] Windows(uint pid) { var items=new System.Collections.Generic.List<IntPtr>();EnumWindows((h,l)=>{uint p;GetWindowThreadProcessId(h,out p);if(p==pid && IsWindowVisible(h)) items.Add(h);return true;},IntPtr.Zero);return items.ToArray(); }
+                [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr hwnd,int id);
+            [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hwnd,uint msg,IntPtr w,IntPtr l);
+            [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr hwnd,uint msg,IntPtr w,StringBuilder l);
+            [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr hwnd,uint msg,IntPtr w,string l);
+            [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr hwnd);
+            [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern bool SetWindowText(IntPtr hwnd,string s);
+            public static string ReadText(IntPtr h) { var t=new StringBuilder(1024);SendMessage(h,0xD,(IntPtr)t.Capacity,t);return t.ToString(); }
+            public static string ListText(IntPtr h,int index) { int length=SendMessage(h,0x18a,(IntPtr)index,IntPtr.Zero).ToInt32();if(length<0 || length>512)return "";var t=new StringBuilder(length+2);SendMessage(h,0x189,(IntPtr)index,t);return t.ToString(); }
+            public static IntPtr[] Children(IntPtr parent) { var items=new System.Collections.Generic.List<IntPtr>();EnumChildWindows(parent,(h,l)=>{if(IsWindowVisible(h)) items.Add(h);return true;},IntPtr.Zero);return items.ToArray(); }
+            }
+          '@
+            function Read-Menu($menu,$prefix) {
+              if ($menu -eq [IntPtr]::Zero) { return }
+              for($i=0;$i -lt [WolfLab]::GetMenuItemCount($menu);$i++) {
+                $buf=[Text.StringBuilder]::new(256)
+                [void][WolfLab]::GetMenuString($menu,[uint32]$i,$buf,$buf.Capacity,0x400)
+                $name=$buf.ToString()
+                $sub=[WolfLab]::GetSubMenu($menu,$i)
+                if($sub -ne [IntPtr]::Zero) { Read-Menu $sub "$prefix/$name" }
+                else { [pscustomobject]@{name=$name;path="$prefix/$name";id=[WolfLab]::GetMenuItemID($menu,$i)} }
+              }
+            }
+            $menu=@(Read-Menu ([WolfLab]::GetMenu($handle)) '')
+            foreach($m in $menu) { Write-Output ("WOLF_LAB_MENU {0}|{1}" -f $m.id,$m.path) }
+            $common=@($menu | Where-Object { $_.name -match '\u30b3\u30e2\u30f3\u30a4\u30d9\u30f3\u30c8' -and $_.id -gt 0 -and $_.id -lt 65535 })
+            if($common.Count -eq 1) {
+              Write-Output ("WOLF_LAB_OPEN_COMMON {0}|{1}" -f $common[0].id,$common[0].path)
+              [void][WolfLab]::PostMessage($handle,0x111,[IntPtr]([int]$common[0].id),[IntPtr]::Zero)
+              Start-Sleep -Seconds 3
+              foreach($win in [WolfLab]::Windows([uint32]$p.Id)) {
+                Write-Output ("WOLF_LAB_DIALOG {0}|{1}|{2}" -f $win,[WolfLab]::Class($win),[WolfLab]::Title($win))
+                if([WolfLab]::Title($win) -match '\u30b3\u30e2\u30f3') {
+                  $children=@([WolfLab]::Children($win))
+                  foreach($ch in ($children | Select-Object -First 180)) {
+                    Write-Output ("WOLF_LAB_CHILD {0}|{1}|{2}" -f [WolfLab]::GetDlgCtrlID($ch),[WolfLab]::Class($ch),[WolfLab]::Title($ch))
+                  }
+                }
+              }
+            } else { Write-Output "WOLF_LAB_COMMON_MENU_MATCHES $($common.Count)" }
+            $commonWindow=@([WolfLab]::Windows([uint32]$p.Id) | Where-Object { [WolfLab]::Title($_) -match '\u30b3\u30e2\u30f3' })
+            if($commonWindow.Count -ne 1) { throw 'Common event dialog absent' }
+            $cw=$commonWindow[0]
+            foreach($id in @(1065,1006)) {
+              $list=[WolfLab]::GetDlgItem($cw,$id)
+              $n=[WolfLab]::SendMessage($list,0x18b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32()
+              Write-Output "WOLF_LAB_LIST $id $n"
+              $blank=@()
+              if($n -gt 0 -and $n -lt 50000) {
+                for($j=0;$j -lt $n;$j++) {
+                  $item=[WolfLab]::ListText($list,$j)
+                  if($item -match '^\s*\d+\s*[:\uFF1A]\s*$') { $blank += $j }
+                }
+                Write-Output ("WOLF_LAB_BLANK {0}|{1}" -f $id,($blank | Select-Object -First 20))
+                if($n -gt 100 -and $blank.Count -gt 0) {
+                  $index=[int]$blank[0]
+                  [void][WolfLab]::SendMessage($list,0x186,[IntPtr]$index,[IntPtr]::Zero)
+                  [void][WolfLab]::PostMessage($cw,0x111,[IntPtr](0x10000+$id),$list)
+                  Write-Output "WOLF_LAB_SELECTED_NEUTRAL_SLOT $index"
+                  Start-Sleep -Milliseconds 600
+                  break
+                }
+              }
+            }
+            if($null -eq $index) { throw 'Could not establish an unused event slot' }
+            $button=[WolfLab]::GetDlgItem($cw,1038)
+            if([WolfLab]::Class($button) -ne 'Button') { throw 'Input button unavailable' }
+            [void][WolfLab]::PostMessage($button,0xf5,[IntPtr]::Zero,[IntPtr]::Zero)
+            Start-Sleep -Seconds 2
+            foreach($win in [WolfLab]::Windows([uint32]$p.Id)) {
+              Write-Output ("WOLF_LAB_COMMAND_WINDOW {0}|{1}|{2}" -f $win,[WolfLab]::Class($win),[WolfLab]::Title($win))
+              if($win -ne $cw -and $win -ne $handle -and [WolfLab]::Class($win) -eq '#32770') {
+                foreach($ch in ([WolfLab]::Children($win) | Select-Object -First 200)) {
+                  Write-Output ("WOLF_LAB_COMMAND_CONTROL {0}|{1}|{2}" -f [WolfLab]::GetDlgCtrlID($ch),[WolfLab]::Class($ch),[WolfLab]::Title($ch))
+                }
+              }
+            }
+            $commandWindows=@([WolfLab]::Windows([uint32]$p.Id)|Where-Object{ [WolfLab]::GetDlgItem($_,1625) -ne [IntPtr]::Zero })
+            if($commandWindows.Count -ne 1) { throw 'Command window absent' }
+            $commandWindow=$commandWindows[0]
+            $commandList=[WolfLab]::GetDlgItem($commandWindow,1625)
+            $count=[WolfLab]::SendMessage($commandList,0x18b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32()
+            $db=@()
+            for($i=0;$i -lt $count;$i++) {
+              $name=[WolfLab]::ListText($commandList,$i)
+              Write-Output "WOLF_LAB_COMMAND_LIST $i|$name"
+              if($name -match 'DB|\u30c7\u30fc\u30bf\u30d9\u30fc\u30b9') { $db += $i }
+            }
+            if($db.Count -ne 1) { throw "DB command ambiguous: $($db.Count)" }
+            [void][WolfLab]::SendMessage($commandList,0x186,[IntPtr]([int]$db[0]),[IntPtr]::Zero)
+            [void][WolfLab]::PostMessage($commandWindow,0x111,[IntPtr](0x10000+1625),$commandList)
+            Start-Sleep -Seconds 1
+            foreach($ch in ([WolfLab]::Children($commandWindow) | Select-Object -First 200)) {
+              Write-Output ("WOLF_LAB_DB_CONTROL {0}|{1}|{2}" -f [WolfLab]::GetDlgCtrlID($ch),[WolfLab]::Class($ch),[WolfLab]::Title($ch))
+            }
+            $panel=@([WolfLab]::Children($commandWindow) | Where-Object { [WolfLab]::Class($_) -eq '#32770' -and [WolfLab]::Title($_) -eq ('DB'+[char]0x64cd+[char]0x4f5c) })
+            if($panel.Count -ne 1) { throw 'DB panel missing' }
+            $panel=$panel[0]
+            $udb=[WolfLab]::GetDlgItem($panel,1279)
+            $import=[WolfLab]::GetDlgItem($panel,1349)
+            foreach($button in @($udb,$import)) {
+              if(-not [WolfLab]::IsWindowEnabled($button) -or [WolfLab]::Class($button) -ne 'Button') { throw 'DB control unavailable' }
+              [void][WolfLab]::PostMessage($button,0xf5,[IntPtr]::Zero,[IntPtr]::Zero)
+              Start-Sleep -Milliseconds 600
+            }
+            foreach($ch in ([WolfLab]::Children($panel) | Select-Object -First 200)) {
+              $class=[WolfLab]::Class($ch)
+              $body=if($class -eq 'Edit') {[WolfLab]::ReadText($ch)} else {[WolfLab]::Title($ch)}
+              Write-Output ("WOLF_LAB_IMPORT_CONTROL {0}|{1}|{2}|{3}" -f [WolfLab]::GetDlgCtrlID($ch),$class,[WolfLab]::IsWindowEnabled($ch),$body)
+            }
+            function Click-Lab($parent,$id) {
+              $button=[WolfLab]::GetDlgItem($parent,$id)
+              if($button -eq [IntPtr]::Zero -or -not [WolfLab]::IsWindowEnabled($button)) { throw "Disabled or absent control $id" }
+              [void][WolfLab]::PostMessage($button,0xf5,[IntPtr]::Zero,[IntPtr]::Zero)
+              Start-Sleep -Milliseconds 400
+            }
+            function Set-LabText($parent,$id,$value) {
+              $edit=[WolfLab]::GetDlgItem($parent,$id)
+              if([WolfLab]::Class($edit) -ne 'Edit' -or -not [WolfLab]::IsWindowEnabled($edit)) { throw "Edit control unavailable $id" }
+              [void][WolfLab]::SendMessage($edit,0xC,[IntPtr]::Zero,[string]$value)
+              if([WolfLab]::ReadText($edit) -ne [string]$value) { throw 'Edit text mismatch' }
+            }
+            # A neutral event exports one UDB record. Use only the official
+            # sample in this temporary lab; never publish the sample CSV.
+            $neutralPath='Data/IaWolfLabBefore.csv'
+            Click-Lab $panel 1350
+            Set-LabText $panel 1641 $neutralPath
+            Set-LabText $panel 1640 '1'
+            Click-Lab $panel 1068
+            $eventList=[WolfLab]::GetDlgItem($cw,1006)
+            $length=[WolfLab]::SendMessage($eventList,0x18b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32()
+            $found=$false
+            for($i=0;$i -lt $length;$i++){
+              $item=[WolfLab]::ListText($eventList,$i)
+              if($item -match 'IaWolfLabBefore\.csv'){$found=$true;Write-Output 'WOLF_LAB_EXPORT_COMMAND_INSERTED'}
+            }
+            if(-not $found){throw 'CSV output command not inserted'}
+            Set-LabText $cw 1039 'IA neutral CSV probe'
+            # Discover common event trigger options; select only an explicit
+            # always/automatic choice when present.
+            foreach($cid in @(1010,1016,1017)){
+              $combo=[WolfLab]::GetDlgItem($cw,$cid)
+              $n=[WolfLab]::SendMessage($combo,0x146,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32()
+              if($n -gt 0 -and $n -lt 100){
+                for($i=0;$i -lt $n;$i++){
+                  $buf=[Text.StringBuilder]::new(512)
+                  [void][WolfLab]::SendMessage($combo,0x148,[IntPtr]$i,$buf)
+                  Write-Output "WOLF_LAB_TRIGGER $cid|$i|$($buf.ToString())"
+                }
+              }
+            }
+            $trigger=[WolfLab]::GetDlgItem($cw,1016)
+            $buf=[Text.StringBuilder]::new(128)
+            [void][WolfLab]::SendMessage($trigger,0x148,[IntPtr]3,$buf)
+            if($buf.ToString() -notmatch '\u4e26\u5217.*\u5e38\u6642'){throw 'Always-run trigger not recognized'}
+            [void][WolfLab]::SendMessage($trigger,0x14e,[IntPtr]3,[IntPtr]::Zero)
+            [void][WolfLab]::PostMessage($cw,0x111,[IntPtr](0x10000+1016),$trigger)
+            Start-Sleep -Milliseconds 500
+            if([WolfLab]::SendMessage($trigger,0x147,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32() -ne 3){throw 'Always-run trigger not selected'}
+            function Stop-LabGame {
+              foreach($g in @(Get-Process -Name Game -ErrorAction SilentlyContinue)){
+                try{if($g.Path -and $g.Path.StartsWith($exe.DirectoryName,[StringComparison]::OrdinalIgnoreCase)){Stop-Process -Id $g.Id -Force; $g.WaitForExit(5000)|Out-Null}}catch{}
+              }
+            }
+            function Wait-LabFile($path) {
+              for($k=0;$k -lt 25;$k++){if((Test-Path $path) -and (Get-Item $path).Length -gt 0){Start-Sleep -Milliseconds 600;return};Start-Sleep -Seconds 1}
+              throw "Native runtime did not create expected file $([IO.Path]::GetFileName($path))"
+            }
+            $beforeCsv=Join-Path $exe.DirectoryName $neutralPath
+            $inputCsv=Join-Path $exe.DirectoryName 'Data\IaWolfLabIn.csv'
+            $afterCsv=Join-Path $exe.DirectoryName 'Data\IaWolfLabAfter.csv'
+            Click-Lab $cw 1486
+            try{Wait-LabFile $beforeCsv}finally{Stop-LabGame}
+            Write-Output "WOLF_LAB_NATIVE_EXPORT_BYTES $((Get-Item $beforeCsv).Length)"
+            # Read/write only the generated official-sample CSV in temporary storage.
+            # Use Python's stdlib parser for verification, not as a game translator.
+            # Do not log or publish any sample text.
+            $env:LAB_BEFORE=$beforeCsv
+            $env:LAB_IN=$inputCsv
+            $env:LAB_AFTER=$afterCsv
+            $env:LAB_PLAN=Join-Path $root 'probe.json'
+            $py=Get-Command python -ErrorAction Stop
+            $prep=@'
+          import os,csv,io,json,re,pathlib
+          before=pathlib.Path(os.environ['LAB_BEFORE']).read_bytes()
+          bom=b'\xef\xbb\xbf' if before.startswith(b'\xef\xbb\xbf') else b''
+          try:s=before[len(bom):].decode('utf-8'); encoding='utf-8'
+          except UnicodeError:s=before.decode('cp932');encoding='cp932';bom=b''
+          rows=list(csv.reader(io.StringIO(s,newline=''),strict=True))
+          assert len(rows)==2 and len(rows[0])==len(rows[1]), ('unexpected native export shape',len(rows))
+          # Exact field spans, respecting quoted commas, doubled quotes and newline.
+          spans=[];pos=0;record=[]
+          while pos<len(s):
+              a=pos
+              if s[pos]=='"':
+                  pos+=1
+                  while pos<len(s):
+                      if s[pos]=='"':
+                          pos+=1
+                          if pos<len(s) and s[pos]=='"':pos+=1;continue
+                          break
+                      pos+=1
+              else:
+                  while pos<len(s) and s[pos] not in ',\r\n': pos+=1
+              record.append((a,pos))
+              if pos==len(s): spans.append(record);break
+              ch=s[pos];pos+=1
+              if ch==',':
+                  if pos==len(s):record.append((pos,pos));spans.append(record)
+                  continue
+              assert ch in '\r\n'
+              if ch=='\r' and pos<len(s) and s[pos]=='\n':pos+=1
+              spans.append(record);record=[]
+          assert len(spans)==2 and len(spans[1])==len(rows[1])
+          quoted=[i for i,(a,b) in enumerate(spans[1]) if s[a:b].startswith('"')]
+          assert len(quoted)>1, 'need an existing non-identity string field'
+          index=quoted[1];a,b=spans[1][index]
+          target='Neutral, "quote", cafe.' if encoding=='cp932' else 'Neutral, "quote", caf\u00e9.'
+          new=s[:a]+'"'+target.replace('"','""')+'"'+s[b:]
+          expected=[list(r) for r in rows];expected[1][index]=target
+          assert list(csv.reader(io.StringIO(new,newline=''),strict=True))==expected
+          pathlib.Path(os.environ['LAB_IN']).write_bytes(bom+new.encode(encoding))
+          pathlib.Path(os.environ['LAB_PLAN']).write_text(json.dumps({'expected':expected,'index':index,'encoding':encoding,'before':rows}),encoding='utf-8')
+          print('WOLF_LAB_INPUT_READY shape=2x'+str(len(rows[0]))+' target_field='+str(index)+' encoding='+encoding)
+          '@
+            $prepPath=Join-Path $root 'prepare.py'
+            [IO.File]::WriteAllText($prepPath,$prep,[Text.UTF8Encoding]::new($false))
+            & $py.Source $prepPath
+            if($LASTEXITCODE -ne 0){throw 'Neutral CSV preparation failed'}
+            Click-Lab $panel 1349
+            Set-LabText $panel 1641 'Data/IaWolfLabIn.csv'
+            Set-LabText $panel 1640 '1'
+            Click-Lab $panel 1068
+            Click-Lab $panel 1350
+            Set-LabText $panel 1641 'Data/IaWolfLabAfter.csv'
+            Set-LabText $panel 1640 '1'
+            Click-Lab $panel 1068
+            $length=[WolfLab]::SendMessage($eventList,0x18b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32()
+            $paths=@()
+            for($i=0;$i -lt $length;$i++){
+              $item=[WolfLab]::ListText($eventList,$i)
+              if($item -match 'IaWolfLab(Before|In|After)\.csv'){$paths += $Matches[1]}
+            }
+            if(($paths -join ',') -ne 'Before,In,After'){throw "Unexpected command ordering $($paths -join ',')"}
+            # Save the three verified commands, then explicitly start the official
+            # Game.exe instead of relying on the editor's second test button.
+            Click-Lab $cw 1
+            Start-Sleep -Milliseconds 750
+            $core=Join-Path $exe.DirectoryName 'Data\BasicData\CommonEvent.dat'
+            $ascii=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($core))
+            foreach($name in @('Data/IaWolfLabBefore.csv','Data/IaWolfLabIn.csv','Data/IaWolfLabAfter.csv')){
+              if(-not $ascii.Contains($name)){throw "Native saved command not found $name"}
+            }
+            Write-Output 'WOLF_LAB_THREE_NATIVE_COMMANDS_SAVED'
+            Remove-Item $beforeCsv -ErrorAction SilentlyContinue
+            Remove-Item $afterCsv -ErrorAction SilentlyContinue
+            $gameExe=Join-Path $exe.DirectoryName 'Game.exe'
+            $run=Start-Process -FilePath $gameExe -WorkingDirectory $exe.DirectoryName -ArgumentList 'Test_Of_Main' -PassThru
+            try{
+              Wait-LabFile $afterCsv
+            }finally{
+              $run.Refresh()
+              Write-Output "WOLF_LAB_SECOND_RUN exited=$($run.HasExited) before_exists=$(Test-Path $beforeCsv) after_exists=$(Test-Path $afterCsv) title=$($run.MainWindowTitle)"
+              if(-not $run.HasExited){
+                foreach($win in [WolfLab]::Windows([uint32]$run.Id)){
+                  $title=[WolfLab]::Title($win)
+                  Write-Output "WOLF_LAB_GAME_WINDOW $title"
+                  if([WolfLab]::Class($win) -eq '#32770'){
+                    foreach($ch in ([WolfLab]::Children($win) | Select-Object -First 25)){
+                      $msg=[WolfLab]::Title($ch)
+                      if($msg -match 'IaWolfLab|CSV|\u30a8\u30e9\u30fc'){Write-Output ("WOLF_LAB_GAME_DIAGNOSTIC "+$msg)}
+                    }
+                  }
+                }
+              }
+              $log=Join-Path $exe.DirectoryName 'Log.txt'
+              if(Test-Path $log){
+                $hits=@(Get-Content $log -Encoding UTF8 | Where-Object { $_ -match 'IaWolfLab|CSV' })
+                Write-Output "WOLF_LAB_CSV_LOG_MATCHES $($hits.Count)"
+                $hits | Select-Object -Last 12 | ForEach-Object {Write-Output "WOLF_LAB_CSV_LOG $_"}
+              }
+              Stop-LabGame
+            }
+            $verify=@'
+          import os,json,csv,io,pathlib
+          plan=json.loads(pathlib.Path(os.environ['LAB_PLAN']).read_text(encoding='utf-8'))
+          raw=pathlib.Path(os.environ['LAB_AFTER']).read_bytes()
+          encoding=plan['encoding']
+          result=list(csv.reader(io.StringIO(raw.decode('utf-8-sig' if encoding=='utf-8' else encoding),newline=''),strict=True))
+          assert result==plan['expected'], 'native output differs from planned exact cell replacement'
+          print('WOLF_LAB_RUNTIME_NATIVE_SINGLE_LINE_VERIFIED cells='+str(len(result[1]))+' changed=1')
+          '@
+            $verifyPath=Join-Path $root 'verify.py'
+            [IO.File]::WriteAllText($verifyPath,$verify,[Text.UTF8Encoding]::new($false))
+            & $py.Source $verifyPath
+            if($LASTEXITCODE -ne 0){throw 'Native output validation failed'}
+            Write-Output 'WOLF_LAB_SINGLE_LINE_VERIFIED; testing physical multiline next'
+            $multilinePrep=@'
+          import json,pathlib,os,csv,io
+          p=pathlib.Path(os.environ['LAB_PLAN'])
+          plan=json.loads(p.read_text(encoding='utf-8'))
+          dest=pathlib.Path(os.environ['LAB_IN'])
+          raw=dest.read_bytes()
+          bom=b'\xef\xbb\xbf' if raw.startswith(b'\xef\xbb\xbf') else b''
+          encoding=plan['encoding']
+          text=raw[len(bom):].decode(encoding)
+          old=plan['expected'][1][plan['index']]
+          new='First, "quote".\r\nSecond line.\r\nThird line.'
+          if encoding=='utf-8':new='Primera l\u00ednea, "comillas".\r\nSegunda l\u00ednea.\r\nTercera l\u00ednea.'
+          needle='"'+old.replace('"','""')+'"'
+          assert text.count(needle)==1
+          result=text.replace(needle,'"'+new.replace('"','""')+'"',1)
+          plan['expected'][1][plan['index']]=new
+          assert list(csv.reader(io.StringIO(result,newline=''),strict=True))==plan['expected']
+          dest.write_bytes(bom+result.encode(encoding))
+          p.write_text(json.dumps(plan),encoding='utf-8')
+          print('WOLF_LAB_MULTILINE_INPUT_READY CRLF=2')
+          '@
+            $path=Join-Path $root 'multiline.py'
+            [IO.File]::WriteAllText($path,$multilinePrep,[Text.UTF8Encoding]::new($false))
+            & $py.Source $path
+            if($LASTEXITCODE -ne 0){throw 'Neutral multiline preparation failed'}
+            Remove-Item $beforeCsv -ErrorAction SilentlyContinue
+            Remove-Item $afterCsv -ErrorAction SilentlyContinue
+            $run=Start-Process -FilePath $gameExe -WorkingDirectory $exe.DirectoryName -ArgumentList 'Test_Of_Main' -PassThru
+            try{Wait-LabFile $afterCsv}finally{
+              $run.Refresh()
+              Write-Output "WOLF_LAB_MULTILINE_RUN exited=$($run.HasExited) before_exists=$(Test-Path $beforeCsv) after_exists=$(Test-Path $afterCsv)"
+              Stop-LabGame
+            }
+            $multilineVerify=@'
+          import csv,io,json,os,pathlib
+          plan=json.loads(pathlib.Path(os.environ['LAB_PLAN']).read_text(encoding='utf-8'))
+          raw=pathlib.Path(os.environ['LAB_AFTER']).read_bytes()
+          result=list(csv.reader(io.StringIO(raw.decode('utf-8-sig' if plan['encoding']=='utf-8' else plan['encoding']),newline=''),strict=True))
+          if result!=plan['expected']:
+              print('WOLF_LAB_MULTILINE_MISMATCH row_count='+str(len(result))+' columns='+str([len(r) for r in result]))
+              if len(result)>1 and len(result[1])>plan['index']:
+                  actual=result[1][plan['index']]
+                  print('WOLF_LAB_MULTILINE_TARGET_LENGTH '+str(len(actual))+' CRLF='+str(actual.count('\r\n'))+' LF='+str(actual.count('\n')))
+              raise AssertionError('Exact multiline native import not verified')
+          print('WOLF_LAB_RUNTIME_NATIVE_MULTILINE_VERIFIED cells='+str(len(result[1]))+' changed=1 preserved_CRLF=2')
+          '@
+            $path=Join-Path $root 'verify-multiline.py'
+            [IO.File]::WriteAllText($path,$multilineVerify,[Text.UTF8Encoding]::new($false))
+            & $py.Source $path
+            if($LASTEXITCODE -ne 0){throw 'Native multiline CSV result differs'}
+            Write-Output 'WOLF_LAB_NATIVE_NEUTRAL_SINGLE_AND_MULTILINE_OK; GamePro not tested'
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force; $p.WaitForExit(5000)|Out-Null }
+            $env:LAB_ROOT=$exe.DirectoryName
+            $env:LAB_MAP_CORE=Join-Path $root 'original-core.dat'
+            [IO.File]::WriteAllBytes($env:LAB_MAP_CORE,$originalCore)
+            python -m pip install --disable-pip-version-check lz4==4.4.4
+            $mapScript=@'
           from pathlib import Path
-          import os,struct,collections
-          from lz4.block import decompress
-          root=Path(os.environ['LAB_ROOT'])
-          def read(data):
-           p=0
-           def take(n):
-            nonlocal p
-            assert n>=0 and p+n<=len(data)
-            b=data[p:p+n];p+=n;return b
-           def u():return int.from_bytes(take(4),'little')
-           def s():return take(u())
-           def one():return take(1)[0]
-           take(16);fmt=u();v=u();mode=one()
-           if mode in (103,105):
-            n=u();z=u();data=decompress(take(z),uncompressed_size=n);p=0
-           s();u();w=u();h=u();cnt=u();layers=3
-           if mode==105:layers=u();assert layers==u()
-           if cnt==0 and data[p:]==b'\xa0':return (fmt,v,mode,w,h,[])
-           if w*h and u()!=0xffffffff:take(w*h*layers*4-4)
-           events=[]
-           for k in range(cnt):
-            assert take(5)==b'o9\x30\0\0'
-            id=u();name=s();x=u();y=u();n=u();take(4)
-            pages=[]
-            for _ in range(n):
-             assert take(1)==b'y'
-             pv=u();graphic=s();meta=take(47);routes=u()
-             for __ in range(routes):one();take(one()*4);take(2)
-             commands=[]
-             for __ in range(u()):
-              a=one();op=u();args=[u() for i in range(a-1)];indent=one();fields=[s() for i in range(one())];route=one()
-              if route:
-               raise ValueError('route command')
-              if mode==105:take(one())
-              commands.append((op,args,indent,len(fields)))
-             width=u();footer=take(width);assert take(1)==b'z'
-             pages.append((pv,len(graphic),meta.hex(),routes,footer.hex(),commands))
-            assert take(1)==b'p';events.append((id,x,y,pages))
-           assert take(1)==b'f' and p==len(data)
-           return fmt,v,mode,w,h,events
-          for f in (root/'Data'/'MapData').rglob('*.mps'):
+          import os,struct,subprocess,time,json,csv,io
+          from lz4.block import compress,decompress
+          root=Path(os.environ['LAB_ROOT']); data=root/'Data'; original=Path(os.environ['LAB_MAP_CORE']).read_bytes()
+          core=data/'BasicData'/'CommonEvent.dat'
+          saved=core.read_bytes()
+          U=lambda v:struct.pack('<I',v)
+          S=lambda b:U(len(b)+1)+b+b'\0'
+          def C(op,args=(),fields=(),indent=0):
+           return bytes([len(args)+1])+U(op)+b''.join(map(U,args))+bytes([indent,len(fields)])+b''.join(S(x) for x in fields)+b'\0'
+          def find_cmd(name):
+           b=name.encode();i=saved.index(b);start=i-31
+           assert saved[start:start+5]==b'\x06'+U(251)
+           args=struct.unpack_from('<5I',saved,start+5)
+           print('MAP_LAB_CSV_OPERANDS',name,args)
+           return C(251,args,[b,b'',b'',b''])
+          before='Data/IaWolfLabBefore.csv';inp='Data/IaWolfLabIn.csv';after='Data/IaWolfLabAfter.csv'
+          commands=[find_cmd(n) for n in (before,inp,after)]
+          core.write_bytes(original)
+          mapfile=data/'MapData'/'TitleMap.mps';raw=mapfile.read_bytes()
+          assert raw[16:25]==U(85)+U(100)+b'\x66'
+          p=25
+          def take(n):
+           global p
+           assert p+n<=len(raw);v=raw[p:p+n];p+=n;return v
+          def u():return int.from_bytes(take(4),'little')
+          def s():return take(u())
+          s();u();w=u();h=u();count_offset=p;n=u()
+          if w*h and u()!=0xffffffff:take(w*h*12-4)
+          used=set();ids=[]
+          for _ in range(n):
+           assert take(5)==b'o9\x30\0\0';i=u();ids.append(i);s();x=u();y=u();used.add((x,y));pages=u();take(4)
+           for j in range(pages):
+            assert take(1)==b'y';pv=u();graphic=s();meta=take(47);nr=u()
+            print('MAP_LAB_PAGE',i,j,'graphic',len(graphic),'meta',meta.hex())
+            for k in range(nr):take(1);take(take(1)[0]*4);take(2)
+            for k in range(u()):
+             argc=take(1)[0];op=u();a=[u() for x in range(argc-1)];take(1)
+             for x in range(take(1)[0]):s()
+             route=take(1)[0]
+             if route:
+              take(6)
+              for x in range(u()):take(1);take(take(1)[0]*4);take(2)
+             if op==121 and a and a[0]==1100000:print('MAP_LAB_SELF_ASSIGN',a)
+            take(u());assert take(1)==b'z'
+           assert take(1)==b'p'
+          assert raw[p:]==b'f'
+          x,y=next((x,y) for y in range(h) for x in range(w) if (x,y) not in used and (x,y)!=(0,0))
+          event_id=max(ids,default=-1)+1
+          # Blank neutral map page metadata, observed from official sample only.
+          base=bytes.fromhex('0201ff00002020202040420f0040420f0040420f0040420f0000000000000000000000000000000000030303002302')
+          disabled=bytes.fromhex('0201ff000021202020e0c8100040420f0040420f0040420f0001000000000000000000000000000000030303002402')
+          assert len(base)==len(disabled)==47
+          def page(meta,cmds):
+           return b'y'+U(0xffffffff)+S(b'')+meta+U(0)+U(len(cmds))+b''.join(cmds)+U(3)+b'\0'*3+b'z'
+          def make(trigger,compressed=False):
+           m=bytearray(base);m[4]=trigger
+           # Assign this new map event's self variable only, then disable with second page.
+           a=page(bytes(m),commands+[C(121,[1100000,1,0,0]),C(0)])
+           b=page(disabled,[C(0)])
+           e=b'o9\x30\0\0'+U(event_id)+S(b'IA neutral loader')+U(x)+U(y)+U(2)+U(0)+a+b+b'p'
+           patched=raw[:count_offset]+U(n+1)+raw[count_offset+4:-1]+e+b'f'
+           if compressed:
+            payload=patched[25:];z=compress(payload,store_size=False)
+            patched=patched[:20]+U(101)+b'\x67'+U(len(payload))+U(len(z))+z
+           return patched
+          plan=json.loads(Path(os.environ['LAB_PLAN']).read_text('utf8'))
+          def read_csv(path):
+           return list(csv.reader(io.StringIO(path.read_bytes().decode('utf-8-sig' if plan['encoding']=='utf-8' else plan['encoding']),newline=''),strict=True))
+          def run(trigger,compressed=False):
+           (root/before).unlink(missing_ok=True);(root/after).unlink(missing_ok=True)
+           mapfile.write_bytes(make(trigger,compressed))
+           proc=subprocess.Popen([str(root/'Game.exe'),'Test_Of_Main'],cwd=root)
            try:
-            fmt,v,mode,w,h,events=read(f.read_bytes())
-            print('MAP',f.name,fmt,v,mode,w,h,len(events))
-            for id,x,y,pages in events:
-             for pg,(pv,graphic,meta,routes,footer,commands) in enumerate(pages):
-              if graphic==1 or pg==0:
-               print('PAGE',f.name,id,x,y,pg,pv,graphic,routes,meta,footer,'commands',str(commands[:12])[:300])
-           except Exception as e:print('MAP_FAIL',f.name,type(e).__name__,str(e))
+            stop=time.monotonic()+8
+            while time.monotonic()<stop:
+             if proc.poll() is not None:return False
+             f=root/after
+             if f.exists() and f.stat().st_size:
+              time.sleep(.6)
+              result=read_csv(f)
+              if result!=plan['expected']:raise AssertionError('Native map event CSV content mismatch')
+              t=f.stat().st_mtime_ns
+              time.sleep(1.6)
+              if f.stat().st_mtime_ns!=t:
+               print('MAP_LAB_REPEAT',trigger,compressed)
+               return False
+              print('MAP_LAB_MAP_NATIVE_ONCE_VERIFIED',trigger,compressed,'cells',len(result[1]))
+              return True
+             time.sleep(.1)
+            return False
+           finally:
+            if proc.poll() is None:proc.terminate();proc.wait(timeout=5)
+          try:
+           good=[]
+           for trigger in (4,5,6,1,2,3,0):
+            if run(trigger):good.append(trigger);break
+            print('MAP_LAB_TRIGGER_NO_PASS',trigger)
+           assert good,'No one-shot native event verified'
+           assert run(good[0],True),'compressed map failed'
+           print('MAP_LAB_READY',good[0])
+          finally:mapfile.write_bytes(raw)
           
           '@
-          $scriptPath=Join-Path $root 'map-probe.py'
-          [IO.File]::WriteAllText($scriptPath,$script,[Text.UTF8Encoding]::new($false))
-          python $scriptPath
-          if($LASTEXITCODE -ne 0){throw 'Map structure probe failed'}
+            $path=Join-Path $root 'map-native.py'
+            [IO.File]::WriteAllText($path,$mapScript,[Text.UTF8Encoding]::new($false))
+            python $path
+            if($LASTEXITCODE -ne 0){throw 'Neutral native map proof incomplete'}
+
+          } finally {
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          }
