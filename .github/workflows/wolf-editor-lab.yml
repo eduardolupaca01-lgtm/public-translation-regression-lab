@@ -1,4 +1,4 @@
-name: WOLF 3.396 · laboratorio oficial aislado
+name: WOLF · comprobación Windows rápida y aislada
 on:
   push:
     branches: [feature/engine-18-wolf-editor-lab]
@@ -6,190 +6,24 @@ on:
 permissions:
   contents: read
 jobs:
-  editor-neutral:
+  neutral-windows:
     runs-on: windows-2022
-    timeout-minutes: 7
+    timeout-minutes: 8
     steps:
-      - name: Abrir editor oficial en laboratorio sin datos del usuario
-        shell: powershell
+      - uses: actions/checkout@v4
+        with:
+          ref: 9a48c6c66af1de77b9f94b4cadee6a0983e81b65
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Run native WOLF fixture three times on Windows
+        shell: pwsh
+        working-directory: conectar/integrado
         run: |
-          $ErrorActionPreference = 'Stop'
-          [Console]::OutputEncoding = [Text.Encoding]::UTF8
-          $root = Join-Path $env:RUNNER_TEMP 'wolf3396-official-neutral'
-          New-Item -ItemType Directory -Path $root | Out-Null
-          $zip = Join-Path $root 'official.zip'
-          $url = 'https://www.silversecond.com/WolfRPGEditor/Data/WolfRPGEditor_3.396.zip'
-          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $zip -TimeoutSec 100
-          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
-          if ($hash -ne 'DF7EB1AFCB3D0E08BCF58D66ED5D4662FEEFBD0A16A1C43F35EF3E2FB0BB22D7') { throw 'Official archive changed' }
-          Write-Output "WOLF_LAB_ARCHIVE_SHA $hash"
-          Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $dest = Join-Path $root 'editor'
-          $arc = [IO.Compression.ZipFile]::OpenRead($zip)
-          try {
-            $total = 0L
-            foreach ($e in $arc.Entries) {
-              $total += $e.Length
-              if ($total -gt 1GB) { throw 'Unexpected archive size' }
-              $p = [IO.Path]::GetFullPath((Join-Path $dest $e.FullName))
-              if (-not $p.StartsWith(($dest + '\'), [StringComparison]::OrdinalIgnoreCase)) { throw 'Unsafe archive entry' }
-            }
-          } finally { $arc.Dispose() }
-          [IO.Compression.ZipFile]::ExtractToDirectory($zip, $dest, [Text.Encoding]::GetEncoding(932))
-          $candidates = @(Get-ChildItem -Path $dest -Recurse -File -Filter 'Editor.exe')
-          if ($candidates.Count -ne 1) { throw "Expected one Editor.exe, found $($candidates.Count)" }
-          $exe = $candidates[0]
-          Write-Output "WOLF_LAB_EDITOR_VERSION $($exe.VersionInfo.FileVersion) $($exe.VersionInfo.ProductVersion)"
-          Write-Output "WOLF_LAB_EDITOR_SHA $((Get-FileHash $exe.FullName -Algorithm SHA256).Hash)"
-          Write-Output "WOLF_LAB_INTERACTIVE $([Environment]::UserInteractive)"
-          $env:LAB_ROOT=$exe.DirectoryName
-          python -m pip install --disable-pip-version-check lz4==4.4.4
-          $script=@'
-          from pathlib import Path
-          import os,struct,subprocess,time,json,csv,io
-          from lz4.block import compress,decompress
-          root=Path(os.environ['LAB_ROOT']); data=root/'Data'
-          U=lambda v:struct.pack('<I',v)
-          S=lambda b:U(len(b)+1)+b+b'\0'
-          def C(op,args=(),fields=(),indent=0):
-           return bytes([len(args)+1])+U(op)+b''.join(map(U,args))+bytes([indent,len(fields)])+b''.join(S(x) for x in fields)+b'\0'
-          folder=data/'IaWolfNativeV2'/('a'*32);folder.mkdir(parents=True)
-          prefix='Data/IaWolfNativeV2/'+('a'*32)+'/'
-          before=prefix+'before.csv';inp=prefix+'input.csv';after=prefix+'after.csv'
-          def csvcmd(name,mode,start=0,count=4):return C(251,[2,start,0,mode,count],[name.encode(),b'',b'',b''])
-          commands=[csvcmd(before,4608)]
-          mapfile=data/'MapData'/'TitleMap.mps';original=mapfile.read_bytes();raw=original
-          print('MAP_LAB_HEADER',raw[:25].hex())
-          if raw[24]==103:
-           raw=raw[:20]+U(100)+b'\x66'+decompress(raw[33:],uncompressed_size=int.from_bytes(raw[25:29],'little'))
-          assert raw[16:24]==U(85)+U(100) and raw[24] in (101,102)
-          p=25
-          def take(n):
-           global p
-           assert p+n<=len(raw);v=raw[p:p+n];p+=n;return v
-          def u():return int.from_bytes(take(4),'little')
-          def s():return take(u())
-          s();u();w=u();h=u();count_offset=p;n=u()
-          if w*h and u()!=0xffffffff:take(w*h*12-4)
-          used=set();ids=[]
-          for _ in range(n):
-           assert take(5)==b'o9\x30\0\0';i=u();ids.append(i);s();x=u();y=u();used.add((x,y));pages=u();take(4)
-           for j in range(pages):
-            assert take(1)==b'y';pv=u();graphic=s();meta=take(47);nr=u()
-            print('MAP_LAB_PAGE',i,j,'graphic',len(graphic),'meta',meta.hex())
-            for k in range(nr):take(1);take(take(1)[0]*4);take(2)
-            for k in range(u()):
-             argc=take(1)[0];op=u();a=[u() for x in range(argc-1)];take(1)
-             for x in range(take(1)[0]):s()
-             route=take(1)[0]
-             if route:
-              take(6)
-              for x in range(u()):take(1);take(take(1)[0]*4);take(2)
-             if op==121 and a and a[0]==1100000:print('MAP_LAB_SELF_ASSIGN',a)
-            take(u());assert take(1)==b'z'
-           assert take(1)==b'p'
-          assert raw[p:]==b'f'
-          x,y=next((x,y) for y in range(h) for x in range(w) if (x,y) not in used and (x,y)!=(0,0))
-          event_id=max(ids,default=-1)+1
-          # Blank neutral map page metadata, observed from official sample only.
-          base=bytes.fromhex('0201ff00002020202040420f0040420f0040420f0040420f0000000000000000000000000000000000030303002302')
-          disabled=bytes.fromhex('0201ff000021202020e0c8100040420f0040420f0040420f0001000000000000000000000000000000030303002402')
-          assert len(base)==len(disabled)==47
-          def page(meta,cmds):
-           return b'y'+U(0xffffffff)+S(b'')+meta+U(0)+U(len(cmds))+b''.join(cmds)+U(3)+b'\0'*3+b'z'
-          def make(trigger,compressed=False):
-           m=bytearray(base);m[4]=trigger
-           # Assign this new map event's self variable only, then disable with second page.
-           a=page(bytes(m),commands+[C(121,[1100000,1,0,0]),C(0)])
-           b=page(disabled,[C(0)])
-           e=b'o9\x30\0\0'+U(event_id)+S(b'IA neutral loader')+U(x)+U(y)+U(2)+U(0)+a+b+b'p'
-           patched=raw[:count_offset]+U(n+1)+raw[count_offset+4:-1]+e+b'f'
-           if compressed:
-            payload=patched[25:];z=compress(payload,store_size=False)
-            patched=patched[:20]+U(101)+b'\x67'+U(len(payload))+U(len(z))+z
-           return patched
-          plan=None
-          def read_csv(path):
-           return list(csv.reader(io.StringIO(path.read_bytes().decode('utf-8-sig' if plan['encoding']=='utf-8' else plan['encoding']),newline=''),strict=True))
-          def run(trigger,compressed=False):
-           (root/before).unlink(missing_ok=True);(root/after).unlink(missing_ok=True)
-           mapfile.write_bytes(make(trigger,compressed))
-           proc=subprocess.Popen([str(root/'Game.exe'),'Test_Of_Main'],cwd=root)
-           try:
-            stop=time.monotonic()+8
-            while time.monotonic()<stop:
-             if proc.poll() is not None:return False
-             f=root/(after if plan else before)
-             if f.exists() and f.stat().st_size:
-              time.sleep(.6)
-              if plan:
-               result=read_csv(f)
-               if result!=plan['expected']:raise AssertionError('Native map event CSV content mismatch')
-              else:result=[[],[]]
-              t=f.stat().st_mtime_ns
-              time.sleep(1.6)
-              if f.stat().st_mtime_ns!=t:
-               print('MAP_LAB_REPEAT',trigger,compressed)
-               return False
-              print('MAP_LAB_MAP_NATIVE_ONCE_VERIFIED',trigger,compressed,'cells',len(result[1]))
-              return True
-             time.sleep(.1)
-            return False
-           finally:
-            if proc.poll() is None:proc.terminate();proc.wait(timeout=5)
-          try:
-           good=[]
-           for trigger in (2,):
-            if run(trigger):good.append(trigger);break
-            print('MAP_LAB_TRIGGER_NO_PASS',trigger)
-           assert good,'No one-shot native event verified'
-           baseline=(root/before).read_bytes()
-           s=baseline.decode('utf-8-sig');rows=list(csv.reader(io.StringIO(s,newline=''),strict=True))
-           assert len(rows)==5 and all(len(r)==len(rows[0]) for r in rows), ('sample table shape',list(map(len,rows)))
-           # Change one non-identity string and no other cells.
-           # Identify the exact second quoted field; empty strings are allowed.
-           spans=[];pos=0;record=[]
-           while pos<len(s):
-            a=pos
-            if s[pos]=='"':
-             pos+=1
-             while pos<len(s):
-              if s[pos]=='"':
-               pos+=1
-               if pos<len(s) and s[pos]=='"':pos+=1;continue
-               break
-              pos+=1
-            else:
-             while pos<len(s) and s[pos] not in ',\r\n':pos+=1
-            record.append((a,pos))
-            if pos==len(s):spans.append(record);break
-            ch=s[pos];pos+=1
-            if ch==',':
-             if pos==len(s):record.append((pos,pos));spans.append(record)
-             continue
-            assert ch in '\r\n'
-            if ch=='\r' and pos<len(s) and s[pos]=='\n':pos+=1
-            spans.append(record);record=[]
-           quoted=[i for i,(a,b) in enumerate(spans[3]) if s[a:b].startswith('"')]
-           assert len(quoted)>1
-           idx=quoted[1];b,end=spans[3][idx];needle=s[b:end]
-           new='Primera l\u00ednea, "comillas".\r\nSegunda l\u00ednea.\r\nTercera l\u00ednea.'
-           changed=s[:b]+'"'+new.replace('"','""')+'"'+s[b+len(needle):]
-           rows[3][idx]=new;assert list(csv.reader(io.StringIO(changed,newline=''),strict=True))==rows
-           # Only header and updated row at index 2, preserve exact field quoting.
-           header=s[:spans[1][0][0]]
-           piece=header+s[spans[3][0][0]:b]+'"'+new.replace('"','""')+'"'+s[end:spans[4][0][0]]
-           assert list(csv.reader(io.StringIO(piece,newline=''),strict=True))==[rows[0],rows[3]]
-           changed=piece
-           (root/inp).write_bytes(changed.encode('utf-8'));plan={'encoding':'utf-8','expected':rows}
-           commands=[csvcmd(before,4608),csvcmd(inp,512,2,1),csvcmd(after,4608)]
-           assert run(good[0]),'native map import failed'
-           assert run(good[0],True),'compressed map failed'
-           print('MAP_LAB_NATIVE_OFFSET_ROW_ONLY_VERIFIED',good[0],'table=2 start=2 count=1 total_rows=4 nested_path=true')
-          finally:mapfile.write_bytes(original)
-          
-          '@
-          $scriptPath=Join-Path $root 'map-native.py'
-          [IO.File]::WriteAllText($scriptPath,$script,[Text.UTF8Encoding]::new($false))
-          python $scriptPath
-          if($LASTEXITCODE -ne 0){throw 'Neutral map range proof incomplete'}
+          python -m pip install --disable-pip-version-check lz4==4.4.5 pywin32 psutil
+          for ($i=1; $i -le 3; $i++) {
+            Write-Output "WOLF_WINDOWS_NEUTRAL_$i"
+            python -B test_wolf417.py
+            if($LASTEXITCODE -ne 0){throw 'WOLF_WINDOWS_NEUTRAL_FAILED'}
+          }
