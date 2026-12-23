@@ -378,6 +378,22 @@ def apply_export(home,copy,export,basic_folder='BasicData',basic_only=False):
         if target.exists() and p.suffix.lower() in ('.png','.jpg','.jpeg','.bmp','.ogg','.wav','.edg','.ico','.clip') and target.stat().st_size==p.stat().st_size:
             # The existing private assets need not be rewritten at every launch.
             continue
+        if (basic_folder in ('BasicData_EN','R18_BasicData_EN') and target.is_file() and
+                p.suffix.lower() in ('.mps','.dat') and p.stat().st_size<=32<<20 and target.stat().st_size<=32<<20):
+            # A repeated packed-English launch must not reset previously
+            # localized maps/common/DB to original before the cache applies.
+            # Both original and private resources must reopen with exactly
+            # the same structural bytes, including commands and numeric cells.
+            try:
+                original=p.read_bytes();current=target.read_bytes()
+                if original==current:continue
+                project=p.with_suffix('.project')
+                if p.suffix.lower()=='.mps' or p.name=='CommonEvent.dat' or (project.is_file() and ordinary(project)):
+                    from wolf_text import DISPLAY_CALL_MAPS
+                    doc=Resource(original,project.read_bytes() if project.is_file() else None,
+                                 display_call_profile=True if hashlib.sha256(original).hexdigest() in DISPLAY_CALL_MAPS else None)
+                    if doc.same_structure(doc.reopen(current)):continue
+            except (ValueError,OSError,IndexError,UnicodeError):pass
         shutil.copyfile(p,target)
     # Only after full validation/copy, remove the duplicated packed files
     # competing with the loose resources. Original archives never change.

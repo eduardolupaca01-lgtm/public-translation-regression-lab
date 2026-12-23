@@ -10,15 +10,15 @@ PREFIX = "conectar/integrado/"
 # Reviewed WOLF-only changes in shared host code; exact Git blob hashes
 # make any future unreviewed change to these files fail the build.
 SHARED = {
-    "adaptadores.py": "016c69ad04589f3b743d1035b7efbbf2c107c082",
+    "adaptadores.py": "e41c050c84a73d4d177d5d93d642d2968e53338b",
     "lanzador.go": "4bc0b4d71a66cbdc926903ad3f91851ff0a0aef7",
-    "lectura.py": "5fa036f5d596fa130a0521c8c8b310ee0a9d195a",
+    "lectura.py": "afd1946ea8065ef685333a4e381e0ac43b616b07",
     "panel_windows.go": "4cb91ab503497d4b1bef12747f75fd5253b653ef",
     "integrar.py": "100b7e7a758d7898775651917d9afc0cff54f8ac",
     "verificar_test.go": "6328e10fedcbff8a36eaa4c7704c35a9e311477a",
 }
 # A limited, explicitly owned set for this release. New modules need review.
-OWNED = {"wolf_runtime.py", "wolf_preparation.py", "wolf_memory.py", "wolf_export_runtime.py", "wolf_native_startup.py", "WOLF_3396_NATIVE_CSV_LAB.md", "wolf_translatorpp.py", "wolf_translation_list.py", "wolf_text.py", "wolf_bank.py", "wolf_launch.py", "wolf_inventory.py", "wolf_catalog.py", "wolf_archive.py", "wolf_dx8.py", "test_wolf_dx8.py", "test_wolf417.py", "verify_wolf_isolation.py"}
+OWNED = {"wolf_storage.py", "wolf_runtime.py", "wolf_preparation.py", "wolf_memory.py", "wolf_export_runtime.py", "wolf_native_startup.py", "WOLF_3396_NATIVE_CSV_LAB.md", "wolf_translatorpp.py", "wolf_translation_list.py", "wolf_text.py", "wolf_bank.py", "wolf_launch.py", "wolf_inventory.py", "wolf_catalog.py", "wolf_archive.py", "wolf_dx8.py", "test_wolf_dx8.py", "test_wolf417.py", "verify_wolf_isolation.py"}
 WORKFLOW = ".github/workflows/conectar-piloto.yml"
 
 

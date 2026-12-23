@@ -42,6 +42,7 @@ class Session:
         self.live=dict(connected=False,resource_replacements=0,resource_choices=0,native_replacements=0,native_choices=0,
                        skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
         self.worker=dict(state='starting',reason='',last_error='',messages=0,choices=0,indexed=0,pending=0)
+        if self.slug=='WOLF':self.worker['build_revision']='V14-NPC-Script-FullPreparation'
         self.opus=dict(ready=False,state='standby',translated=0,cached=0,rejected=0,dictionary=0,errors=0)
         self.detail=False
     def persist(self,force=False):
@@ -83,6 +84,7 @@ class Session:
             f"Rutas multimedia {w.get('legacy_asset_aliases',0)} · No resueltas {w.get('legacy_asset_unresolved',0)}" if self.slug=='WOLF' and (w.get('legacy_asset_aliases') or w.get('legacy_asset_unresolved')) else '',
             f"Catálogos {w.get('external_catalog_files',0)} · Textos {w.get('external_catalog_slots',0)}" if w.get('external_catalog_files') else '',
             f"CSV eventos {w.get('event_csv_files',0)} · Escritos {w.get('event_csv_applied',0)}" if w.get('event_csv_files') else '',
+            f"NPC BD: {w.get('npc_script_pages_applied',0)}/{w.get('npc_script_pages',0)} págs." if self.slug=='WOLF' and w.get('npc_script_pages') else '',
             f"En segundo plano {w.get('background_applied',0)} · BD al reiniciar {w.get('deferred_static_files',0)}" if self.slug=='WOLF' else '',
             f"Inicio: {w.get('opening_pending',0)} · BD pendientes {w.get('static_pending',0)}" if self.slug=='WOLF' else '',
             f"Ajustes: {w.get('fit_alternatives',0)+w.get('picture_fit_recovered',0)} · Reintentos {w.get('fit_retried',0)}" if self.slug=='WOLF' and (w.get('fit_retried') or w.get('picture_fit_recovered') or w.get('fit_alternatives')) else '',
@@ -129,11 +131,15 @@ class Session:
                     from wolf_archive import legacy_aliases
                     try:ad.wolf_alias_sources=legacy_aliases(ad.wolf_source,ad.copy,side,self.worker,basic_folder=ad.wolf_basic_folder)
                     except (ValueError,OSError,UnicodeError) as exc:self.worker['legacy_path_error']=type(exc).__name__
-                if self.worker['state']=='unsupported':
-                    ad.procgame=game
+                if self.worker['state'] in ('unsupported','error'):
+                    self.worker['preparation_failure']=self.worker.get('reason','')
+                    raise ValueError(self.worker.get('reason') or 'WOLF_PREPARACION_NO_VERIFICADA')
                 self.persist(True)
         finally:
             if status:status.close()
+        if self.slug=='WOLF' and self.worker.get('state') in ('unsupported','error'):
+            self.worker['preparation_failure']=self.worker.get('reason','')
+            raise ValueError(self.worker.get('reason') or 'WOLF_PREPARACION_NO_VERIFICADA')
         user.SetProcessDPIAware()
         keys=Keys();panel=Panel(keys,purple=True)
         env=os.environ.copy()
@@ -183,7 +189,7 @@ class Session:
         if self.slug!='WOLF' or background_needed(self.worker):
             task=threading.Thread(target=ad.work,daemon=True);task.start()
         elif self.worker['state']!='unsupported' and self.worker['state']!='error':self.worker['state']='resources'
-        refresh=0;l=self.live;config_restored=False;child_deadline=time.monotonic()+90;wolf_probe_started=False;wolf_locale_next=0;wolf_locale_grace=0;wolf_active_pid=p.pid;wolf_f10_down=False;wolf_f10_last=0.0
+        refresh=0;l=self.live;config_restored=False;child_deadline=time.monotonic()+90;wolf_probe_started=False;wolf_probe_next=0.0;wolf_probe_count=0;wolf_locale_next=0;wolf_locale_grace=0;wolf_active_pid=p.pid;wolf_f10_down=False;wolf_f10_last=0.0
         try:
             while True:
                 win32gui.PumpWaitingMessages()
@@ -296,12 +302,18 @@ class Session:
                             else:wolf_f10_last=now
                     if r:
                         self.session['window_ready']=True
-                        if self.slug=='WOLF' and not wolf_probe_started and ad.procgame!=game and ad.wolf_probe_pairs:
-                            wolf_probe_started=True
+                        if self.slug=='WOLF' and not wolf_probe_started and wolf_probe_count<8 and time.monotonic()>=wolf_probe_next and ad.procgame!=game and ad.wolf_probe_pairs:
+                            wolf_probe_started=True;wolf_probe_count+=1;wolf_probe_next=time.monotonic()+12
                             def check_wolf_memory(pid=wolf_active_pid):
-                                from wolf_runtime import probe
-                                report=probe(pid,ad.procgame,list(ad.wolf_probe_pairs))
-                                if pid==wolf_active_pid:self.worker['native_memory_probe']=report
+                                nonlocal wolf_probe_started
+                                try:
+                                    from wolf_runtime import probe
+                                    report=probe(pid,ad.procgame,list(ad.wolf_probe_pairs))
+                                    if pid==wolf_active_pid:
+                                        self.worker['native_memory_probe']=report
+                                        self.worker['native_memory_observations']=self.worker.get('native_memory_observations',0)+1
+                                        self.worker['native_memory_target_max']=max(self.worker.get('native_memory_target_max',0),report.get('target',0))
+                                finally:wolf_probe_started=False
                             threading.Thread(target=check_wolf_memory,daemon=True).start()
                         if 121 in hot:self.detail=not self.detail;l['f10']+=1
                     if r:
@@ -318,6 +330,10 @@ class Session:
                 self.persist();time.sleep(.025)
         finally:
             keys.read(None);self.done.set();panel.hide()
+            final_window=None
+            if self.slug=='WOLF' and self.game_exited.is_set():
+                self.session['state']='finalizing';self.persist(True)
+                final_window=PreparationWindow(self)
             if task is not None:
                 if self.slug=='WOLF' and self.game_exited.is_set():
                     # Keep the session lock while verified static resources
@@ -332,7 +348,7 @@ class Session:
                 else:task.join(5)
                 if task.is_alive():self.game_exited.clear()
             l['panel_visible']=False;l['badge_visible']=False
-            self.session.update(state='exited',exit_code=str(p.poll()))
+            self.session.update(exit_code=str(p.poll()))
             if ad.activation:
                 try:
                     ad.activation.recover()
@@ -343,7 +359,10 @@ class Session:
                 self.worker.update(state='unconfirmed',reason=self.worker.get('bridge_error') or ('JAVA_SIN_RENDERIZADOR' if self.worker.get('bridge_boot') else 'JAVA_SIN_PREMAIN'))
             if ad.bridge and not l['connected'] and self.worker.get('reason','') in ('','BAKIN_ESPERANDO_CATALOGO'):self.worker['reason']=self.slug.upper()+'_SIN_PUENTE'
             if self.slug=='WOLF' and ad.procgame!=game and self.game_exited.is_set() and p.poll() is not None and (task is None or not task.is_alive()):
-                from wolf_storage import compact_assets,storage_mode
+                from wolf_storage import compact_assets,storage_mode,support_bundle
+                try:
+                    self.worker.update(support_bundle(ad,side))
+                except (OSError,ValueError,UnicodeError,RuntimeError) as e:self.worker['diagnostic_bundle_state']='unavailable_'+type(e).__name__
                 try:
                     self.worker['storage_mode']=storage_mode(side)
                     if self.worker['storage_mode']=='compact':
@@ -359,7 +378,10 @@ class Session:
                         if not active:self.worker['storage_reclaimed_bytes']=compact_assets(ad.home,ad.copy)
                         else:self.worker['storage_state']='in_use'
                 except (OSError,ValueError,UnicodeError) as e:self.worker['storage_state']='preserved_'+type(e).__name__
+            self.session['state']='exited'
             self.persist(True)
+            if final_window:final_window.close()
+
 
 def main(args):
     # WOLF-only, opt-in preview. Called from the installer with the worker
@@ -384,12 +406,12 @@ def main(args):
         if wolf and not warm:
             try:old=json.loads((side/'session.json').read_text('utf8'))
             except (OSError,ValueError):return
-            if is_owned_launch(old,sha,Path(sys.executable),nombre,psutil.Process):
+            if is_owned_launch(old,sha,Path(sys.executable),nombre,psutil.Process,include_finalizing=True):
                 focus_preparation(int(old['worker_pid']))
-                raise SessionActive()
+                if old.get('state')!='finalizing':raise SessionActive()
     lockpath=side/'sesion.lock'
     try:
-        with session_lock(lockpath,seconds=12 if wolf else 0,onretry=note):
+        with session_lock(lockpath,seconds=180 if wolf and not warm else 12 if wolf else 0,onretry=note):
             s=Session(perfil,sha)
             if wolf:
                 s.session.update(lock_retries=attempts,worker_pid=os.getpid(),worker_started=psutil.Process().create_time(),mode='warm' if warm else 'play')

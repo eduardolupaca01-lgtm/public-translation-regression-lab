@@ -504,7 +504,7 @@ LANGUAGE_IDS=frozenset({'ENG','JPN','KOR','CHS','CHT','ZH-cn','ZH-tw','EN','JA',
 
 class Slots(list):
     def __init__(self,character_message=False,center_choices=False,variable_dialogue=False):
-        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set();self.calls={};self.events={};self.native_dialogue={};self.picture_geometry={};self.audit_fields={};self.audit_limited=False;self.field_inventory={};self.field_count=0;self.inventory_limited=False;self.csv_io_refs=set();self.csv_input_refs={};self.csv_input_count=0;self.csv_input_limited=False;self.menu_groups={};self.menu_members={}
+        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set();self.calls={};self.events={};self.native_dialogue={};self.picture_geometry={};self.audit_fields={};self.audit_limited=False;self.field_inventory={};self.field_count=0;self.inventory_limited=False;self.csv_io_refs=set();self.csv_input_refs={};self.csv_input_count=0;self.csv_input_limited=False;self.menu_groups={};self.menu_members={};self.npc_scripts=set()
 def dialogue_geometry(slots):
     # Inference from original, plain direct message commands in the same
     # event. A custom renderer or control sequence is not assumed to wrap.
@@ -655,6 +655,56 @@ def database_payload(data,strict=True):
     else:body=data[11:]
     return codec,fmt,data[:11],compressed,body
 
+# Exact inspected NPC master (UDB 28, field 6). Event 240 reads
+# the field, splits its script and populates temporary CDB 20 for drawing.
+NPC_SCRIPT_PROOFS=(
+    '7e802415a1952beb89e703321d90851c889002ba59ca06df966409702ee948dc',
+    'e91ee72544b81d56febf00c9deb26bbea1702a989b146a85b7128174fc0e379f',
+)
+NPC_LINE_BREAK=re.compile(r'(\r\n|\r|\n)')
+def npc_line_visible(line):
+    # The interpreter tests the first three characters, then processes
+    # line-leading !/% and #/escape data. Never send directives to OPUS.
+    x=line.lstrip()
+    return bool(re.search(r'[A-Za-zÀ-ÿ]',x) and
+                not x.startswith(('END','///','VAL','EVT','CEL','PFD','!','%','#','@','$','<','=','/','\\','['))
+                and not any(c in line for c in ('#','%','\\','\0','\t')) and
+                not any(unicodedata.category(c)=='Cc' for c in line))
+def npc_script_parts(text):
+    # Keep the line endings between each page and command exactly; pages
+    # contain only consecutive visible text. A separator is never translated.
+    pieces=NPC_LINE_BREAK.split(text);result=[];page=''
+    for i in range(0,len(pieces),2):
+        line=pieces[i];ending=pieces[i+1] if i+1<len(pieces) else ''
+        if npc_line_visible(line):
+            if page:page+=pending
+            page+=line;pending=ending
+        else:
+            if page:result.extend(((True,page),(False,pending)));page=''
+            result.extend(((False,line),(False,ending)))
+    if page:result.extend(((True,page),(False,pending)))
+    return tuple((active,value) for active,value in result if value)
+def npc_script_shape(text):
+    # Protected directives, empty lines, separators, and page boundaries
+    # are part of structure, even inside a length-prefixed string.
+    return tuple((active,tuple(NPC_LINE_BREAK.findall(value)) if active else value) for active,value in npc_script_parts(text))
+def npc_script_value(source,lookup,codec,ascii_compat=False):
+    result=[];applied=pending=normalized=0
+    for active,value in npc_script_parts(source):
+        if not active:result.append(value);continue
+        translated=lookup(value)
+        if translated and translated!=value:
+            try:converted,n=display_encoding(translated,codec,ascii_compat)
+            except UnicodeError:converted=value;n=0
+            if (converted!=value and NPC_LINE_BREAK.findall(value)==NPC_LINE_BREAK.findall(converted)
+                and all(npc_line_visible(line) for line in NPC_LINE_BREAK.split(converted)[::2])
+                and ESCAPE.findall(value)==ESCAPE.findall(converted)):
+                result.append(converted);applied+=1;normalized+=n;continue
+        result.append(value);pending+=1
+    target=''.join(result)
+    require(npc_script_shape(source)==npc_script_shape(target),'NPC_SCRIPT_CONTROL')
+    return target,applied,pending,normalized
+
 def database(body,project,codec,fmt,review,evidence=None):
     r=Reader(body)
     schema=project.tables if isinstance(project,_BoundDatabaseSchema) else read_project(project,codec)
@@ -696,6 +746,12 @@ def database(body,project,codec,fmt,review,evidence=None):
                 if review is None:continue
                 field=fields[i]
                 role=database_role(table,field,row)
+                if (getattr(review,'npc_script_profile',False) and table_idx==28 and i==6
+                    and len(fields)==7 and unicodedata.normalize('NFKC',table)=='マップキャラ配置マスタ' and field=='テキスト'
+                    and any(active for active,_ in npc_script_parts(source))):
+                    role='dialogue';review.npc_scripts.add(start);counts['npc_script_fields']+=1
+                    if row<40:review.priority.add(start)
+
                 # Export-only labels must be explicitly scoped to their table.
                 # Generic description fields and duplicate names are not safe
                 # evidence of a presentation role without the original project.
@@ -744,7 +800,7 @@ def bind_open_database(data,export,ascii_compat=False):
 
 class Resource:
     """Offsets accepted only after full schema/EOF validation."""
-    def __init__(self,data,project=None,ascii_compat=False,character_message=False,center_choices=False,variable_dialogue=False,scene_profile=None,display_call_profile=None):
+    def __init__(self,data,project=None,ascii_compat=False,character_message=False,center_choices=False,variable_dialogue=False,scene_profile=None,display_call_profile=None,npc_script_profile=None):
         self.source=data;self.project=project;self.ascii_compat=ascii_compat;self.character_message=character_message;self.probe_pairs=[]
         self.export_schema_bound=isinstance(project,_BoundDatabaseSchema)
         self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.slots=Slots(character_message,center_choices,variable_dialogue);self.slots.opening_events=(73,72) if __import__('hashlib').sha256(data).hexdigest()=='57dabd0b7e09faa663510cf4f30e55e606f4f6da2f537a0710faacc241f3d54d' else ();self.fit_skipped=0;self.misses=collections.Counter();self.layout_applied=0
@@ -754,6 +810,9 @@ class Resource:
         self.slots.scene_profile=self.scene_profile
         self.display_call_profile=(hashlib.sha256(data).hexdigest() in DISPLAY_CALL_CORES) if display_call_profile is None else display_call_profile
         self.slots.display_call_profile=self.display_call_profile
+        self.npc_script_profile=(isinstance(project,bytes) and
+            (hashlib.sha256(data).hexdigest(),hashlib.sha256(project).hexdigest())==NPC_SCRIPT_PROOFS) if npc_script_profile is None else npc_script_profile
+        self.slots.npc_script_profile=self.npc_script_profile
 
         common=data[:6]==b'\0W\0\0OL'
         db=common and data[7:10]==b'FM\0'
@@ -792,7 +851,7 @@ class Resource:
                 for control in ESCAPE.findall(value):
                     m=re.match(r'\\(udb|cdb|sdb|cself|self|s)\[',control)
                     if m:self.references[m[1]]+=1
-    def reopen(self,data):return Resource(data,self.project,self.ascii_compat,self.character_message,self.center_choices,self.variable_dialogue,self.scene_profile,self.display_call_profile)
+    def reopen(self,data):return Resource(data,self.project,self.ascii_compat,self.character_message,self.center_choices,self.variable_dialogue,self.scene_profile,self.display_call_profile,self.npc_script_profile)
     def normalized_body(self):
         if not self.slots.layout:return self.body
         body=bytearray(self.body)
@@ -802,8 +861,10 @@ class Resource:
         if self.prefix!=other.prefix or self.counts!=other.counts or len(self.slots)!=len(other.slots):return False
         a=b=0;left=self.normalized_body();right=other.normalized_body()
         if len(self.slots.layout)!=len(other.slots.layout):return False
-        for (p,q,role,_),(i,j,kind,_) in zip(self.slots,other.slots):
+        for (p,q,role,original),(i,j,kind,current) in zip(self.slots,other.slots):
             if left[a:p]!=right[b:i] or role!=kind:return False
+            if (p in self.slots.npc_scripts)!=(i in other.slots.npc_scripts):return False
+            if p in self.slots.npc_scripts and npc_script_shape(original)!=npc_script_shape(current):return False
             a,b=q,j
         return left[a:]==right[b:]
     def structural_digest(self):
@@ -812,9 +873,11 @@ class Resource:
         for a,b,role,_ in self.slots:
             block=self.body[pos:a];h.update(struct.pack('<I',len(block)));h.update(block)
             h.update(role.encode('ascii')+b'\0');pos=b
+            if a in self.slots.npc_scripts:h.update(repr(npc_script_shape(_)).encode('utf8'))
         h.update(self.body[pos:]);return h.hexdigest()
     def build(self,lookup):
         chunks=[];pos=0;changes=[];choices=0;self.probe_pairs=[];self.fit_skipped=0;self.misses.clear();self.wrapped=0;self.fit_alternatives=0;self.picture_fit_recovered=0;self.encoding_normalized=0;self.status_rows_applied=0;self.status_rows_pending=0
+        self.npc_script_pages_applied=0;self.npc_script_pages_pending=0
         body=self.normalized_body();self.layout_applied=sum(self.body[p:p+len(v)]!=v for p,v in self.slots.layout.items())
         # Resolve each display-variable domain atomically. Comparisons and
         # assignments reuse the same exact translation; no collision, no
@@ -838,11 +901,18 @@ class Resource:
                     group_values.update({a:mapped[by_offset[a]] for a in members});self.menu_groups_applied+=1
                 else:self.menu_groups_pending+=1
         for start,end,role,src in self.slots:
+            npc_done=0
             if src.strip() in LANGUAGE_IDS:continue
             if start in self.slots.menu_members:
                 dst=group_values.get(start)
                 if not dst:self.misses['variable_choice_pending']+=1;continue
 
+            elif start in self.slots.npc_scripts:
+                # Per-page translation, with the interpreter's control lines
+                # never entering the model or the generic whole-field reflow.
+                fn=getattr(lookup,'npc_page',lambda page:lookup('dialogue',page))
+                dst,done,waiting,normal=npc_script_value(src,fn,self.codec,self.ascii_compat)
+                npc_done=done;self.npc_script_pages_pending+=done+waiting;self.encoding_normalized+=normal
             elif role=='hud':
                 terms={'Condition:':'Estado:','Affection:':'Afecto:','Interest:':'Interés:'}
                 dst=''.join(part if i%2 else re.sub(r'Condition:|Affection:|Interest:',lambda m:terms[m[0]],part) for i,part in enumerate(re.split('('+ESCAPE.pattern+')',src)))
@@ -869,9 +939,10 @@ class Resource:
             if not dst or src==dst:
                 if ESCAPE.sub('',src).strip():self.misses[role]+=1
                 continue
-            try:dst,normal=display_encoding(dst,self.codec,self.ascii_compat)
-            except UnicodeEncodeError:self.misses['encoding']+=1;continue
-            self.encoding_normalized+=normal
+            if start not in self.slots.npc_scripts:
+                try:dst,normal=display_encoding(dst,self.codec,self.ascii_compat)
+                except UnicodeEncodeError:self.misses['encoding']+=1;continue
+                self.encoding_normalized+=normal
             if ESCAPE.findall(src)!=ESCAPE.findall(dst):self.misses['control']+=1;continue
             if visible_payload(src) and not visible_payload(dst):
                 self.misses['invisible_result']+=1;continue
@@ -920,6 +991,7 @@ class Resource:
             except UnicodeEncodeError:self.misses['encoding']+=1;continue
             if not raw or b'\0' in raw or len(raw)>4095 or raw==self.body[start+4:end-1]:continue
             if raw.decode(self.codec).encode(self.codec)!=raw:continue
+            self.npc_script_pages_applied+=npc_done;self.npc_script_pages_pending-=npc_done
             changes.append((start,end,role,raw.decode(self.codec)))
             chunks.extend((body[pos:start],struct.pack('<I',len(raw)+1),raw,b'\0'))
             pos=end;choices+=int(role=='choice')
@@ -950,10 +1022,13 @@ OPENING_E_STRUCTURES={'71ab70747311e0296f8f80c9e8b97c79448e129800806c1dec15b927f
 # Private inspection proved these resource identities and opening event ranges.
 # Only hashes/indices are stored here, not the text or assets of any game.
 OPENING_COMMON_RANGES={
+    DISPLAY_CALL_LOCALE_CORES['R18_BasicData_EN']:{985:37},
+    DISPLAY_CALL_LOCALE_CORES['BasicData_EN']:{985:37},
     'e2e3555287bfe9f27eda39997e9f2bd577df5eea132d159febfd080387b23c30':{101:48,198:37},
     '924f2ea8be7faafe5b096e68d6cbc2e6a0ae977ae54d74b0548d817bae3bd173':{267:2,431:24,464:8},
 }
 OPENING_MAP_RANGES={
+    '0e12b3d4bf65ab911df7bc47e4096644d3035bc27100daa9e844bcf90de944de':(0,81),
     'ed36afca7093fcb15c10e12f6a4f1771b547fa12118be00a82aeca074e4cec6e':(0,61),
     '955333008169d3ba25d454440ce1301455a94955f192aa36fde550b0878e781b':(219,239),
 }

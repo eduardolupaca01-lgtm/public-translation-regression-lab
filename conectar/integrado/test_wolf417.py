@@ -231,6 +231,16 @@ def packed_locale_c3_ca_tests(d):
         if p.name not in ('BasicData_EN.wolf','MapData.wolf'):assert (private/'Data'/p.name).read_bytes()==contents
     assert (private/'Game.ini').read_bytes()==cfg and (root/'Game.ini').read_bytes()==cfg
     assert (private/'Data/BasicData_EN/CommonEvent.dat').read_bytes()==event
+    target=private/'Data'/folder/'CommonEvent.dat'
+    doc=Resource(event)
+    localized,n,_=doc.build(lambda role,t:'Abre la puerta.' if (role,t)==('dialogue','Please open the door.') else None)
+    assert n==1 and localized!=event
+    target.write_bytes(localized)
+    apply_export(root,private,exported,folder)
+    assert target.read_bytes()==localized
+    target.write_bytes(localized[:-1]+b'\xff')
+    apply_export(root,private,exported,folder)
+    assert target.read_bytes()==event
     broken=exported/'Data'/folder/'DataBase.dat';broken.write_bytes(raw[:-1]+b'\xff')
     try:verify(exported/'Data',{},folder);raise AssertionError('accepted broken locale DB')
     except ValueError:pass
@@ -1018,6 +1028,63 @@ def regression_v13(d):
         assert all(t in doc.reopen(out).body for t in (name,b'Keep speaker',b'Keep command',b'Keep identifier'))
     print('WOLF_V13_VERIFIED_SHARED_MAP_DISPLAY_CALLS_OK',flush=True)
 
+def regression_v14(d):
+    import hashlib,types,re
+    import wolf_text as wt
+    from wolf_storage import support_bundle
+    from wolf_launch import is_owned_launch
+    from unittest.mock import patch
+    # 29 typed tables; only the inspected master table and field can
+    # activate the NPC script profile. Entire unrelated cells stay exact.
+    schema=[];binary=[]
+    for i in range(29):
+        names=['Internal'] if i!=28 else ['Scenario','Map','Actor','X','Y','Dir','テキスト']
+        table='Unused' if i!=28 else 'ﾏｯﾌﾟｷｬﾗ配置ﾏｽﾀ'
+        schema.append(st(table.encode('utf8'))+u(len(names))+b''.join(st(n.encode('utf8')) for n in names)+u(0)+st(b'')+u(0)*5)
+        ids=[2000] if i!=28 else [1000,1001,1002,1003,1004,1005,2000]
+        row=st(b'Immutable') if i!=28 else b''.join(u(j+10) for j in range(6))+st(b'Check the door.\r\nPFD\nOpen the menu.\r\nVAL 1:2\nKeep going.\nEND')
+        binary.append(u(0xfffffffe)+u(0)+u(len(ids))+b''.join(u(n) for n in ids)+u(1)+row)
+    project=u(29)+b''.join(schema)
+    raw=b'\0W\0\0OLUFM\0\xc2'+u(29)+b''.join(binary)+b'\xc2'
+    assert not Resource(raw,project).slots
+    with patch.object(wt,'NPC_SCRIPT_PROOFS',(hashlib.sha256(raw).hexdigest(),hashlib.sha256(project).hexdigest())):
+        doc=Resource(raw,project)
+        assert doc.counts['npc_script_fields']==1 and len(doc.slots)==1
+        source=doc.slots[0][3]
+        assert [v for a,v in wt.npc_script_parts(source) if a]==['Check the door.','Open the menu.','Keep going.']
+        translations={'Check the door.':'Mira la puerta.','Open the menu.':'Abre el menu.','Keep going.':'Sigue adelante.'}
+        out,n,c=doc.build(lambda role,text:translations.get(text,text))
+        assert (n,c)==(1,0) and doc.npc_script_pages_applied==3 and not doc.npc_script_pages_pending
+        reread=doc.reopen(out);assert doc.same_structure(reread)
+        assert wt.npc_script_shape(source)==wt.npc_script_shape(reread.slots[0][3])
+        assert all(v in reread.body for v in (b'PFD',b'VAL 1:2',b'END',b'Immutable'))
+        for value in ('PFD','VAL 55:0','%Next','!New','#unsafe','New\nline','END not text'):
+            wrong,nn,cc=doc.build(lambda role,text:value)
+            assert wrong==raw and (nn,cc)==(0,0),value
+        a,b,role,text=reread.slots[0]
+        changed=text.replace('PFD','END',1).encode()
+        tampered=reread.prefix+reread.body[:a]+st(changed)+reread.body[b:]
+        assert not doc.same_structure(doc.reopen(tampered))
+        # Local report is useful without shipping the game or its images.
+        root=Path(d)/'support-v14';copy=root/'juego';side=root/'side'
+        target=copy/'Data/BasicData/DataBase.dat';target.parent.mkdir(parents=True);side.mkdir()
+        target.write_bytes(out);(copy/'Data'/'Secret.png').write_bytes(b'media')
+        (copy/'Game.exe').write_bytes(b'not executable')
+        (copy/'Data'/'save.sav').write_bytes(b'save')
+        result=support_bundle(types.SimpleNamespace(copy=copy,docs={target:doc},wolf_content_id='0'*64),side)
+        assert result['diagnostic_bundle_state']=='complete' and result['diagnostic_bundle_resources']==1
+        with zipfile.ZipFile(side/'wolf-diagnostico.zip') as z:
+            assert set(z.namelist())=={'original/Data/BasicData/DataBase.dat','privado/Data/BasicData/DataBase.dat','original/Data/BasicData/DataBase.project','manifest.json'}
+            assert z.read('original/Data/BasicData/DataBase.dat')==raw and z.read('privado/Data/BasicData/DataBase.dat')==out
+    # Same ownership test, but finalizing workers are distinct from running
+    # games; caller may queue behind their mutex, not silently return.
+    exe=Path(d)/'worker.exe';sha='1'*64
+    proc=types.SimpleNamespace(is_running=lambda:True,create_time=lambda:100.0,exe=lambda:str(exe),cmdline=lambda:['worker','Game.exe',sha,'WOLF RPG'])
+    record=dict(game_sha=sha[:12],mode='play',state='finalizing',worker_pid=123,worker_started=100.0)
+    assert not is_owned_launch(record,sha,exe,'Game.exe',lambda _:proc)
+    assert is_owned_launch(record,sha,exe,'Game.exe',lambda _:proc,include_finalizing=True)
+    print('WOLF_V14_NPC_PAGE_CONTROL_AND_SUPPORT_BUNDLE_OK',flush=True)
+
 def run():
     with tempfile.TemporaryDirectory() as d:
         # Match lectura.py: its executable directory is already resolved.
@@ -1132,7 +1199,7 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);packed_locale_c3_ca_tests(d);active_locale_page_queue_tests(d);native_route_display_regressions(d);dual_native_locale_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);regression_v11(d);regression_v12(d);regression_v13(d);translation_list_tests(d);translatorpp_tests(d);bound_native_database_tests(d);display_numeric_page_tests(d);native_basic_locale_tests(d);native_basic_scoped_export_tests(d);native_csv_contract_tests(d);evtext_family_tests(d);evtext_page_priority_tests(d);evtext_auto_priority_tests(d);native_bare_e_menu_tests(d);native_startup_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
+        packed_tests(d);packed_locale_c3_ca_tests(d);active_locale_page_queue_tests(d);native_route_display_regressions(d);dual_native_locale_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);regression_v11(d);regression_v12(d);regression_v13(d);regression_v14(d);translation_list_tests(d);translatorpp_tests(d);bound_native_database_tests(d);display_numeric_page_tests(d);native_basic_locale_tests(d);native_basic_scoped_export_tests(d);native_csv_contract_tests(d);evtext_family_tests(d);evtext_page_priority_tests(d);evtext_auto_priority_tests(d);native_bare_e_menu_tests(d);native_startup_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
     print('WOLF432_DETECTION_BUDGET_STORAGE_COVERAGE_OK')
 def regression434(d):
     from wolf_bank import english_residual

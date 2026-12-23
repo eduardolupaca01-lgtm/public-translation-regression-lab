@@ -56,12 +56,12 @@ def background_needed(worker):
     if worker.get('state') in ('unsupported','error'):return False
     return bool(worker.get('prelaunch_pending',0)>0 or worker.get('fit_retry_pending',0)>0 or worker.get('export_pending_scan',False))
 
-def is_owned_launch(record,game_sha,worker_exe,game_name,lookup):
+def is_owned_launch(record,game_sha,worker_exe,game_name,lookup,include_finalizing=False):
     """Exclude stale/mismatched PID, warm preparation, or unrelated worker."""
     from pathlib import Path
     try:
         if (record.get('game_sha')!=game_sha[:12] or record.get('mode')!='play'
-            or record.get('state') not in ('starting','preparing','running')):return False
+            or record.get('state') not in (('starting','preparing','running','finalizing') if include_finalizing else ('starting','preparing','running'))):return False
         proc=lookup(int(record['worker_pid']))
         if not proc.is_running() or abs(proc.create_time()-float(record['worker_started']))>1.5:return False
         if Path(proc.exe()).resolve()!=Path(worker_exe).resolve():return False

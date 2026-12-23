@@ -2,7 +2,7 @@
 import base64,hashlib,json,os,re,shutil,stat,tempfile,time,threading,sqlite3,subprocess
 from pathlib import Path
 from collections import deque,defaultdict,Counter
-from wolf_text import Resource, translation_role, DISPLAY_CALL_LOCALE_CORES, verified_display_call_map
+from wolf_text import Resource, translation_role, DISPLAY_CALL_LOCALE_CORES, verified_display_call_map, npc_script_parts
 from wolf_bank import WolfBank, ACTOR, AT_ACTOR, COLON_ACTOR, actor_name_is_generic
 from wolf_memory import content_identity
 from wolf_archive import archives, obtain, apply_export, install_catalogs, alternate_dx8, packed_english_locale, same_export_maps
@@ -17,6 +17,15 @@ from bakin_inicio import Activation, recognize, runtime_manifest
 from bakin_espacio import cleanup
 from java_probe import inspect_game,manifest as java_manifest,catalog as java_catalog,TYPING,TEXTRA
 from java_text import JavaBank,JAVA_UI,MARKUP
+# These exact content fingerprints exhibited untranslated preloaded text in
+# actual user sessions. Auto now waits for all indexed text before launching;
+# explicit fast/cached/30s settings and the preparation window remain usable.
+FULL_PREPARATION_CONTENT=frozenset((
+    'c4379b8156c53d08148cccc952f3c6484101997751e830b296bae246d9596c5a',
+    '64ee8cd9a94c6be73ca3d0c5851c4a1408b83acf1f9e050bf677fcca8a5c42b0',
+    '94c10ec07168a4bfdcdf2f4b21c8344aea395322dc2cfd4cdcdb8e8964425bce',
+    '843ce7fb4c980779664c51cb51ccc37b624375ba5d84ccd90616ce52e6544fc5',
+))
 def safe(path):
     s=path.lstat()
     return not (stat.S_ISLNK(s.st_mode) or getattr(s,'st_file_attributes',0)&stat.FILE_ATTRIBUTE_REPARSE_POINT)
@@ -372,7 +381,7 @@ class Adapter:
                         if candidate.is_file() and safe(candidate) and candidate.resolve().is_relative_to(root.resolve()) and candidate.stat().st_size<=32<<20:
                             map_call_cores[folder]=digest(candidate)
                     except (OSError,ValueError):pass
-            self.worker.update(map_display_call_resources=0,map_display_call_slots=0)
+            self.worker.update(map_display_call_resources=0,map_display_call_slots=0,npc_script_fields=0,npc_script_pages=0)
             cores={root/'Data'/folder:{name:('not_parsed' if (root/'Data'/folder/name).is_file() else 'absent') for name in NATIVE_CORE} for folder,root in locales.items()}
             for folder,root in locales.items():
                 if folder==basic_folder:continue
@@ -465,6 +474,8 @@ class Adapter:
                         if map_call_profile:
                             self.worker['map_display_call_resources']+=1
                             self.worker['map_display_call_slots']+=doc.counts['display_call_dialogue']
+                    self.worker['npc_script_fields']+=doc.counts['npc_script_fields']
+                    self.worker['npc_script_pages']+=sum(sum(active for active,_ in npc_script_parts(text)) for start,_,_,text in doc.slots if start in getattr(doc.slots,'npc_scripts',()))
                     self.worker['variable_dialogues']=self.worker.get('variable_dialogues',0)+doc.counts['variable_dialogue']
                     self.worker['notification_dialogues']=self.worker.get('notification_dialogues',0)+doc.counts['notification_dialogue']
                     self.worker['variable_choices']=self.worker.get('variable_choices',0)+doc.counts['variable_choice']
@@ -513,6 +524,7 @@ class Adapter:
         if not self.wolf_running:self.wolf_probe_pairs=[]
         # Native large-event games need complete dialogue assemblies rather
         # than all alternate fragmentations mixed into the opening queue.
+        auto_requested=self.slug=='WOLF' and self.wolf_policy=='auto'
         page_mode=(self.slug=='WOLF' and any(p.name.casefold()=='commonevent.dat' and len(d.slots)>=2000 for p,d in self.docs.items())
                    and not any(isinstance(d,ExternalCatalog) for d in self.docs.values()))
         page_primary=set();page_groups={}
@@ -522,7 +534,15 @@ class Adapter:
             for start,_,role,text in doc.slots:
                 from wolf_text import status_panel_rows
                 status=status_panel_rows(text) if self.slug=='WOLF' and role=='picture' else None
-                if status:keys=list(dict.fromkeys(k for _,label,_,_ in status for k in self.bank.segments('choice',label)))
+                script_primary=None
+                if self.slug=='WOLF' and start in getattr(doc.slots,'npc_scripts',()):
+                    keys=[];script_primary=[]
+                    for active,page in npc_script_parts(text):
+                        if not active:continue
+                        keys.extend(self.bank.segments('dialogue',page,preserve_breaks=True))
+                        script_primary.extend(self.bank.last_primary_keys)
+                    keys=list(dict.fromkeys(keys));script_primary=list(dict.fromkeys(script_primary))
+                elif status:keys=list(dict.fromkeys(k for _,label,_,_ in status for k in self.bank.segments('choice',label)))
                 elif self.slug=='WOLF' and getattr(doc,'kind',None)=='event_csv':
                     keys=self.bank.segments(translation_role(role,text),text,preserve_breaks=True)
                 else:keys=[] if role=='hud' else self.bank.segments(translation_role(role,text) if self.slug=='WOLF' else role,text)
@@ -530,7 +550,7 @@ class Adapter:
                 if self.slug=='WOLF':slot_keys[start]=keys
                 primary=keys
                 if page_mode and keys:
-                    primary=[k for k in getattr(self.bank,'last_primary_keys',()) if k in keys] or keys
+                    primary=[k for k in (script_primary if script_primary is not None else getattr(self.bank,'last_primary_keys',())) if k in keys] or keys
                     page_primary.update(primary)
                     group=(target,getattr(doc.slots,'events',{}).get(start,-1))
                     page_groups.setdefault(group,{}).update((k,None) for k in primary)
@@ -575,6 +595,10 @@ class Adapter:
             self.pending.extend(dict.fromkeys((*openers,*list(completions)[:128],*scene_heads,*heads,*static_keys,*labels,*completions,*ordered)))
             if self.slug=='WOLF':self.worker['page_queue_enabled']=False;self.wolf_page_primary=set()
         if self.slug=='WOLF':
+            reviewed_full=bool(auto_requested and getattr(self,'native_warm_launch',False) and
+                               self.wolf_content_id in FULL_PREPARATION_CONTENT and self.pending)
+            self.worker['reviewed_full_preparation']=reviewed_full
+            if reviewed_full:self.wolf_policy='full'
             self.wolf_opening=opening_all
             self.wolf_repair=list(completions);self.wolf_static_keys=list(static_keys);self.wolf_keys=all_keys;self.wolf_all_static=all_static
             self.wolf_start_priority=dict.fromkeys(k for k in (*opening_all,*list(completions)[:128],*list(scene_heads)[:96],*list(heads)[:48]) if not page_mode or k in page_primary)
@@ -630,6 +654,10 @@ class Adapter:
                                     'choices':sum(self.ready.get(p,(0,0))[1] for p in docs)}
         self.worker['native_locale_results']=locale_results
         csv_docs=[p for p,d in self.docs.items() if getattr(d,'kind',None)=='event_csv']
+        scripts=[(p,d) for p,d in self.docs.items() if getattr(d.slots,'npc_scripts',())]
+        self.worker.update(npc_script_pages_applied=sum(getattr(d,'npc_script_pages_applied',0) for p,d in scripts if p in self.wolf_disk_verified),
+                           npc_script_pages_pending=sum(getattr(d,'npc_script_pages_pending',0) for p,d in scripts if p in self.wolf_disk_verified),
+                           npc_script_disk_verified=sum(p in self.wolf_disk_verified for p,d in scripts))
         if csv_docs:self.worker.update(event_csv_applied=sum(self.ready.get(p,(0,0))[0] for p in csv_docs),event_csv_disk_verified=sum(p in self.wolf_disk_verified for p in csv_docs),event_csv_runtime_verified=False)
         limited_resources=sum(bool(r['inventory_limited']) for r in resources)
         self.worker.update(field_inventory=dict(inventory),inventory_limited_resources=limited_resources,
@@ -670,6 +698,7 @@ class Adapter:
                     skipped_resources=self.worker.get('skipped',0),skip_reasons=self.worker.get('skip_reasons',{}),native_core_files=self.worker.get('native_core_files',{}),native_core_validation=self.worker.get('native_core_validation','unverified'),native_csv_state=self.worker.get('native_csv_state','absent'),native_csv_runtime_verified=False,native_basic_mode=self.worker.get('native_basic_mode','default'),metadata_inventory=self.worker.get('metadata_inventory',{}),coverage_status=self.worker['coverage_status'],coverage_signals=pending_signals,disk_verified_resources=self.worker.get('disk_verified_resources',0))
         report['event_csv']={k:self.worker.get('event_csv_'+k,False if k=='runtime_verified' else 'absent' if k=='state' else 0) for k in ('state','files','slots','applied','disk_verified','runtime_verified')}
         report['notification_dialogues']=self.worker.get('notification_dialogues',0)
+        report['npc_scripts']={k:self.worker.get('npc_script_'+k,0) for k in ('fields','pages','pages_applied','pages_pending','disk_verified')}
         try:atom(self.side/'wolf-coverage-v1.json',json.dumps(report,ensure_ascii=True,separators=(',',':')).encode())
         except (OSError,ValueError):self.worker['coverage_report']='unavailable'
 
@@ -717,14 +746,15 @@ class Adapter:
             doc=self.docs[target]
             try:
                 partial=0;incomplete=0;lookup_reasons=defaultdict(int)
-                def lookup(role,text):
+                def lookup(role,text,*,preserve_breaks=False):
                     nonlocal partial,incomplete
-                    result=(self.bank.lookup(role,text,preserve_breaks=True) if self.slug=='WOLF' and getattr(doc,'kind',None)=='event_csv' else self.bank.lookup(role,text))
+                    result=(self.bank.lookup(role,text,preserve_breaks=True) if self.slug=='WOLF' and (preserve_breaks or getattr(doc,'kind',None)=='event_csv') else self.bank.lookup(role,text))
                     if result==text:lookup_reasons[getattr(self.bank,'last_lookup_reason','unclassified')]+=1
                     if (role,text) in getattr(self.bank,'partial_pairs',()):partial+=1
                     if (role,text) in getattr(self.bank,'incomplete_pairs',()):incomplete+=1
                     return result
                 if self.slug=='WOLF':
+                    lookup.npc_page=lambda text:lookup('dialogue',text,preserve_breaks=True)
                     lookup.needs_translation=getattr(self.bank,'needs_translation',None)
                     lookup.fit_alternative=getattr(self.bank,'fit_alternative',None)
                 raw,count,options=doc.build(lookup if self.slug=='WOLF' else self.bank.lookup)
@@ -931,6 +961,7 @@ class Adapter:
                 self.worker['pending']=len(self.pending)
                 mode=startup_mode(self.wolf_policy,len(self.pending),self.worker.get('variable_dialogues',0),self.worker.get('startup_pending',0),self.worker.get('static_pending',0)) if warm else self.worker.get('startup_policy','cached')
                 self.wolf_full=mode=='full';self.worker['startup_policy']=mode
+                self.worker['preparation_complete']=False
                 self.s.persist(True)
             until=time.monotonic()+preparation_budget(mode if self.slug=='WOLF' else '',startup,warm,self.slug=='WOLF');refresh=time.monotonic()+2
             fit_budget=48 if startup else 96;iteration=0
@@ -1033,7 +1064,7 @@ class Adapter:
                 self.wolf_resume_fit=dict(self.bank.fit_requests)
                 self.worker['fit_retry_pending']=len(self.wolf_resume_fit)
                 self.coverage(True)
-                self.worker.update(prelaunch_applied=self.live['resource_replacements'],prelaunch_pending=len(self.pending),prelaunch_rejected=len(self.bank.rejected),opening_pending=sum(not self.bank.prior(*k) for k in self.wolf_opening))
+                self.worker.update(prelaunch_applied=self.live['resource_replacements'],prelaunch_pending=len(self.pending),prelaunch_rejected=len(self.bank.rejected),opening_pending=sum(not self.bank.prior(*k) for k in self.wolf_opening),preparation_complete=not self.pending and not self.worker.get('unresolved_keys',0))
                 if startup:
                     # Only exact values verified by read-back on disk.
                     # Prioritize opening resources and distribute samples.
