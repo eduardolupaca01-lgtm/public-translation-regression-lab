@@ -195,7 +195,57 @@ jobs:
               $body=if($class -eq 'Edit') {[WolfLab]::ReadText($ch)} else {[WolfLab]::Title($ch)}
               Write-Output ("WOLF_LAB_IMPORT_CONTROL {0}|{1}|{2}|{3}" -f [WolfLab]::GetDlgCtrlID($ch),$class,[WolfLab]::IsWindowEnabled($ch),$body)
             }
-            Write-Output 'WOLF_LAB_IMPORT_PANEL_ONLY; import not executed'
+            function Click-Lab($parent,$id) {
+              $button=[WolfLab]::GetDlgItem($parent,$id)
+              if($button -eq [IntPtr]::Zero -or -not [WolfLab]::IsWindowEnabled($button)) { throw "Disabled or absent control $id" }
+              [void][WolfLab]::PostMessage($button,0xf5,[IntPtr]::Zero,[IntPtr]::Zero)
+              Start-Sleep -Milliseconds 400
+            }
+            function Set-LabText($parent,$id,$value) {
+              $edit=[WolfLab]::GetDlgItem($parent,$id)
+              if([WolfLab]::Class($edit) -ne 'Edit' -or -not [WolfLab]::IsWindowEnabled($edit)) { throw "Edit control unavailable $id" }
+              [void][WolfLab]::SendMessage($edit,0xC,[IntPtr]::Zero,[string]$value)
+              if([WolfLab]::ReadText($edit) -ne [string]$value) { throw 'Edit text mismatch' }
+            }
+            # Save one genuine UDB import command from the editor, using a
+            # unique neutral path and one record. No game/user files involved.
+            $neutralPath='Data/IaWolfLabIn.csv'
+            Set-LabText $panel 1641 $neutralPath
+            Set-LabText $panel 1640 '1'
+            Click-Lab $panel 1068
+            $eventList=[WolfLab]::GetDlgItem($cw,1006)
+            $length=[WolfLab]::SendMessage($eventList,0x18b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32()
+            Write-Output "WOLF_LAB_EVENT_COMMAND_COUNT $length"
+            $found=$false
+            for($i=0;$i -lt $length;$i++){
+              $item=[WolfLab]::ListText($eventList,$i)
+              Write-Output "WOLF_LAB_EVENT_COMMAND $i|$item"
+              if($item -match 'IaWolfLabIn\.csv'){$found=$true}
+            }
+            if(-not $found){throw 'CSV input command not inserted'}
+            $dbFile=Join-Path $exe.DirectoryName 'Data\BasicData\CommonEvent.dat'
+            if(-not (Test-Path $dbFile)){throw 'Official sample CommonEvent.dat missing'}
+            $before=(Get-FileHash $dbFile).Hash
+            Click-Lab $cw 1
+            Start-Sleep -Seconds 1
+            $after=(Get-FileHash $dbFile).Hash
+            Write-Output "WOLF_LAB_COMMON_EVENT_CHANGED $($before -ne $after)"
+            $bytes=[IO.File]::ReadAllBytes($dbFile)
+            $needle=[Text.Encoding]::ASCII.GetBytes($neutralPath)
+            $positions=@()
+            for($i=27;$i -lt ($bytes.Length-$needle.Length);$i++){
+              if($bytes[$i] -ne $needle[0]){continue}
+              $ok=$true
+              for($j=1;$j -lt $needle.Length;$j++){if($bytes[$i+$j] -ne $needle[$j]){$ok=$false;break}}
+              if($ok){$positions+=$i}
+            }
+            if($positions.Count -ne 1){throw "Expected one neutral filename in native resource, found $($positions.Count)"}
+            $pos=$positions[0];$start=$pos-31
+            if($start -lt 0 -or $bytes[$start] -ne 6 -or [BitConverter]::ToUInt32($bytes,$start+1) -ne 251 -or $bytes[$start+26] -ne 4 -or [BitConverter]::ToUInt32($bytes,$start+27) -ne ($needle.Length+1)) { throw 'Command layout mismatch; no operands inferred' }
+            $values=@()
+            for($j=0;$j -lt 5;$j++){$values += [BitConverter]::ToUInt32($bytes,$start+5+4*$j)}
+            Write-Output ("WOLF_LAB_CSV_IMPORT_OPERANDS "+($values -join ','))
+            Write-Output 'WOLF_LAB_EDITOR_INSERTION_VERIFIED; runtime is not tested'
           } finally {
             if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
           }
