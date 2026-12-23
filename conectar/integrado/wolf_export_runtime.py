@@ -18,14 +18,25 @@ from wolf_translation_list import safe_value
 REVISION = "export-v1"
 
 
-def export_location(home):
+def export_location(home, basic_folder="BasicData"):
+    """A locale's export must be explicitly scoped to that native folder.
+    Root dumps belong to the default locale, never to an alternate one.
+    """
     home = Path(home)
     if not ordinary(home) or not home.is_dir():
         return None, "absent"
-    directories = (home/"dump", home/"DataTL"/"dump")
+    if not isinstance(basic_folder, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,63}", basic_folder):
+        return None, "invalid_locale"
+    if basic_folder.casefold() == "basicdata":
+        directories = (home/"dump", home/"DataTL"/"dump")
+    else:
+        directories = (home/"DataTL"/basic_folder/"dump",
+                       home/"Data"/basic_folder/"dump")
     found = []
     for folder in directories:
-        if not ordinary(folder.parent) or not ordinary(folder) or not folder.is_dir():
+        # Reject symlink/reparse traversal through any intermediate directory.
+        chain = [folder, *[p for p in folder.parents if p != home and p.is_relative_to(home)]]
+        if not all(ordinary(p) and p.is_dir() for p in chain):
             continue
         if not folder.resolve().is_relative_to(home.resolve()):
             continue
@@ -68,7 +79,7 @@ def open_native_database(data, project, path, home, ascii_compat=False):
                 pass
             else:
                 raise original
-        folder,state=export_location(home)
+        folder,state=export_location(home,path.parent.name)
         if state!="detected":raise original
         directory=folder/"db"
         candidate=directory/path.with_suffix(".json").name
@@ -84,15 +95,14 @@ def open_native_database(data, project, path, home, ascii_compat=False):
 
 
 class ExportPrefetch:
-    def __init__(self, home, worker):
+    def __init__(self, home, worker, basic_folder="BasicData"):
         self.worker = worker
-        self.folder, state = export_location(home)
+        self.folder, state = export_location(home,basic_folder)
         self.keys = set()
         self.next_report = 0
         self.worker.update(export_revision=REVISION, export_state=state,
                            export_native_verified=False)
-        if self.folder:
-            self.worker["export_pending_scan"] = True
+        self.worker["export_pending_scan"] = bool(self.folder)
 
     def load(self, bank, docs, pending, cancelled=lambda: False):
         if not self.folder or self.worker.get("export_state") != "detected":
@@ -174,6 +184,12 @@ class WolfExportAdapter(Adapter):
             raise ValueError("WOLF_EXPORT_PROFILE")
         super().__init__(s, game, side, sha, exchange)
         self.open_export = ExportPrefetch(self.home, self.worker)
+
+    def prepare(self):
+        super().prepare()
+        folder=getattr(self,"wolf_basic_folder","BasicData")
+        if folder!="BasicData":
+            self.open_export=ExportPrefetch(self.home,self.worker,folder)
 
     def index(self):
         super().index()

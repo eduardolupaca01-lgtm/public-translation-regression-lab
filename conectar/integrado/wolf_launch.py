@@ -119,40 +119,63 @@ def native_basic_folder(home):
     return value
 
 
-def verify_native_basic(home, folder):
-    """Validate a complete existing loose localization before choosing it.
-    No decoding of unknown native formats. Game.dat and TileSetData.dat
-    merely have to be present; their runtime validity is not asserted.
+def verify_native_basic(home, folder, private=None):
+    """Validate a complete existing loose locale; never create native data
+    from a dump. A missing/unreadable project is acceptable only when an
+    open native DB exactly matches the export scoped to that same locale.
+    Reopen existing private DBs using the original proven schema, not by
+    requiring their translated display values to match the original dump.
+    Game.dat and TileSetData.dat are presence/integrity checks only.
     """
     from pathlib import Path
     from wolf_memory import ordinary
     from wolf_text import Resource
+    from wolf_export_runtime import open_native_database
     root = Path(home)
-    data = root / "Data"
-    basic = data / folder
-    if not all(ordinary(x) and x.is_dir() for x in (root, data, basic)):
-        raise ValueError("WOLF_BASIC_FALTA")
-    if any((data / (folder + ext)).exists() or (data / (folder + ext)).is_symlink()
-           for ext in (".wolf", ".data")):
-        raise ValueError("WOLF_BASIC_PAQUETE_AMBIGUO")
-    for name in (*NATIVE_CORE, "Game.dat", "TileSetData.dat"):
-        path = basic / name
-        if not ordinary(path) or not path.is_file() or not 0 < path.stat().st_size <= 32 << 20:
+    def locate(base):
+        data = base / "Data"
+        basic = data / folder
+        if not all(ordinary(x) and x.is_dir() for x in (base, data, basic)):
+            raise ValueError("WOLF_BASIC_FALTA")
+        if any((data / (folder + ext)).exists() or (data / (folder + ext)).is_symlink()
+               for ext in (".wolf", ".data")):
+            raise ValueError("WOLF_BASIC_PAQUETE_AMBIGUO")
+        return basic
+    def bounded(path, limit, optional=False):
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            if optional:
+                return None
             raise ValueError("WOLF_BASIC_INCOMPLETA")
+        if not ordinary(path) or not path.is_file() or not (0 if optional else 1) <= path.stat().st_size <= limit:
+            raise ValueError("WOLF_BASIC_ESQUEMA" if optional else "WOLF_BASIC_INCOMPLETA")
+        raw=path.read_bytes()
+        if not (0 if optional else 1)<=len(raw)<=limit:
+            raise ValueError("WOLF_BASIC_INCOMPLETA")
+        return raw
+    basic=locate(root)
+    existing=locate(Path(private)) if private is not None else None
+    for name in (*NATIVE_CORE, "Game.dat", "TileSetData.dat"):
+        path=basic/name
+        raw=bounded(path,32<<20)
+        current=bounded(existing/name,32<<20) if existing else None
         if name not in NATIVE_CORE:
+            if current is not None and current!=raw:
+                raise ValueError("WOLF_BASIC_COPIA_DISTINTA")
             continue
-        raw = path.read_bytes()
-        if name == "CommonEvent.dat":
-            if raw[:6] != b"\0W\0\0OL" or raw[7:10] != b"FC\0":
+        if name=="CommonEvent.dat":
+            if raw[:6]!=b"\0W\0\0OL" or raw[7:10]!=b"FC\0":
                 raise ValueError("WOLF_BASIC_ESTRUCTURA")
-            Resource(raw)
+            doc=Resource(raw)
         else:
-            schema = path.with_suffix(".project")
-            # For alternate locales require their own native project; do not
-            # accidentally reuse a dump belonging to another locale.
-            if not ordinary(schema) or not schema.is_file() or not 0 < schema.stat().st_size <= 16 << 20:
-                raise ValueError("WOLF_BASIC_ESQUEMA")
-            if raw[:6] != b"\0W\0\0OL" or raw[7:10] != b"FM\0":
-                raise ValueError("WOLF_BASIC_ESTRUCTURA")
-            Resource(raw, schema.read_bytes())
+            project=bounded(path.with_suffix(".project"),16<<20,optional=True)
+            if current is not None and bounded((existing/name).with_suffix(".project"),16<<20,optional=True)!=project:
+                raise ValueError("WOLF_BASIC_COPIA_DISTINTA")
+            # Exact source/row/column/value proof is performed before accepting
+            # the fallback. An unknown native header remains unsupported.
+            doc=open_native_database(raw,project,path,root)
+        if current is not None and current!=raw:
+            if not doc.same_structure(doc.reopen(current)):
+                raise ValueError("WOLF_BASIC_COPIA_DISTINTA")
     return basic

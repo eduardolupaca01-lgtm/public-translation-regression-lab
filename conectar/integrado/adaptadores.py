@@ -151,8 +151,7 @@ class Adapter:
                 self.wolf_basic_folder=native_basic_folder(launch_root)
                 if self.wolf_basic_folder!='BasicData':
                     if archives(self.home) or alternate_dx8(self.home):raise ValueError('WOLF_BASIC_PAQUETE_NO_VERIFICADO')
-                    verify_native_basic(self.home,self.wolf_basic_folder)
-                    if launch_root!=self.home:verify_native_basic(launch_root,self.wolf_basic_folder)
+                    verify_native_basic(self.home,self.wolf_basic_folder,private=launch_root if launch_root!=self.home else None)
                 self.worker['native_basic_mode']='default' if self.wolf_basic_folder=='BasicData' else 'game_selected_loose'
             except (ValueError,OSError,IndexError,RecursionError) as exc:
                 reason=str(exc) if isinstance(exc,ValueError) and str(exc).startswith('WOLF_BASIC_') else 'WOLF_BASIC_ESTRUCTURA'
@@ -322,6 +321,7 @@ class Adapter:
             basic=source/'Data'/basic_folder
             core={name:('not_parsed' if (basic/name).is_file() else 'absent') for name in NATIVE_CORE}
             self.worker['native_core_files']=core
+            self.worker['database_export_bound']=0
         else:
             paths=[(source,p,None) for p in candidates(source,self.slug)]
         if self.slug=='WOLF':
@@ -406,6 +406,8 @@ class Adapter:
                     if path.parent==basic and path.name in core:core[path.name]='unsupported'
         if self.slug=='WOLF':
             self.worker['native_core_unparsed']=sum(v in ('not_parsed','unsupported') for v in core.values())
+            self.worker['native_core_validation']='all_parsed' if all(v=='parsed' for v in core.values()) else 'incomplete'
+            # Parsing is not proof of on-screen presentation. Keep that gate separate.
             from wolf_text import opening_priority
             self.worker['opening_resources']=opening_priority(self.docs)
         ordered={};all_keys=set();all_static=set()
@@ -522,7 +524,7 @@ class Adapter:
                     display_references=dict(refs),resources=resources,presentation_verified=False,resources_audited=len(resources),resources_without_verified_slots=len(getattr(self,'wolf_audit_only',{})),
                     field_inventory=dict(inventory),inventory_scope='parsed command string arguments and database row string fields; excludes metadata, catalogs, images, runtime-generated text and unparsed resources',
                     inventory_limited_resources=limited_resources,parsed_resource_gap=self.worker['parsed_resource_gap'],
-                    skipped_resources=self.worker.get('skipped',0),skip_reasons=self.worker.get('skip_reasons',{}),native_core_files=self.worker.get('native_core_files',{}),native_basic_mode=self.worker.get('native_basic_mode','default'),metadata_inventory=self.worker.get('metadata_inventory',{}),coverage_status=self.worker['coverage_status'],coverage_signals=pending_signals,disk_verified_resources=self.worker.get('disk_verified_resources',0))
+                    skipped_resources=self.worker.get('skipped',0),skip_reasons=self.worker.get('skip_reasons',{}),native_core_files=self.worker.get('native_core_files',{}),native_core_validation=self.worker.get('native_core_validation','unverified'),native_basic_mode=self.worker.get('native_basic_mode','default'),metadata_inventory=self.worker.get('metadata_inventory',{}),coverage_status=self.worker['coverage_status'],coverage_signals=pending_signals,disk_verified_resources=self.worker.get('disk_verified_resources',0))
         try:atom(self.side/'wolf-coverage-v1.json',json.dumps(report,ensure_ascii=True,separators=(',',':')).encode())
         except (OSError,ValueError):self.worker['coverage_report']='unavailable'
 

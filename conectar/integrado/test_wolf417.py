@@ -760,7 +760,7 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);translation_list_tests(d);translatorpp_tests(d);bound_native_database_tests(d);display_numeric_page_tests(d);native_basic_locale_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
+        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);translation_list_tests(d);translatorpp_tests(d);bound_native_database_tests(d);display_numeric_page_tests(d);native_basic_locale_tests(d);native_basic_scoped_export_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
     print('WOLF432_DETECTION_BUDGET_STORAGE_COVERAGE_OK')
 def regression434(d):
     from wolf_bank import english_residual
@@ -1288,6 +1288,104 @@ def native_basic_locale_tests(d):
     assert partial.worker['coverage_status']=='incomplete_or_unclassified'
     partial.bank.db.close()
     print('WOLF_NATIVE_LOCALE_SELECTION_AND_CORE_GAP_OK',flush=True)
+
+def native_basic_scoped_export_tests(d):
+    import copy, threading, types
+    from adaptadores import digest
+    from wolf_launch import verify_native_basic, NATIVE_CORE
+    from wolf_export_runtime import WolfExportAdapter, open_native_database, export_location
+    home=Path(d)/'scoped-native-original';home.mkdir()
+    game=home/'GamePro.exe';game.write_bytes(b'Neutral locale test launcher')
+    h=digest(game);selected='BasicData_EN'
+    cfg=f'[DEFAULT]\nNextBoot_BasicFolder={selected}\n'.encode()
+    (home/'Game.ini').write_bytes(cfg)
+    active=home/'Data'/selected;active.mkdir(parents=True)
+    source='Please open the door.'
+    known='Abre la puerta.'
+    fields=['表示メッセージ','Counter','内部ID']
+    evidence={'types':[{'name':'GeneralEv基本情報','fields':[{'name':f} for f in fields],
+                        'data':[{'data':[{'name':f,'value':v} for f,v in zip(fields,[source,7,source])]}]}]}
+    enc=lambda value:st(value.encode('utf8'))
+    db_raw=b'\0W\0\0OLUFM\0'+bytes([194])+u(1)+u(0xfffffffe)+u(0)+u(3)+u(2000)+u(1000)+u(2001)+u(1)+u(7)+enc(source)+enc(source)+bytes([194])
+    (active/'CommonEvent.dat').write_bytes(common(144))
+    for name in NATIVE_CORE[1:]:
+        (active/name).write_bytes(db_raw)
+    # .project absent for two DBs; unreadable for one. No schema fabricated.
+    (active/'CDataBase.project').write_bytes(b'unknown schema')
+    for name in ('Game.dat','TileSetData.dat'):
+        (active/name).write_bytes(b'Neutral metadata fixture')
+    rootdump=home/'dump'/'db';rootdump.mkdir(parents=True)
+    locale=home/'DataTL'/selected/'dump'/'db'
+    def write_export(folder, obj):
+        folder.mkdir(parents=True,exist_ok=True)
+        for name in NATIVE_CORE[1:]:
+            (folder/Path(name).with_suffix('.json')).write_text(json.dumps(obj,ensure_ascii=False),'utf8')
+    def reject(fn):
+        try:fn()
+        except (ValueError,IndexError):return
+        raise AssertionError('WOLF_LOCALE_PROOF_WEAK')
+    # A matching but unscoped dump is not enough.
+    write_export(rootdump,evidence)
+    assert export_location(home,selected)==(None,'absent')
+    reject(lambda:verify_native_basic(home,selected))
+    mismatch=copy.deepcopy(evidence)
+    mismatch['types'][0]['data'][0]['data'][1]['value']=8
+    write_export(locale,mismatch)
+    reject(lambda:verify_native_basic(home,selected))
+    # A correctly scoped export establishes all three schema proofs.
+    write_export(locale,evidence)
+    assert verify_native_basic(home,selected)==active
+    assert export_location(home,selected)==(locale.parent,'detected')
+    # Ambiguous scoped exports are not guessed.
+    second=active/'dump'/'db';write_export(second,evidence)
+    assert export_location(home,selected)==(None,'ambiguous')
+    reject(lambda:verify_native_basic(home,selected))
+    shutil.rmtree(second.parent)
+    originals={p:p.read_bytes() for p in home.rglob('*') if p.is_file()}
+    side=Path(d)/'scoped-native-private';side.mkdir()
+    def make_adapter():
+        session=types.SimpleNamespace(slug='WOLF',worker={},live={},opus=collections.defaultdict(int),common={'revision':'neutral'},done=threading.Event())
+        session.persist=lambda *a:None
+        return WolfExportAdapter(session,game,side,h,side/'exchange')
+    ad=make_adapter();ad.prepare()
+    assert ad.worker['state']=='index'
+    assert ad.open_export.folder==locale.parent
+    ad.bank=WolfBank(home,side,h,ad.s.opus,ad.wolf_content_id)
+    ad.bank.known[('dialogue',source)]=known
+    ad.index()
+    assert ad.worker['native_core_validation']=='all_parsed'
+    assert ad.worker['native_core_files']==dict.fromkeys(NATIVE_CORE,'parsed')
+    assert ad.worker['database_export_bound']==3 and ad.worker['native_core_unparsed']==0
+    assert ad.worker['disk_verified_resources']==4
+    for name in NATIVE_CORE:
+        target=ad.copy/'Data'/selected/name
+        doc=ad.docs[target]
+        reread=doc.reopen(target.read_bytes())
+        assert doc.same_structure(reread)
+        assert known in [slot[3] for slot in reread.slots]
+        if name!='CommonEvent.dat':
+            assert reread.export_schema_bound and reread.body.count(source.encode('utf8'))==1
+    assert not ad.worker['presentation_verified']
+    for path,raw in originals.items():assert path.read_bytes()==raw
+    ad.bank.db.close()
+    # The exact original schema proof can reopen already translated files.
+    # It would be incorrect to require the private Spanish strings to match
+    # the English export on the second launch.
+    second_ad=make_adapter();second_ad.prepare()
+    assert second_ad.worker['state']=='index'
+    assert verify_native_basic(home,selected,private=ad.copy)==active
+    # A structural/private mutation is still rejected.
+    target=ad.copy/'Data'/selected/'DataBase.dat';good=target.read_bytes()
+    target.write_bytes(good[:-1])
+    reject(lambda:verify_native_basic(home,selected,private=ad.copy))
+    target.write_bytes(good)
+    assert verify_native_basic(home,selected,private=ad.copy)==active
+    # A perfect JSON dump never legitimizes an unknown native header.
+    path=active/'DataBase.dat';path.write_bytes(b'Unknown native format')
+    reject(lambda:verify_native_basic(home,selected))
+    path.write_bytes(db_raw)
+    for path,raw in originals.items():assert path.read_bytes()==raw
+    print('WOLF_ALL_FOUR_OPEN_CORE_SCOPED_SCHEMA_AND_RELAUNCH_OK',flush=True)
 
 def isolated_test_run():
     # Each regression process gets its own recovery vault. On Windows,
