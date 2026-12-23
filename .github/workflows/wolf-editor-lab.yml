@@ -88,7 +88,7 @@ jobs:
                 public static IntPtr[] Windows(uint pid) { var items=new System.Collections.Generic.List<IntPtr>();EnumWindows((h,l)=>{uint p;GetWindowThreadProcessId(h,out p);if(p==pid && IsWindowVisible(h)) items.Add(h);return true;},IntPtr.Zero);return items.ToArray(); }
                 public static IntPtr[] Children(IntPtr parent) { var items=new System.Collections.Generic.List<IntPtr>();EnumChildWindows(parent,(h,l)=>{if(IsWindowVisible(h)) items.Add(h);return true;},IntPtr.Zero);return items.ToArray(); }
             }
-            '@
+          '@
             function Read-Menu($menu,$prefix) {
               if ($menu -eq [IntPtr]::Zero) { return }
               for($i=0;$i -lt [WolfLab]::GetMenuItemCount($menu);$i++) {
