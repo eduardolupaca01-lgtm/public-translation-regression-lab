@@ -2,7 +2,7 @@
 import base64,hashlib,json,os,re,shutil,stat,tempfile,time,threading,sqlite3,subprocess
 from pathlib import Path
 from collections import deque,defaultdict,Counter
-from wolf_text import Resource, translation_role
+from wolf_text import Resource, translation_role, DISPLAY_CALL_LOCALE_CORES, verified_display_call_map
 from wolf_bank import WolfBank, ACTOR, AT_ACTOR, COLON_ACTOR, actor_name_is_generic
 from wolf_memory import content_identity
 from wolf_archive import archives, obtain, apply_export, install_catalogs, alternate_dx8, packed_english_locale, same_export_maps
@@ -362,6 +362,17 @@ class Adapter:
             paths=[(source,p,None) for p in candidates(source,self.slug,basic_folder)]
             basic=source/'Data'/basic_folder
             locales={basic_folder:source,**getattr(self,'wolf_locale_sources',{})}
+            # Verify the original common-event targets before enabling the
+            # shared map display operands. Unknown/partial locales fail closed.
+            map_call_cores={}
+            if basic_folder in DISPLAY_CALL_LOCALE_CORES and set(locales)==set(DISPLAY_CALL_LOCALE_CORES):
+                for folder,root in locales.items():
+                    candidate=root/'Data'/folder/'CommonEvent.dat'
+                    try:
+                        if candidate.is_file() and safe(candidate) and candidate.resolve().is_relative_to(root.resolve()) and candidate.stat().st_size<=32<<20:
+                            map_call_cores[folder]=digest(candidate)
+                    except (OSError,ValueError):pass
+            self.worker.update(map_display_call_resources=0,map_display_call_slots=0)
             cores={root/'Data'/folder:{name:('not_parsed' if (root/'Data'/folder/name).is_file() else 'absent') for name in NATIVE_CORE} for folder,root in locales.items()}
             for folder,root in locales.items():
                 if folder==basic_folder:continue
@@ -447,7 +458,13 @@ class Adapter:
                         character_message=resource_sha=='7987d5d4aa99ef6a8ee69d215f5a8879a9a88dc5901db755d34d4844d98bfad1'
                         center_choices=resource_sha=='cb05e74726ac77ed951230d2d9db72890248ec121bcfbea3a843c7297e61dcd2'
                         variable_dialogue=resource_sha=='a8e06424af3238cf57a3e69b3ac09d2e1dedc449784fa5fea5373f61900b66f6'
-                        doc=Resource(data,None,self.wolf_ascii,character_message,center_choices,variable_dialogue)
+                        map_call_profile=(path.parent==source/'Data'/'MapData' and path.suffix.lower()=='.mps'
+                                          and verified_display_call_map(resource_sha,map_call_cores))
+                        doc=Resource(data,None,self.wolf_ascii,character_message,center_choices,variable_dialogue,
+                                     display_call_profile=True if map_call_profile else None)
+                        if map_call_profile:
+                            self.worker['map_display_call_resources']+=1
+                            self.worker['map_display_call_slots']+=doc.counts['display_call_dialogue']
                     self.worker['variable_dialogues']=self.worker.get('variable_dialogues',0)+doc.counts['variable_dialogue']
                     self.worker['notification_dialogues']=self.worker.get('notification_dialogues',0)+doc.counts['notification_dialogue']
                     self.worker['variable_choices']=self.worker.get('variable_choices',0)+doc.counts['variable_choice']

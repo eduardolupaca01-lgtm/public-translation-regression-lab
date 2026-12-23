@@ -168,10 +168,22 @@ def visible_local_assignments(rows,encoding):
 # Exact original common resources whose 505 renderer appends the string
 # parameter to its local text and displays it via picture opcode 150.
 # Named call operand 0 is a command identifier, never a translation slot.
-DISPLAY_CALL_CORES=frozenset((
-    '91ca88eb04d8dbf694a67dd0455ac494bc6387ddfe854ab456c2e912dde37799',
-    'e27ada2cfaaa496332a3a9d5621e6482b66407208f370ef0c6f6c97a07c1cd2f',
+DISPLAY_CALL_LOCALE_CORES={
+    'R18_BasicData_EN':'91ca88eb04d8dbf694a67dd0455ac494bc6387ddfe854ab456c2e912dde37799',
+    'BasicData_EN':'e27ada2cfaaa496332a3a9d5621e6482b66407208f370ef0c6f6c97a07c1cd2f',
+}
+DISPLAY_CALL_CORES=frozenset(DISPLAY_CALL_LOCALE_CORES.values())
+# Shared maps may call either locale's common-event definitions. Enable the
+# additional literal operands only with the inspected original map AND both
+# original locale cores; a map hash by itself does not prove the call target.
+DISPLAY_CALL_MAPS=frozenset((
+    '709dac383e91264fb0ca6136bacce7631f99c8e1422eab35ce113ce4f043d0df',
+    '6553f7a2e66c4233d341fd81e06353c3a04d716c84ae70c81c9872b0d6061b43',
+    '6149eebb38cfbfad06d9207cb67eb9f3045984442d769732c5200924c76fd9fc',
 ))
+def verified_display_call_map(resource_sha,locale_cores):
+    return resource_sha in DISPLAY_CALL_MAPS and locale_cores==DISPLAY_CALL_LOCALE_CORES
+
 DISPLAY_CALL_NAME='da80e81aa3e75a7f9928f5cdeae987df399af40deed548884371c84fb6f64b9c'
 
 def commands(r,counts,encoding,extra=False,review=None):
@@ -276,7 +288,7 @@ def commands(r,counts,encoding,extra=False,review=None):
             except UnicodeError:pass
             role='choice';selected=fields[2:4];counts['variable_choice']+=2
         elif getattr(review,'display_call_profile',False) and op==300 and len(args)==4 and args[:2]==[0,4113] and len(fields)==2 and route==0 and hashlib.sha256(fields[0][2]).hexdigest()==DISPLAY_CALL_NAME:
-            role='dialogue';selected=fields[1:];counts['variable_dialogue']+=1
+            role='dialogue';selected=fields[1:];counts['variable_dialogue']+=1;counts['display_call_dialogue']+=1
         elif (getattr(review,'display_call_profile',False) and op==210 and route==0
               and len(fields)==2 and not fields[0][2] and fields[1][2]
               and ((len(args)==4 and args[:2]==[500510,4113])
@@ -286,7 +298,7 @@ def commands(r,counts,encoding,extra=False,review=None):
             # into temporary table 24; event 518 draws it as a text picture.
             # Numeric parameters, empty identifier, speaker calls (529),
             # and alternative call signatures are never rewritten.
-            role='dialogue';selected=fields[1:];counts['variable_dialogue']+=1;counts['notification_dialogue']+=1
+            role='dialogue';selected=fields[1:];counts['variable_dialogue']+=1;counts['notification_dialogue']+=1;counts['display_call_dialogue']+=1
         elif op==122 and getattr(review,'character_message',False) and getattr(review,'event',-1)==250 and line in (3,7) and args==[1600005,0,0] and len(fields)==1:
             role='hud'
         elif op==122 and getattr(review,'character_message',False) and getattr(review,'event',-1)==245 and line==36 and args==[1600005,0,0] and len(fields)==1:

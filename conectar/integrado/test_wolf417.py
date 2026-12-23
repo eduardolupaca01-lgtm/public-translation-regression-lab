@@ -980,6 +980,44 @@ def regression_v12(d):
     assert bank.lookup('dialogue',source)=='Silencio.'
     print('WOLF_V12_EXACT_NOTICE_AND_CSV_LINE_FALLBACK_OK',flush=True)
 
+def regression_v13(d):
+    import hashlib
+    from unittest.mock import patch
+    import wolf_text as wt
+    # Synthetic compressed map: literal text only, never command or speaker
+    # operands. Actual production hash allowlists carry no game text.
+    name=b'NeutralRendererIdentifier'
+    rows=[cmd(210,[b'',b'Check the door.'],[500510,4113,7,0],extra=True),
+          cmd(300,[name,b'Open the menu.'],[0,4113,1,0],extra=True),
+          cmd(210,[b'',b'Keep speaker'],[500529,4112,7],extra=True),
+          cmd(210,[b'Keep command',b'Keep identifier'],[500510,4113,7,0],extra=True)]
+    page=b'y'+u(0)+st(b'')+bytes(47)+u(0)+u(len(rows))+b''.join(rows)+u(4)+bytes(4)+b'z'
+    event=b'o9\x30\0\0'+u(0)+st(b'Neutral event')+bytes(8)+u(1)+bytes(4)+page+b'p'
+    body=st(b'Neutral map')+u(0)+u(1)+u(1)+u(1)+u(3)+u(3)+u(0xffffffff)+event+b'f'
+    packed=compress(body,store_size=False)
+    raw=bytes(10)+b'WOLFM\0'+u(85)+u(103)+bytes([105])+u(len(body))+u(len(packed))+packed
+    sha=hashlib.sha256(raw).hexdigest()
+    cores=dict(wt.DISPLAY_CALL_LOCALE_CORES)
+    assert len(cores)==2
+    assert not wt.verified_display_call_map(sha,cores)
+    with patch.object(wt,'DISPLAY_CALL_MAPS',frozenset((sha,))),patch.object(wt,'DISPLAY_CALL_NAME',hashlib.sha256(name).hexdigest()):
+        assert wt.verified_display_call_map(sha,cores)
+        assert not wt.verified_display_call_map('0'*64,cores)
+        assert not wt.verified_display_call_map(sha,dict(list(cores.items())[:1]))
+        assert not wt.verified_display_call_map(sha,{**cores,'BasicData_EN':'0'*64})
+        assert not wt.verified_display_call_map(sha,{**cores,'Unknown':'0'*64})
+        assert Resource(raw).counts['display_call_dialogue']==0
+        doc=Resource(raw,display_call_profile=wt.verified_display_call_map(sha,cores))
+        assert doc.compressed and doc.counts['display_call_dialogue']==2
+        assert doc.counts['notification_dialogue']==1
+        assert [x[3] for x in doc.slots]==['Check the door.','Open the menu.']
+        translated={'Check the door.':'Mira la puerta.','Open the menu.':'Abre el menu.'}
+        out,n,c=doc.build(lambda role,text:translated.get(text,text))
+        assert n==2 and c==0 and doc.same_structure(doc.reopen(out))
+        assert [x[3] for x in doc.reopen(out).slots]==list(translated.values())
+        assert all(t in doc.reopen(out).body for t in (name,b'Keep speaker',b'Keep command',b'Keep identifier'))
+    print('WOLF_V13_VERIFIED_SHARED_MAP_DISPLAY_CALLS_OK',flush=True)
+
 def run():
     with tempfile.TemporaryDirectory() as d:
         # Match lectura.py: its executable directory is already resolved.
@@ -1094,7 +1132,7 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);packed_locale_c3_ca_tests(d);active_locale_page_queue_tests(d);native_route_display_regressions(d);dual_native_locale_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);regression_v11(d);regression_v12(d);translation_list_tests(d);translatorpp_tests(d);bound_native_database_tests(d);display_numeric_page_tests(d);native_basic_locale_tests(d);native_basic_scoped_export_tests(d);native_csv_contract_tests(d);evtext_family_tests(d);evtext_page_priority_tests(d);evtext_auto_priority_tests(d);native_bare_e_menu_tests(d);native_startup_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
+        packed_tests(d);packed_locale_c3_ca_tests(d);active_locale_page_queue_tests(d);native_route_display_regressions(d);dual_native_locale_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);regression_v11(d);regression_v12(d);regression_v13(d);translation_list_tests(d);translatorpp_tests(d);bound_native_database_tests(d);display_numeric_page_tests(d);native_basic_locale_tests(d);native_basic_scoped_export_tests(d);native_csv_contract_tests(d);evtext_family_tests(d);evtext_page_priority_tests(d);evtext_auto_priority_tests(d);native_bare_e_menu_tests(d);native_startup_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
     print('WOLF432_DETECTION_BUDGET_STORAGE_COVERAGE_OK')
 def regression434(d):
     from wolf_bank import english_residual
