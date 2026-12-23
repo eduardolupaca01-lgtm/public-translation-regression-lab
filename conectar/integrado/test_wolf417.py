@@ -764,7 +764,7 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);translation_list_tests(d);translatorpp_tests(d);bound_native_database_tests(d);display_numeric_page_tests(d);native_basic_locale_tests(d);native_basic_scoped_export_tests(d);native_csv_contract_tests(d);native_startup_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
+        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);translation_list_tests(d);translatorpp_tests(d);bound_native_database_tests(d);display_numeric_page_tests(d);native_basic_locale_tests(d);native_basic_scoped_export_tests(d);native_csv_contract_tests(d);evtext_family_tests(d);native_startup_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
     print('WOLF432_DETECTION_BUDGET_STORAGE_COVERAGE_OK')
 def regression434(d):
     from wolf_bank import english_residual
@@ -1562,6 +1562,67 @@ def native_csv_contract_tests(d):
     for p,b in originals.items():assert p.read_bytes()==b
     ad.bank.db.close()
     print('WOLF_DECLARED_NATIVE_CSV_EXACT_TABLE_PRIVATE_STATIC_OK',flush=True)
+
+
+def evtext_family_tests(d):
+    # Neutral loose-script fixtures with all six audited filename families.
+    # No commercial game text, images or other assets are included.
+    import hashlib,threading,types
+    from wolf_catalog import catalog_kind
+    from wolf_export_runtime import WolfExportAdapter
+    home=Path(d).resolve()/'evtext-families'
+    events=home/'Data'/'Evtext';events.mkdir(parents=True)
+    basic=home/'Data'/'BasicData';basic.mkdir()
+    game=home/'Game.exe';game.write_bytes(b'neutral fixture, never executed')
+    (basic/'CommonEvent.dat').write_bytes(common(144))
+    h=hashlib.sha256(game.read_bytes()).hexdigest()
+    names=[f'hev_{i//6:02d}_{1+i%6:02d}h.txt' for i in range(179)]
+    names += [f'hev_etc{i}_01h.txt' for i in (1,2)]
+    names += [f'{prefix}_{i:03d}h.txt' for prefix in ('hevn','hevt') for i in range(10)]
+    names += [f'npcy_{i:03d}.txt' for i in range(30)]
+    names += [f'end_{i:02d}h.txt' for i in range(2,8)]
+    assert len(names)==len(set(names))==237
+    assert catalog_kind(Path('Evtext/000_01.txt'))=='evtext'
+    assert catalog_kind(Path('evtext/HEV_00_01H.TXT'))=='evtext'
+    for name in ('notes.txt','hev_1_1h.txt','npcy_1.txt','end_00h.txt.exe','hev_00_01h.txt.bak'):
+        assert catalog_kind(Path('Evtext')/name) is None
+    assert catalog_kind(Path('Other/hev_00_01h.txt')) is None
+    assert catalog_kind(Path('Evtext/sub/hev_00_01h.txt')) is None
+    raw=('/fin\r\nJordan:\r\nPlease open the window.\r\nPlease wait here.\r\n\r\n/evcg,12/0\r\n// neutral note\r\n').encode('cp932')
+    for name in names:(events/name).write_bytes(raw)
+    ignored=events/'notes.txt';ignored.write_bytes(b'Neutral documentation, not a script.')
+    malformed=events/'hev_99_99h.txt';malformed.write_bytes(b'No recognized command grammar.')
+    originals={p:p.read_bytes() for p in home.rglob('*') if p.is_file()}
+    side=Path(d).resolve()/'evtext-private';side.mkdir()
+    session=types.SimpleNamespace(slug='WOLF',worker={},live={},opus=collections.defaultdict(int),
+                            common={'revision':'neutral'},done=threading.Event())
+    session.persist=lambda *args:None
+    ad=WolfExportAdapter(session,game,side,h,side/'exchange');ad.prepare()
+    assert ad.worker['state']=='index'
+    ad.bank=WolfBank(home,side,h,ad.s.opus,ad.wolf_content_id)
+    ad.bank.known['dialogue','Please open the window.']='Abre la ventana, por favor.'
+    ad.bank.known['dialogue','Please wait here.']='Espera aqui, por favor.'
+    ad.index()
+    assert ad.worker['external_catalog_files']==237 and ad.worker['external_catalog_slots']==474,ad.worker
+    private=ad.copy/'Data'/'Evtext'
+    for name in names:
+        source=events/name;target=private/name
+        assert catalog_kind(source.relative_to(home/'Data'))=='evtext'
+        assert target in ad.docs and ad.ready[target]==(2,0),name
+        doc=ExternalCatalog(raw,'evtext')
+        changed=target.read_bytes()
+        assert doc.same_structure(doc.reopen(changed))
+        assert b'Abre la ventana, por favor.' in changed and b'Espera aqui, por favor.' in changed
+        assert b'Jordan:\r\n' in changed and b'/evcg,12/0\r\n// neutral note\r\n' in changed
+    assert ad.worker['skip_reasons'].get('CATALOGO_EVENTO')==1
+    assert (private/ignored.name).read_bytes()==originals[ignored]
+    assert (private/malformed.name).read_bytes()==originals[malformed]
+    assert all(p.read_bytes()==b for p,b in originals.items())
+    assert opening_slots(Path('Evtext/hev_00_01h.txt'),ExternalCatalog(raw,'evtext'))
+    assert not opening_slots(Path('Evtext/hev_21_01h.txt'),ExternalCatalog(raw,'evtext'))
+    assert not ad.worker['presentation_verified']
+    ad.bank.db.close()
+    print('WOLF_EVTEXT_237_SIX_FAMILIES_PRIVATE_WRITE_AND_GRAMMAR_OK',flush=True)
 
 
 def native_startup_tests(d):

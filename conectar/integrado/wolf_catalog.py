@@ -4,6 +4,14 @@ from wolf_text import ESCAPE,compatible,require,display_encoding,visible_payload
 
 TAG=re.compile(r'<<#([A-Za-z0-9][A-Za-z0-9_-]{0,80})>>|<</#>>')
 LINES=re.compile(r'[^\r\n]*(?:\r\n|\r|\n|$)')
+# Verified filename grammars for loose WOLF event scripts. The legacy
+# numbered family is retained; new families still require the existing
+# command grammar and exact codec/structure validation in ExternalCatalog.
+EVTEXT_NAME=re.compile(
+    r'(?:\d{3}_(?:\d{2}|end\d+)(?:_\d+|_h)?'
+    r'|end_\d{2}h|hev_(?:\d{2}|etc\d{1,2})_\d{2}h'
+    r'|hev[nt]_\d{3}h|npcy_\d{3})\.txt',re.I)
+
 RESTAURANT=['商品名 言語'+str(i) for i in range(1,6)]+['']*5+['説明文 言語'+str(i) for i in range(1,6)]+['']*6
 
 def lines(text,start=0,end=None):
@@ -340,7 +348,7 @@ def preview_native_csv_replacements(table, replacements):
 
 def catalog_kind(relative):
     p=relative.parts
-    if len(p)==2 and p[0]=='Evtext' and re.fullmatch(r'\d{3}_(?:\d{2}|end\d+)(?:_\d+|_h)?\.txt',p[1],re.I):return 'evtext'
+    if len(p)==2 and p[0].casefold()=='evtext' and EVTEXT_NAME.fullmatch(p[1]):return 'evtext'
     if len(p)==3 and p[:2]==('AddLanguage','ENG') and p[2] in ('EventErotic.txt','EventMasturbation.txt','EventScene.txt','EventSexualContact.txt','GameGuide.txt','MiniEvent.txt','TaskList.txt'):return 'tags'
     if p==('AddLanguage','Restaurant.csv'):return 'restaurant'
     if len(p)==2 and p[0].casefold()=='text' and relative.suffix.lower()=='.txt':return 'scene_script'
@@ -351,6 +359,6 @@ def opening_slots(relative,doc):
     if doc.kind=='scene_script' and __import__('unicodedata').normalize('NFKC',relative.stem).casefold() in ('op','opening','intro','prologue'):return {a for a,_,_,_ in doc.slots[:100]}
     if p[:2]==('AddLanguage','ENG') and p[-1] in ('EventScene.txt','GameGuide.txt','TaskList.txt'):
         return {a for a,_,_,_ in doc.slots[:100 if p[-1]=='EventScene.txt' else 24]}
-    if p[:1]==('Evtext',) and p[-1].startswith('000_'):
+    if len(p)==2 and p[0].casefold()=='evtext' and p[-1].casefold().startswith(('000_','hev_00_')):
         return {a for a,_,_,_ in doc.slots[:24]}
     return set()
