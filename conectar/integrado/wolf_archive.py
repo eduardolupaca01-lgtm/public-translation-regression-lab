@@ -181,6 +181,38 @@ def provider_run(provider,stage,game):
                      timeout=45 if game.name in ('AddLanguage.wolf','Evtext.wolf') else 300,creationflags=flags)
     return r.returncode
 
+def stage_locale_config(stage,folder):
+    """Set the exact requested folder in the isolated reader stage only.
+    Preserve the original/private INI byte-for-byte."""
+    from wolf_launch import native_basic_folder
+    path=stage/'Game.ini'
+    if native_basic_folder(stage,None)==folder:return
+    if not path.exists():
+        path.write_bytes(('[DEFAULT]\r\nNextBoot_BasicFolder='+folder+'\r\n').encode('ascii'));return
+    raw=path.read_bytes()
+    utf16=raw.startswith((b'\xff\xfe',b'\xfe\xff'))
+    codec='utf-16-le' if raw.startswith(b'\xff\xfe') else 'utf-16-be' if utf16 else 'latin1'
+    bom=raw[:2] if utf16 else b'\xef\xbb\xbf' if raw.startswith(b'\xef\xbb\xbf') else b''
+    value=raw[len(bom):].decode(codec)
+    lines=value.splitlines(keepends=True);section='';found=False;insert=None
+    for i,line in enumerate(lines):
+        stripped=line.strip()
+        if stripped.startswith('[') and stripped.endswith(']'):
+            section=stripped[1:-1].casefold()
+            if section=='default':insert=i+1
+        elif section=='default' and '=' in stripped and stripped.split('=',1)[0].strip().casefold()=='nextboot_basicfolder':
+            end='\r\n' if line.endswith('\r\n') else '\n' if line.endswith('\n') else '\r' if line.endswith('\r') else ''
+            lines[i]='NextBoot_BasicFolder='+folder+end;found=True
+    if not found:
+        new='NextBoot_BasicFolder='+folder+'\r\n'
+        if insert is None:lines.extend(('\r\n[DEFAULT]\r\n',new))
+        else:
+            if not lines[insert-1].endswith(('\n','\r')):lines[insert-1]+='\r\n'
+            lines.insert(insert,new)
+    path.write_bytes(bom+''.join(lines).encode(codec))
+    if native_basic_folder(stage,None)!=folder:raise ValueError('ARCHIVO_LOCALE_CAMBIO')
+
+
 def obtain(home,side,game,provider,worker,runner=provider_run,basic_folder='BasicData',config_root=None):
     packs=archives(home,basic_folder)
     if not packs:return None
@@ -209,6 +241,7 @@ def obtain(home,side,game,provider,worker,runner=provider_run,basic_folder='Basi
         stage=Path(tmp);shutil.copyfile(game,stage/game.name)
         ini=(config_root if config_root is not None else home)/'Game.ini'
         if ordinary(ini) and ini.is_file() and ini.stat().st_size<=1<<20:shutil.copyfile(ini,stage/'Game.ini')
+        if basic_folder!='BasicData':stage_locale_config(stage,basic_folder)
         for p in packs:
             dst=stage/p.relative_to(home);dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(p,dst)
         # No original path is given to the archive provider.
@@ -319,10 +352,14 @@ def discover_auxiliary(home,side,provider,worker,runner):
             except OSError:worker['archive_auxiliary_receipt_error']='IO'
             finally:tmp.unlink(missing_ok=True)
 
-def apply_export(home,copy,export,basic_folder='BasicData'):
+def apply_export(home,copy,export,basic_folder='BasicData',basic_only=False):
     packs=archives(home,basic_folder)
     input_packs={p.name:sha(p) for p in packs if p.parent==home/'Data'}
     data=export/'Data';files,_,_=verify(data,basic_folder=basic_folder,input_packs=input_packs)
+    if basic_only:
+        if basic_folder not in ('BasicData_EN','R18_BasicData_EN'):raise ValueError('ARCHIVO_LOCALE_DISTINTO')
+        packs=[p for p in packs if p.name==basic_folder+'.wolf']
+        files=[p for p in files if p.relative_to(data).parts[0]==basic_folder]
     # Check all competing private inputs before any overwrite. A retained
     # provider input must never be copied back over a differing private file.
     for p in packs:
@@ -344,11 +381,20 @@ def apply_export(home,copy,export,basic_folder='BasicData'):
         shutil.copyfile(p,target)
     # Only after full validation/copy, remove the duplicated packed files
     # competing with the loose resources. Original archives never change.
-    for p in archives(home,basic_folder):
+    for p in packs:
         dst=copy/p.relative_to(home)
         if dst.exists():
             if sha(dst)!=sha(p):raise ValueError('ARCHIVO_COPIA_DISTINTA')
             dst.unlink()
+
+def same_export_maps(primary,companion):
+    def manifest(root):
+        data=root/'Data/MapData'
+        return {p.relative_to(data).as_posix():sha(p) for p in walk(data)}
+    a=manifest(primary);b=manifest(companion)
+    if not a or a!=b:raise ValueError('ARCHIVO_LOCALE_MAPAS_DISTINTOS')
+    return True
+
 
 def ansi_codec():
     """Convert legacy narrow CP932 file names as the current Windows ACP does."""
@@ -465,13 +511,13 @@ def legacy_media_aliases(source,copy,side,worker,convert,acp=1252):
     worker.update(legacy_asset_aliases=count,legacy_asset_unresolved=sum(reasons.values()),legacy_asset_bytes=size,
                   legacy_asset_inverse=inverse,legacy_asset_examined=len(files),legacy_asset_reasons=reasons)
 
-def legacy_aliases(source,copy,side,worker,decoder=None):
+def legacy_aliases(source,copy,side,worker,decoder=None,basic_folder=None):
     """Legacy map/media paths, preserving canonical names and private contents."""
     acp,convert=ansi_codec() if decoder is None else (1252,decoder)
     worker.update(legacy_path_acp=acp,legacy_path_aliases=0,legacy_path_unresolved=0,legacy_asset_aliases=0,legacy_asset_unresolved=0,legacy_asset_bytes=0)
     if convert is None:return
     from wolf_launch import native_basic_folder
-    common=source/'Data'/native_basic_folder(copy)/'CommonEvent.dat'
+    common=source/'Data'/(basic_folder or native_basic_folder(copy))/'CommonEvent.dat'
     if not ordinary(common) or not common.is_file():return
     with common.open('rb') as f:
         if f.read(11)[:10]!=b'\0W\0\0OL\0FC\0':return

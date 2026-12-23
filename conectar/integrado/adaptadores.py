@@ -3,11 +3,11 @@ import base64,hashlib,json,os,re,shutil,stat,tempfile,time,threading,sqlite3,sub
 from pathlib import Path
 from collections import deque,defaultdict,Counter
 from wolf_text import Resource, translation_role
-from wolf_bank import WolfBank, ACTOR, AT_ACTOR, COLON_ACTOR
+from wolf_bank import WolfBank, ACTOR, AT_ACTOR, COLON_ACTOR, actor_name_is_generic
 from wolf_memory import content_identity
-from wolf_archive import archives, obtain, apply_export, install_catalogs, alternate_dx8, packed_english_locale
+from wolf_archive import archives, obtain, apply_export, install_catalogs, alternate_dx8, packed_english_locale, same_export_maps
 from wolf_catalog import ExternalCatalog, catalog_kind, opening_slots
-from wolf_launch import startup_mode, preparation_budget, native_basic_folder, verify_native_basic, NATIVE_CORE
+from wolf_launch import startup_mode, preparation_budget, native_basic_folder, verify_native_basic, NATIVE_CORE, paired_english_folders, retained_native_folder, remember_native_folder, check_private_locale
 from regiones import Locale,Visible
 from memoria import Bank,SPEAKER,pieces
 from bakin_texto import BakinBank,LABELS,JP,protected
@@ -85,7 +85,7 @@ class Adapter:
     def __init__(self,s,game,side,sha,exchange):
         self.s=s;self.game=game;self.home=game.parent;self.side=side;self.sha=sha;self.exchange=exchange
         self.slug=s.slug;self.worker=s.worker;self.live=s.live
-        self.copy=side/'juego';self.wolf_source=self.home;self.wolf_catalog_source=None;self.procgame=game;self.bridge=False;self.wolf_running=False;self.wolf_doc_misses={};self.wolf_doc_fit={};self.wolf_doc_partial={};self.wolf_doc_lookup={};self.wolf_probe_pairs=[];self.wolf_deferred=set();self.wolf_content_id=sha;self.wolf_keys=set();self.wolf_all_static=set();self.wolf_coverage_next=0;self.wolf_audit_only={};self.wolf_resume_fit={};self.wolf_disk_verified=set()
+        self.copy=side/'juego';self.wolf_locale_sources={};self.wolf_source=self.home;self.wolf_catalog_source=None;self.procgame=game;self.bridge=False;self.wolf_running=False;self.wolf_doc_misses={};self.wolf_doc_fit={};self.wolf_doc_partial={};self.wolf_doc_lookup={};self.wolf_probe_pairs=[];self.wolf_deferred=set();self.wolf_content_id=sha;self.wolf_keys=set();self.wolf_all_static=set();self.wolf_coverage_next=0;self.wolf_audit_only={};self.wolf_resume_fit={};self.wolf_disk_verified=set()
         self.wolf_ascii=sha=='4672342c2abbc3d4d352908b79ccf0bcbd790c0f55a7d3b2159eee2cd8fae2bd'
         if self.slug=='WOLF':
             mode=side/'wolf-layout.txt'
@@ -148,7 +148,13 @@ class Adapter:
             # An existing private Game.ini may reflect a language change made in-game.
             launch_root=self.copy if getattr(self,'copy',None) is not None and self.copy.exists() else self.home
             try:
-                self.wolf_basic_folder=native_basic_folder(launch_root)
+                if paired_english_folders(self.home):
+                    self.wolf_basic_folder,selection=retained_native_folder(self.home,launch_root,self.side,self.sha)
+                else:
+                    self.wolf_basic_folder=native_basic_folder(launch_root)
+                    selection='game_config' if native_basic_folder(launch_root,None) is not None else 'default'
+                self.worker['native_locale_selection']=selection
+                self.wolf_locale_retained=selection in ('retained_selection','legacy_selected_export')
                 if self.wolf_basic_folder!='BasicData':
                     if not packed_english_locale(self.home,self.wolf_basic_folder):
                         if archives(self.home) or alternate_dx8(self.home):raise ValueError('WOLF_BASIC_PAQUETE_NO_VERIFICADO')
@@ -176,21 +182,47 @@ class Adapter:
                     return
             self.wolf_content_id=content_identity(self.home,self.sha,self.wolf_basic_folder)
             self.worker['content_sha']=self.wolf_content_id[:12]
-            self.wolf_related_content=()
-            if packed_english_locale(self.home,self.wolf_basic_folder):
-                self.wolf_related_content=(content_identity(self.home,self.sha),)
-            elif self.wolf_basic_folder=='BasicData':
-                self.wolf_related_content=tuple(content_identity(self.home,self.sha,folder) for folder in ('BasicData_EN','R18_BasicData_EN') if packed_english_locale(self.home,folder))
+            pair=paired_english_folders(self.home)
+            related=['BasicData',*pair]
+            if packed_english_locale(self.home,self.wolf_basic_folder):related.append(self.wolf_basic_folder)
+            if self.wolf_basic_folder=='BasicData' and not pair:
+                related.extend(f for f in ('BasicData_EN','R18_BasicData_EN') if packed_english_locale(self.home,f))
+            self.wolf_related_content=tuple(dict.fromkeys(content_identity(self.home,self.sha,f) for f in related if f!=self.wolf_basic_folder)) if self.wolf_basic_folder in related else ()
             if archives(self.home,self.wolf_basic_folder):
                 try:
                     self.worker.update(state='archive_import',reason='')
                     self.s.persist(True)
-                    self.wolf_source=obtain(self.home,self.side,self.game,Path(__file__).with_name('UberWolfCli.exe'),self.worker,basic_folder=self.wolf_basic_folder,config_root=launch_root)
+                    provider=Path(__file__).with_name('UberWolfCli.exe')
+                    config_root=launch_root if native_basic_folder(launch_root)==self.wolf_basic_folder else None
+                    self.wolf_source=obtain(self.home,self.side,self.game,provider,self.worker,basic_folder=self.wolf_basic_folder,config_root=config_root)
                     clone(self.home,self.copy,self.game.name,self.sha)
                     from wolf_storage import restore_assets
                     try:self.worker["storage_restored_bytes"]=restore_assets(self.home,self.copy)
                     except OSError as e:raise ValueError("ALMACEN_RESTAURAR") from e
                     apply_export(self.home,self.copy,self.wolf_source,self.wolf_basic_folder)
+                    self.wolf_locale_sources={self.wolf_basic_folder:self.wolf_source}
+                    # A native restart may pick either exact English split archive.
+                    # Keep them as distinct native folders, never copy one edition
+                    # on top of the other. Shared map inputs must be identical.
+                    companions={}
+                    if self.wolf_basic_folder in ('BasicData',*pair):
+                        for folder in pair:
+                            if folder==self.wolf_basic_folder:continue
+                            detail={};self.worker['native_companion_preparing']=folder;self.s.persist(True)
+                            try:
+                                other=obtain(self.home,self.side,self.game,provider,detail,basic_folder=folder,config_root=None)
+                                same_export_maps(self.wolf_source,other)
+                                apply_export(self.home,self.copy,other,folder,basic_only=True)
+                                check_private_locale(self.copy,folder)
+                                self.wolf_locale_sources[folder]=other;companions[folder]='validated'
+                            except (OSError,ValueError,subprocess.TimeoutExpired,RuntimeError) as ex:
+                                companions[folder]=str(ex) if isinstance(ex,ValueError) and re.fullmatch(r'ARCHIVO_[A-Z_]+|WOLF_BASIC_[A-Z_]+',str(ex)) else type(ex).__name__
+                    self.worker.pop('native_companion_preparing',None)
+                    self.worker['native_companion_status']=companions
+                    self.worker['native_prepared_locales']=list(self.wolf_locale_sources)
+                    if pair and self.wolf_basic_folder in ('BasicData',*pair):
+                        try:remember_native_folder(self.home,self.copy,self.side,self.sha,self.wolf_basic_folder,self.wolf_locale_sources)
+                        except (ValueError,OSError):self.worker['native_locale_receipt']='unavailable'
                     self.wolf_catalog_source=install_catalogs(self.home,self.copy,self.side,self.worker)
                     self.worker.update(archive_phase='private_resources',native_status='archive_render_unverified')
                 except (OSError,ValueError,subprocess.TimeoutExpired,RuntimeError) as ex:
@@ -326,8 +358,13 @@ class Adapter:
             basic_folder=getattr(self,'wolf_basic_folder','BasicData')
             paths=[(source,p,None) for p in candidates(source,self.slug,basic_folder)]
             basic=source/'Data'/basic_folder
-            core={name:('not_parsed' if (basic/name).is_file() else 'absent') for name in NATIVE_CORE}
-            self.worker['native_core_files']=core
+            locales={basic_folder:source,**getattr(self,'wolf_locale_sources',{})}
+            cores={root/'Data'/folder:{name:('not_parsed' if (root/'Data'/folder/name).is_file() else 'absent') for name in NATIVE_CORE} for folder,root in locales.items()}
+            for folder,root in locales.items():
+                if folder==basic_folder:continue
+                paths.extend((root,p,None) for p in candidates(root,self.slug,folder) if p.parent==root/'Data'/folder)
+            core=cores[basic];self.worker['native_core_files']=core
+            self.worker['native_locale_core']={folder:cores[root/'Data'/folder] for folder,root in locales.items()}
             self.worker['database_export_bound']=0
         else:
             paths=[(source,p,None) for p in candidates(source,self.slug)]
@@ -402,7 +439,7 @@ class Adapter:
                 else:
                     doc=Visible();doc.source=data;doc.feed(data.decode('utf-8-sig'));doc.close()
                 self.worker['files']+=1
-                if self.slug=='WOLF' and path.parent==basic and path.name in core:core[path.name]='parsed'
+                if self.slug=='WOLF' and path.parent in cores and path.name in cores[path.parent]:cores[path.parent][path.name]='parsed'
                 if not doc.slots and not (self.slug=='WOLF' and (getattr(doc.slots,'layout',{}) or getattr(doc.slots,'calls',{}))):
                     if self.slug=='WOLF':
                         self.wolf_audit_only[self.copy/path.relative_to(root)]=(dict(getattr(doc,'audit',{})),dict(getattr(doc,'references',{})),bool(getattr(doc.slots,'audit_limited',False)),dict(getattr(doc,'field_inventory',{})),bool(getattr(doc,'inventory_limited',False)))
@@ -413,17 +450,23 @@ class Adapter:
                 for _,_,role,text in doc.slots:
                     self.worker['messages' if role=='dialogue' else 'choices']+=1
                     actor=SPEAKER.match(text) if self.slug!='WOLF' or role=='dialogue' else None
-                    if actor:self.bank.names.add((actor[1] or actor[2]).casefold())
-                    elif self.slug=='WOLF' and role=='dialogue' and (COLON_ACTOR.match(text) or ACTOR.match(text) or AT_ACTOR.match(text)):self.bank.names.add((COLON_ACTOR.match(text) or ACTOR.match(text) or AT_ACTOR.match(text))[1].casefold())
+                    if actor:
+                        name=(actor[1] or actor[2]).casefold()
+                        if self.slug!='WOLF' or not actor_name_is_generic(name):self.bank.names.add(name)
+                    elif self.slug=='WOLF' and role=='dialogue':
+                        actor=COLON_ACTOR.match(text) or ACTOR.match(text) or AT_ACTOR.match(text)
+                        if actor and not actor_name_is_generic(actor[1]):self.bank.names.add(actor[1].casefold())
             except (ValueError,OSError,RecursionError,IndexError) as exc:
                 self.worker['skipped']+=1
                 if self.slug=='WOLF':
                     code=str(exc) if isinstance(exc,ValueError) and re.fullmatch(r'[A-Z_Ñ]{2,40}',str(exc)) else type(exc).__name__
                     reasons=self.worker.setdefault('skip_reasons',{});reasons[code]=reasons.get(code,0)+1
-                    if path.parent==basic and path.name in core:core[path.name]='unsupported'
+                    if path.parent in cores and path.name in cores[path.parent]:cores[path.parent][path.name]='unsupported'
         if self.slug=='WOLF':
-            self.worker['native_core_unparsed']=sum(v in ('not_parsed','unsupported') for v in core.values())
-            self.worker['native_core_validation']='all_parsed' if all(v=='parsed' for v in core.values()) else 'incomplete'
+            self.worker['native_core_unparsed']=sum(v in ('not_parsed','unsupported') for c in cores.values() for v in c.values())
+            self.worker['native_core_validation']='all_parsed' if all(v=='parsed' for c in cores.values() for v in c.values()) else 'incomplete'
+            if getattr(self,'wolf_locale_sources',{}):
+                self.worker['native_prepared_locales']=[folder for folder,root in locales.items() if all(v=='parsed' for v in cores[root/'Data'/folder].values())]
             # Parsing is not proof of on-screen presentation. Keep that gate separate.
             from wolf_text import opening_priority
             self.worker['opening_resources']=opening_priority(self.docs)
@@ -535,6 +578,15 @@ class Adapter:
                                   kind='map' if target.suffix.lower()=='.mps' else 'resource',slots=0,applied=0,choices=0,disk_verified=False,
                                   unmodified={},unclassified=dict(Counter(a).most_common(24)),refs=r,scan_limited=limited,
                                   deferred=False,lookup_reasons={},audit_only=True,field_inventory=fields,inventory_limited=inventory_limited))
+        # Per-locale accounting is independent of shared maps and of the
+        # active process' requested route. Never equate it with rendering.
+        locale_results={}
+        for folder in self.worker.get('native_locale_core',{}):
+            docs=[p for p in self.docs if p.parent==self.copy/'Data'/folder]
+            locale_results[folder]={'resources_indexed':len(docs),'resources_disk_verified':sum(p in self.wolf_disk_verified for p in docs),
+                                    'replacements':sum(self.ready.get(p,(0,0))[0] for p in docs),
+                                    'choices':sum(self.ready.get(p,(0,0))[1] for p in docs)}
+        self.worker['native_locale_results']=locale_results
         limited_resources=sum(bool(r['inventory_limited']) for r in resources)
         self.worker.update(field_inventory=dict(inventory),inventory_limited_resources=limited_resources,
                            parsed_resource_gap=max(0,self.worker.get('files',len(resources))-len(resources)),
@@ -932,21 +984,29 @@ class Adapter:
                 self.coverage(True)
                 self.worker.update(prelaunch_applied=self.live['resource_replacements'],prelaunch_pending=len(self.pending),prelaunch_rejected=len(self.bank.rejected),opening_pending=sum(not self.bank.prior(*k) for k in self.wolf_opening))
                 if startup:
-                    # Select distributed known pairs instead of the first 12
-                    # potentially still untranslated keys from a single scene.
-                    pool=[(k[1],self.bank.prior(*k)) for k in self.wolf_opening if k[0]=='dialogue' and 18<=len(k[1])<=240]
-                    pool=[(a,b) for a,b in pool if b and a!=b]
-                    if len(pool)<24:
-                        pool.extend((a,b) for (r,a),b in self.bank.known.items() if r=='dialogue' and 18<=len(a)<=240 and b and a!=b)
-                    unique=list(dict.fromkeys(pool))
-                    self.wolf_probe_pairs=[unique[i*len(unique)//min(24,len(unique))] for i in range(min(24,len(unique)))]
+                    # Only exact values verified by read-back on disk.
+                    # Prioritize opening resources and distribute samples.
+                    from itertools import zip_longest
+                    docs=sorted((d for p,d in self.docs.items() if p in self.wolf_disk_verified and getattr(d,'probe_pairs',None)),key=lambda d:getattr(d,'opening_rank',1))
+                    primary=[d.probe_pairs for d in docs if getattr(d,'opening_rank',1)==0]
+                    other=[d.probe_pairs for d in docs if getattr(d,'opening_rank',1)!=0]
+                    unique={}
+                    for group in (primary,other):
+                        for row in zip_longest(*group):
+                            for pair in row:
+                                if pair is not None:unique.setdefault(pair,None)
+                            if len(unique)>=24:break
+                        if len(unique)>=24:break
+                    self.wolf_probe_pairs=list(unique)[:24]
+                    self.worker['native_probe_basis']='disk_verified_fields'
+
             if self.slug=='WOLF' and not warm and getattr(self.s,'game_exited',None) is not None and self.s.game_exited.is_set():
                 # The live game is gone; finish committing verified pending resources
                 # to its private copy, not the original and not an in-memory database.
                 before=self.live['resource_replacements'];self.wolf_running=False
                 self.dirty.update(self.wolf_deferred);self.flush(after_exit=True)
                 from wolf_archive import legacy_aliases
-                try:legacy_aliases(self.wolf_source,self.copy,self.side,self.worker)
+                try:legacy_aliases(self.wolf_source,self.copy,self.side,self.worker,basic_folder=self.wolf_basic_folder)
                 except (OSError,ValueError,UnicodeError) as e:self.worker['legacy_path_error']=type(e).__name__
                 self.worker.update(postexit_applied=max(0,self.live['resource_replacements']-before),next_open_applied=self.live['resource_replacements'],deferred_static_files=len(self.dirty))
                 self.wolf_deferred.clear();self.coverage(True)

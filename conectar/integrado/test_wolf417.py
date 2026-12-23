@@ -289,6 +289,134 @@ def active_locale_page_queue_tests(d):
     assert preparation_budget('event-page',True,True)==20
     print('WOLF_ACTIVE_PRIVATE_LOCALE_EXACT_INPUTS_PAGE_QUEUE_OK',flush=True)
 
+def native_route_display_regressions(d):
+    from wolf_launch import native_launch_args,native_argv_folders,route_observation,locale_observation,NATIVE_CORE
+    from wolf_bank import actor_name_is_generic
+    root=Path(d)/'native-route';root.mkdir()
+    selected='R18_BasicData_EN';folder=root/'Data'/selected;folder.mkdir(parents=True)
+    ini=root/'Game.ini';ini.write_text('[DEFAULT]\nNextBoot_BasicFolder='+selected+'\n')
+    for name in (*NATIVE_CORE,'Game.dat','TileSetData.dat'):(folder/name).write_bytes(b'neutral fixture')
+    assert native_launch_args(root,selected)==['-basic',selected]
+    try:native_launch_args(root,'BasicData');raise AssertionError('explicit alternate ignored')
+    except ValueError:pass
+    for name in ('Game.dat','DataBase.dat'):
+        (folder/name).unlink()
+        try:native_launch_args(root,selected);raise AssertionError('incomplete locale launch')
+        except ValueError:pass
+        (folder/name).write_bytes(b'neutral fixture')
+    packed=folder.with_suffix('.wolf');packed.write_bytes(b'neutral')
+    try:native_launch_args(root,selected);raise AssertionError('ambiguous locale launch')
+    except ValueError:pass
+    packed.unlink()
+    assert native_argv_folders(['game.exe','-basic',selected,'-basic2','BasicData_EN'])=={'-basic':selected,'-basic2':'BasicData_EN'}
+    assert not native_argv_folders(['game.exe','-basic','../outside'])
+    assert not native_argv_folders(['game.exe','-basic',selected,'-basic','BasicData'])
+    w={};route_observation(['game.exe','-basic',selected],selected,w)
+    assert w['native_route_state']=='prepared_requested' and not w['native_route_verified']
+    ini.write_text('[DEFAULT]\nNextBoot_BasicFolder=\n')
+    assert not locale_observation(root,selected,w) and w['native_locale_next_boot'] is None
+    route_observation(['game.exe','-basic','BasicData_EN','-basic2','BasicData'],selected,w)
+    assert w['native_route_state']=='other_locale_requested'
+    assert not locale_observation(root,selected,w) and w['native_locale_restart_required']
+    assert w['presentation_verified'] is False
+    assert actor_name_is_generic('Townswoman B') and not actor_name_is_generic('Alice')
+    bank=WolfBank(d,d,'route-display-neutral',collections.Counter())
+    bank.names.update(('alice','townsfolk'))
+    bank.known[('dialogue','Please check this.')]='Revisa esto.'
+    src=r'\f[20]'+'[Name]: Alice\n'+r'\c[2]'+'Please check this.'
+    expected=r'\f[20]'+'[Nombre]: Alice\n'+r'\c[2]'+'Revisa esto.'
+    assert bank.lookup('dialogue',src)==expected and ESCAPE.findall(src)==ESCAPE.findall(expected)
+    assert bank.lookup('choice','Townsfolk Opinion')=='Opinión local'
+    assert bank.lookup('dialogue','[Townsperson]\nPlease check this.')=='[Townsperson]\nRevisa esto.'
+    doc=Resource(common(202));sent='Please open the door.';target='Por favor abre la puerta.'
+    raw,n,_=doc.build(lambda role,s:target if s==sent else s)
+    assert n==1 and (sent,target) in doc.probe_pairs and doc.same_structure(doc.reopen(raw))
+    doc.build(lambda role,s:s);assert not doc.probe_pairs
+    bank.db.close()
+    print('WOLF_EXPLICIT_ROUTE_CONSUMPTION_SAFE_LABELS_AND_EXACT_DISK_PROBE_OK',flush=True)
+
+def dual_native_locale_tests(d):
+    import types,threading
+    from adaptadores import Adapter,digest
+    import adaptadores
+    from wolf_launch import (ENGLISH_PAIR,retained_native_folder,native_basic_folder,native_launch_args,
+        route_observation,locale_observation,remember_native_folder,NATIVE_CORE)
+    from wolf_archive import same_export_maps
+    home=Path(d)/'dual-native-original';home.mkdir();data=home/'Data';data.mkdir()
+    side=Path(d)/'dual-native-session';side.mkdir()
+    game=home/'GamePro.exe';game.write_bytes(b'neutral launcher');h=digest(game)
+    cfg=b'[DEFAULT]\r\nNextBoot_BasicFolder=R18_BasicData_EN\r\n'
+    (home/'Game.ini').write_bytes(cfg)
+    for folder in ('BasicData',*ENGLISH_PAIR,'BasicData_SC','MapData'):
+        (data/(folder+'.wolf')).write_bytes(b'DX\x08\0'+folder.encode())
+    originals={p:p.read_bytes() for p in home.rglob('*') if p.is_file()}
+    reader=side/'neutral-reader.exe';reader.write_bytes(b'neutral')
+    db,project=database()
+    fixture_map=bytes(10)+b'WOLFM\0'+u(0)+u(100)+bytes([101])+st(b'Neutral')+u(0)+u(1)+u(1)+u(0)+b'\xa0'
+    def provider(exe,stage,g):
+        folder=native_basic_folder(stage)
+        assert folder in ENGLISH_PAIR and (stage/'Data'/(folder+'.wolf')).is_file()
+        basic=stage/'Data'/folder;basic.mkdir()
+        event=common(202 if folder==ENGLISH_PAIR[1] else 144)
+        for name in ('CommonEvent.dat','Game.dat','TileSetData.dat'):
+            (basic/name).write_bytes(event if name.startswith('Common') else b'neutral')
+        for name in NATIVE_CORE[1:]:
+            (basic/name).write_bytes(db);(basic/name).with_suffix('.project').write_bytes(project)
+        maps=stage/'Data/MapData';maps.mkdir();(maps/'Map001.mps').write_bytes(fixture_map)
+        return 0
+    actual_obtain=adaptadores.obtain
+    def fake_obtain(home,side,game,ignored,worker,**kwargs):
+        return obtain(home,side,game,reader,worker,provider,**kwargs)
+    adaptadores.obtain=fake_obtain
+    try:
+        session=types.SimpleNamespace(slug='WOLF',worker={},live={},opus=collections.defaultdict(int),
+                                      common={'revision':'neutral'},done=threading.Event(),persist=lambda *args:None)
+        ad=Adapter(session,game,side,h,side/'exchange');ad.prepare()
+        assert ad.worker['state']=='index',ad.worker
+        assert set(ad.wolf_locale_sources)==set(ENGLISH_PAIR)
+        assert ad.worker['native_companion_status']=={ENGLISH_PAIR[0]:'validated'}
+        assert all(not (ad.copy/'Data'/(name+'.wolf')).exists() for name in ENGLISH_PAIR)
+        assert (ad.copy/'Data/BasicData_SC.wolf').read_bytes()==originals[data/'BasicData_SC.wolf']
+        assert same_export_maps(*ad.wolf_locale_sources.values())
+        ad.bank=WolfBank(home,side,h,ad.s.opus,ad.wolf_content_id,ad.wolf_related_content)
+        ad.bank.known[('dialogue','Please open the door.')]='Abre la puerta.'
+        ad.index()
+        assert set(ad.worker['native_prepared_locales'])==set(ENGLISH_PAIR)
+        assert ad.worker['native_core_unparsed']==0 and ad.worker['database_files']==6
+        assert all(ad.worker['native_locale_results'][folder]['replacements']>0 for folder in ENGLISH_PAIR)
+        assert sum(p.suffix=='.mps' for p in set(ad.docs)|set(ad.wolf_audit_only))==1
+        for name in ENGLISH_PAIR:
+            target=ad.copy/'Data'/name/'CommonEvent.dat'
+            assert 'Abre la puerta.' in [x[3] for x in Resource(target.read_bytes()).slots]
+            assert ad.docs[target].same_structure(ad.docs[target].reopen(target.read_bytes()))
+        assert all(p.read_bytes()==v for p,v in originals.items())
+        assert (ad.copy/'Game.ini').read_bytes()==cfg
+        # Engine consumes its one-shot config. The fingerprint-bound receipt
+        # retains the explicit prior choice, rather than reverting to BasicData.
+        (ad.copy/'Game.ini').write_bytes(b'[DEFAULT]\r\nNextBoot_BasicFolder=\r\n')
+        folder,origin=retained_native_folder(home,ad.copy,side,h)
+        assert folder==ENGLISH_PAIR[1] and origin=='retained_selection'
+        assert native_launch_args(ad.copy,folder,True,ad.worker['native_prepared_locales'])==['-basic',ENGLISH_PAIR[1],'-basic2',ENGLISH_PAIR[0]]
+        route_observation(['GamePro.exe','-basic',ENGLISH_PAIR[0]],folder,ad.worker)
+        assert ad.worker['native_route_state']=='prepared_requested' and not ad.worker['native_route_verified']
+        assert remember_native_folder(home,ad.copy,side,h,ENGLISH_PAIR[0],ad.worker['native_prepared_locales'])
+        assert retained_native_folder(home,ad.copy,side,h)[0]==ENGLISH_PAIR[0]
+        # Explicit language selection outranks history. Never promote the
+        # normal edition to the edition-prefixed variant as its fallback.
+        (ad.copy/'Game.ini').write_bytes(b'[DEFAULT]\nNextBoot_BasicFolder=BasicData_EN\n')
+        assert native_launch_args(ad.copy,ENGLISH_PAIR[0],False,ENGLISH_PAIR)==['-basic',ENGLISH_PAIR[0]]
+        assert retained_native_folder(home,ad.copy,side,h)==(ENGLISH_PAIR[0],'game_config')
+        (ad.copy/'Game.ini').write_bytes(cfg)
+        assert retained_native_folder(home,ad.copy,side,h)==(ENGLISH_PAIR[1],'game_config')
+        other=ad.wolf_locale_sources[ENGLISH_PAIR[0]]/'Data/MapData/Map001.mps'
+        raw=other.read_bytes();other.write_bytes(raw+b'changed')
+        try:same_export_maps(*ad.wolf_locale_sources.values());raise AssertionError('different map accepted')
+        except ValueError:pass
+        other.write_bytes(raw)
+        ad.bank.close()
+    finally:adaptadores.obtain=actual_obtain
+    print('WOLF_DUAL_ENGLISH_NATIVE_COPIES_SHARED_MAPS_RETAINED_SELECTION_READBACK_OK',flush=True)
+
 def real_provider_smoke(d):
     provider=Path(__file__).with_name('UberWolfCli.exe').resolve()
     if os.name!='nt' or not provider.is_file():return
@@ -879,7 +1007,7 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);packed_locale_c3_ca_tests(d);active_locale_page_queue_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);translation_list_tests(d);translatorpp_tests(d);bound_native_database_tests(d);display_numeric_page_tests(d);native_basic_locale_tests(d);native_basic_scoped_export_tests(d);native_csv_contract_tests(d);evtext_family_tests(d);evtext_page_priority_tests(d);evtext_auto_priority_tests(d);native_bare_e_menu_tests(d);native_startup_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
+        packed_tests(d);packed_locale_c3_ca_tests(d);active_locale_page_queue_tests(d);native_route_display_regressions(d);dual_native_locale_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);translation_list_tests(d);translatorpp_tests(d);bound_native_database_tests(d);display_numeric_page_tests(d);native_basic_locale_tests(d);native_basic_scoped_export_tests(d);native_csv_contract_tests(d);evtext_family_tests(d);evtext_page_priority_tests(d);evtext_auto_priority_tests(d);native_bare_e_menu_tests(d);native_startup_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
     print('WOLF432_DETECTION_BUDGET_STORAGE_COVERAGE_OK')
 def regression434(d):
     from wolf_bank import english_residual

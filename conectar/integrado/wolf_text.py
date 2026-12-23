@@ -684,7 +684,7 @@ def bind_open_database(data,export,ascii_compat=False):
 class Resource:
     """Offsets accepted only after full schema/EOF validation."""
     def __init__(self,data,project=None,ascii_compat=False,character_message=False,center_choices=False,variable_dialogue=False,scene_profile=None):
-        self.source=data;self.project=project;self.ascii_compat=ascii_compat;self.character_message=character_message
+        self.source=data;self.project=project;self.ascii_compat=ascii_compat;self.character_message=character_message;self.probe_pairs=[]
         self.export_schema_bound=isinstance(project,_BoundDatabaseSchema)
         self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.slots=Slots(character_message,center_choices,variable_dialogue);self.slots.opening_events=(73,72) if __import__('hashlib').sha256(data).hexdigest()=='57dabd0b7e09faa663510cf4f30e55e606f4f6da2f537a0710faacc241f3d54d' else ();self.fit_skipped=0;self.misses=collections.Counter();self.layout_applied=0
         # Match the fully inspected common-event resource, not executable hashes
@@ -751,7 +751,7 @@ class Resource:
             h.update(role.encode('ascii')+b'\0');pos=b
         h.update(self.body[pos:]);return h.hexdigest()
     def build(self,lookup):
-        chunks=[];pos=0;changes=[];choices=0;self.fit_skipped=0;self.misses.clear();self.wrapped=0;self.fit_alternatives=0;self.picture_fit_recovered=0;self.encoding_normalized=0
+        chunks=[];pos=0;changes=[];choices=0;self.probe_pairs=[];self.fit_skipped=0;self.misses.clear();self.wrapped=0;self.fit_alternatives=0;self.picture_fit_recovered=0;self.encoding_normalized=0
         body=self.normalized_body();self.layout_applied=sum(self.body[p:p+len(v)]!=v for p,v in self.slots.layout.items())
         # Resolve each display-variable domain atomically. Comparisons and
         # assignments reuse the same exact translation; no collision, no
@@ -851,8 +851,15 @@ class Resource:
         verified=self.reopen(out)
         require(self.same_structure(verified) and verified.normalized_body()==verified.body,'RELECTURA')
         changed={p:v for p,e,k,v in changes}
+        preferred=[];other=[]
         for (p,q,role,source),(_,_,_,value) in zip(self.slots,verified.slots):
             require(value==changed.get(p,source),'LITERAL')
+            # These are actual complete field values after encoding and
+            # geometry, not the bank's fragments or proposed alternatives.
+            if p in changed and role in ('dialogue','picture') and 18<=len(source)<=240 and 18<=len(value)<=240:
+                group=preferred if p in self.slots.priority else other
+                if len(group)<64:group.append((source,value))
+        self.probe_pairs=list(dict.fromkeys(preferred+other))[:64]
         return out,len(changes),choices
 
 
@@ -871,11 +878,11 @@ OPENING_MAP_RANGES={
 def opening_priority(docs):
     """Prioritize direct startup maps and only their explicit common-event calls."""
     title=re.compile(r'(?i)(?:title(?:map)?|start(?:map)?|opening|prologue|intro|op)(?:[_ -]?\d+)?')
-    calls=set();marked=0;common=None
+    calls=set();marked=0;commons=[]
     for path,doc in docs.items():
         if not isinstance(doc,Resource):continue
         if path.name.casefold()=='commonevent.dat':
-            common=doc
+            commons.append(doc)
             limits=OPENING_COMMON_RANGES.get(hashlib.sha256(doc.source).hexdigest(),{})
             seen=collections.Counter()
             for p,_,role,_ in doc.slots:
@@ -895,16 +902,16 @@ def opening_priority(docs):
             selected=[p for p,e,role,t in doc.slots if role in ('dialogue','choice','picture')][:128]
             doc.slots.priority.update(selected);marked+=int(bool(selected))
             calls.update(doc.slots.calls.get(-1,set()))
-    if common and calls:
+    for common in commons if calls else ():
         # Bounded direct call graph. No inference of branches or variables.
-        first=set(calls)
-        for event in sorted(first)[:32]:calls.update(common.slots.calls.get(event,set()))
-        candidates=[(p,common.slots.events.get(p)) for p,e,role,t in common.slots if role=='dialogue' and common.slots.events.get(p) in calls]
+        direct=set(calls);first=set(direct)
+        for event in sorted(first)[:32]:direct.update(common.slots.calls.get(event,set()))
+        candidates=[(p,common.slots.events.get(p)) for p,e,role,t in common.slots if role=='dialogue' and common.slots.events.get(p) in direct]
         counts=collections.Counter()
         for p,event in candidates:
             if len(common.slots.priority)>=1200:break
             if counts[event]<96:common.slots.priority.add(p);counts[event]+=1
-        marked+=int(bool(counts))
+        if counts:common.opening_rank=0;marked+=1
     if not marked and not any(getattr(d.slots,'priority',()) or getattr(d,'opening_priority',()) for d in docs.values()):
         # Some title screens have no literal dialog. Sample the first pages of
         # short map scripts, rather than letting a huge common-event DB starve
@@ -915,7 +922,8 @@ def opening_priority(docs):
             if selected:doc.slots.priority.update(selected);doc.opening_rank=0;marked+=1
     # An audited menu binding is high priority; the original assignments
     # and their comparisons are an atomic unit.
-    if common and common.slots.menu_members:common.slots.priority.update(common.slots.menu_members)
+    for common in commons:
+        if common.slots.menu_members:common.slots.priority.update(common.slots.menu_members)
     for path,doc in docs.items():
         if isinstance(doc,Resource) and path.suffix.lower()=='.mps' and doc.bare_e_fields and doc.structural_digest() in OPENING_E_STRUCTURES:
             selected=[p for p,_,role,_ in doc.slots if role in ('dialogue','choice')][:96]

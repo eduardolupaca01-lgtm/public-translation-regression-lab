@@ -74,7 +74,9 @@ class Session:
             f"Opciones por BD {w.get('variable_choices',0)}" if w.get('variable_choices') else '',
             "Paquete · "+w.get('archive_phase','') if w.get('archive_phase') else '',
             f"Idioma preparado: {w['native_basic_folder']}" if self.slug=='WOLF' and w.get('native_basic_folder') else '',
-            f"Idioma cambió: {w.get('native_locale_next_boot','')} · Reabrir IA" if self.slug=='WOLF' and w.get('native_locale_restart_required') else '',
+            f"Ruta solicitada: {w['native_route_requested']}" if self.slug=='WOLF' and w.get('native_route_requested') else '',
+            f"Idiomas preparados: {len(w.get('native_prepared_locales',()))}" if self.slug=='WOLF' and w.get('native_prepared_locales') else '',
+            f"Cambio de ruta: {w.get('native_locale_next_boot') or w.get('native_route_requested') or '?'} · Reabrir IA" if self.slug=='WOLF' and w.get('native_locale_restart_required') else '',
             f"Bloques {w.get('page_primary_pending',0)} · Alternativas {w.get('page_alternate_pending',0)}" if self.slug=='WOLF' and w.get('page_queue_enabled') else '', 
             f"Reflujo {w.get('dialogue_wrapped',0)} · Bloques incompletos {w.get('dialogue_incomplete',0)}" if self.slug=='WOLF' else '',
             f"Rutas multimedia {w.get('legacy_asset_aliases',0)} · No resueltas {w.get('legacy_asset_unresolved',0)}" if self.slug=='WOLF' and (w.get('legacy_asset_aliases') or w.get('legacy_asset_unresolved')) else '',
@@ -123,7 +125,7 @@ class Session:
                 ad.work(True,startup=True)
                 if ad.procgame!=game and self.worker['state'] not in ('error','unsupported'):
                     from wolf_archive import legacy_aliases
-                    try:ad.wolf_alias_sources=legacy_aliases(ad.wolf_source,ad.copy,side,self.worker)
+                    try:ad.wolf_alias_sources=legacy_aliases(ad.wolf_source,ad.copy,side,self.worker,basic_folder=ad.wolf_basic_folder)
                     except (ValueError,OSError,UnicodeError) as exc:self.worker['legacy_path_error']=type(exc).__name__
                 if self.worker['state']=='unsupported':
                     ad.procgame=game
@@ -159,6 +161,9 @@ class Session:
             self.worker['activation']='config_explicita'
         try:
             args=ad.dictionary.launch(env) if ad.dictionary else [str(ad.procgame)]
+            if self.slug=='WOLF' and ad.procgame!=game:
+                from wolf_launch import native_launch_args
+                args+=native_launch_args(ad.copy,ad.wolf_basic_folder,retained=getattr(ad,'wolf_locale_retained',False),prepared=self.worker.get('native_prepared_locales',()))
             launch=lambda:subprocess.Popen(args,cwd=ad.procgame.parent,shell=False,env=env)
             p=retry_start(launch,onretry=lambda n:self.session.update(launch_retries=n)) if self.slug=='WOLF' else launch()
         except BaseException:
@@ -166,12 +171,17 @@ class Session:
             raise
         self.session.update(pid=p.pid,state='running',private_copy=ad.procgame!=game)
         vivos={psutil.Process(p.pid)};activos={p.pid}
-        if self.slug=='WOLF':ad.wolf_running=True
+        if self.slug=='WOLF':
+            ad.wolf_running=True
+            if ad.procgame!=game:
+                from wolf_launch import route_observation
+                try:route_observation(next(iter(vivos)).cmdline(),ad.wolf_basic_folder,self.worker)
+                except (OSError,psutil.Error):route_observation(None,ad.wolf_basic_folder,self.worker)
         task=None
         if self.slug!='WOLF' or background_needed(self.worker):
             task=threading.Thread(target=ad.work,daemon=True);task.start()
         elif self.worker['state']!='unsupported' and self.worker['state']!='error':self.worker['state']='resources'
-        refresh=0;l=self.live;config_restored=False;child_deadline=time.monotonic()+90;wolf_probe_started=False;wolf_locale_next=0;wolf_locale_grace=0
+        refresh=0;l=self.live;config_restored=False;child_deadline=time.monotonic()+90;wolf_probe_started=False;wolf_locale_next=0;wolf_locale_grace=0;wolf_active_pid=p.pid
         try:
             while True:
                 win32gui.PumpWaitingMessages()
@@ -194,6 +204,21 @@ class Session:
                                 except (OSError,psutil.Error):pass
                         except psutil.Error:vivos.discard(q)
                     activos={q.pid for q in vivos}
+                    if self.slug=='WOLF' and ad.procgame!=game and wolf_active_pid not in activos:
+                        from wolf_launch import route_observation
+                        for q in list(vivos):
+                            if q.pid==wolf_active_pid:continue
+                            try:
+                                if Path(q.exe()).resolve()!=ad.procgame.resolve() or q.create_time()<self.common['started_unix']-1:continue
+                                wolf_active_pid=q.pid;self.session['pid']=q.pid;wolf_probe_started=False;wolf_locale_grace=0
+                                route_observation(q.cmdline(),ad.wolf_basic_folder,self.worker)
+                                self.worker['native_restarted']=True
+                                try:
+                                    from wolf_launch import remember_native_folder
+                                    remember_native_folder(ad.home,ad.copy,side,sha,self.worker.get('native_route_requested'),self.worker.get('native_prepared_locales',()))
+                                except (OSError,ValueError):self.worker['native_locale_receipt']='unavailable'
+                                break
+                            except (OSError,psutil.Error):continue
                     if not vivos and ad.activation and not self.session.get('player_ready'):
                         # El lanzador dura poco. Solo aceptar al reproductor de esta carpeta y esta sesión.
                         for child in psutil.process_iter():
@@ -221,20 +246,29 @@ class Session:
                         self.worker['activation']='config_restaurada'
                     if not vivos:
                         if self.slug=='WOLF' and ad.procgame!=game:
-                            from wolf_launch import locale_observation
-                            if locale_observation(ad.copy,ad.wolf_basic_folder,self.worker):
-                                # A native language change can restart the exact
-                                # private executable. Don't finalize loaded files
-                                # while the replacement process is starting.
-                                if not wolf_locale_grace:wolf_locale_grace=time.monotonic()+2
-                                for child in psutil.process_iter(['name']):
-                                    if (child.info['name'] or '').casefold()!=game.name.casefold():continue
-                                    try:
-                                        if Path(child.exe()).resolve()==ad.procgame.resolve() and child.create_time()>=self.common['started_unix']-1:
-                                            vivos.add(child);activos.add(child.pid);break
-                                    except (OSError,psutil.Error):pass
-                                if vivos or time.monotonic()<wolf_locale_grace:
-                                    self.persist();time.sleep(.1);continue
+                            from wolf_launch import locale_observation,route_observation
+                            locale_observation(ad.copy,ad.wolf_basic_folder,self.worker)
+                            # Native restart may already have consumed NextBoot.
+                            # Wait briefly for the same exact private executable,
+                            # regardless of the optional config's current value.
+                            if not wolf_locale_grace:wolf_locale_grace=time.monotonic()+2
+                            for child in psutil.process_iter(['name']):
+                                if (child.info['name'] or '').casefold()!=game.name.casefold():continue
+                                try:
+                                    if child.pid!=wolf_active_pid and Path(child.exe()).resolve()==ad.procgame.resolve() and child.create_time()>=self.common['started_unix']-1:
+                                        vivos.add(child);activos.add(child.pid);wolf_active_pid=child.pid
+                                        self.session['pid']=child.pid;wolf_probe_started=False;wolf_locale_grace=0
+                                        try:route_observation(child.cmdline(),ad.wolf_basic_folder,self.worker)
+                                        except (OSError,psutil.Error):route_observation(None,ad.wolf_basic_folder,self.worker)
+                                        self.worker['native_restarted']=True
+                                        try:
+                                            from wolf_launch import remember_native_folder
+                                            remember_native_folder(ad.home,ad.copy,side,sha,self.worker.get('native_route_requested'),self.worker.get('native_prepared_locales',()))
+                                        except (OSError,ValueError):self.worker['native_locale_receipt']='unavailable'
+                                        break
+                                except (OSError,psutil.Error):pass
+                            if vivos or time.monotonic()<wolf_locale_grace:
+                                self.persist();time.sleep(.1);continue
                         if ((ad.activation and not self.session.get('player_ready')) or (ad.java_profile and not self.session.get('java_ready'))) and time.monotonic()<child_deadline:
                             self.persist();time.sleep(.1);continue
                         self.game_exited.set();break
@@ -245,9 +279,10 @@ class Session:
                         self.session['window_ready']=True
                         if self.slug=='WOLF' and not wolf_probe_started and ad.procgame!=game and ad.wolf_probe_pairs:
                             wolf_probe_started=True
-                            def check_wolf_memory():
+                            def check_wolf_memory(pid=wolf_active_pid):
                                 from wolf_runtime import probe
-                                self.worker['native_memory_probe']=probe(p.pid,ad.procgame,list(ad.wolf_probe_pairs))
+                                report=probe(pid,ad.procgame,list(ad.wolf_probe_pairs))
+                                if pid==wolf_active_pid:self.worker['native_memory_probe']=report
                             threading.Thread(target=check_wolf_memory,daemon=True).start()
                         if 121 in hot:self.detail=not self.detail;l['f10']+=1
                     if r:

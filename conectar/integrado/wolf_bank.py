@@ -14,7 +14,7 @@ LABELS={
  'confirm':'Aceptar','cancel':'Cancelar','delete':'Borrar','keyboard input':'Teclado',
  'lower':'minús.','upper':'MAYÚS.','case':'Letra','critical':'Crítico',
  'townsfolk opinion':'Opinión local','condition:':'Estado:','affection:':'Afecto:','interest:':'Interés:',
- 'day':'Día','next':'Sig.','wary':'Cauta','change name':'Cambiar nombre',
+ 'name':'Nombre','day':'Día','next':'Sig.','wary':'Cauta','change name':'Cambiar nombre',
  'sun':'Dom','mon':'Lun','tue':'Mar','wed':'Mié','thu':'Jue','fri':'Vie','sat':'Sáb',
  'you have nothing.':'No tienes nada.','no label':'Sin etiqueta',
  'escape success chance':'Prob. de huida','go for delivery':'Ir a entrega','stop':'Parar','to destination':'A destino',
@@ -29,6 +29,12 @@ COLON_ACTOR=re.compile(r"^([A-ZÀ-Üぁ-ヿ一-鿿][A-Za-zÀ-ÿぁ-ヿ一-鿿 �
 AT_ACTOR=re.compile(r"^[＠@]([A-Za-zÀ-ÿぁ-ヿ一-鿿 ・.'’-]{1,35})(?:\r\n|\n|\r)")
 NARRATION=re.compile(r'^[>＞]+[ \t]*')
 HONORIFIC=re.compile(r'-(?:kun|chan|san|sama|sensei|senpai)[.!?,…]*\Z',re.I)
+# Inferred speaker roles are not proper names. Preserve the speaker
+# prefix itself, but don't prevent its ordinary words from being localized.
+GENERIC_ACTOR=re.compile(r"(?:townsfolk|townsman|townswoman|villager|merchant|shopkeeper|guard|narrator|student|teacher|passerby|man|woman|boy|girl|citizen|customer|worker|name)(?:[ -]+[A-Z0-9])?",re.I)
+def actor_name_is_generic(name):
+    return bool(GENERIC_ACTOR.fullmatch(name.strip()))
+BRACKET_LABEL=re.compile(r"\[(Name)\]([ \t]*[:：][ \t]*)(.*)",re.I)
 BREAKS=re.compile(r'(\r\n|\r|\n)')
 # Standalone numeric labels in multi-line native display pages. The number,
 # operator, sign and spacing are not passed to MT. A variable name is kept.
@@ -61,6 +67,11 @@ def parts(text,names=()):
             if j%2 or not line.strip():yield False,line;continue
             if line!=line.lstrip():yield False,line[:len(line)-len(line.lstrip())]
             visible=line.strip()
+            label=BRACKET_LABEL.fullmatch(visible)
+            if label and (not label[3] or label[3].casefold() in names or re.fullmatch(r"[A-ZÀ-Ü][A-Za-zÀ-ÿ'-]{0,23}(?: [A-ZÀ-Ü][A-Za-zÀ-ÿ'-]{0,23}){0,2}",label[3])):
+                yield False,'[';yield True,label[1];yield False,']'+label[2]+label[3]
+                if line!=line.rstrip():yield False,line[len(line.rstrip()):]
+                continue
             numeric=DISPLAY_ASSIGNMENT.fullmatch(visible) if BREAKS.search(text) else None
             if numeric:
                 label=numeric['label']
@@ -363,7 +374,7 @@ class WolfBank(Bank):
         return keys
     def prior(self,role,text):
         if text.strip() in LANGUAGE_IDS:return text
-        if (role=='choice' or role=='dialogue' and text.casefold() in ('値','energy')) and text.casefold() in LABELS:
+        if (role=='choice' or role=='dialogue' and text.casefold() in ('値','energy','name','townsfolk opinion')) and text.casefold() in LABELS:
             k=role,text
             if k not in self.known:
                 value=LABELS[text.casefold()]
@@ -404,7 +415,7 @@ class WolfBank(Bank):
             if not (value and value!=text and ESCAPE.findall(value)==ESCAPE.findall(text) and
                     (not actor or value.startswith(actor)) and
                     (not visible_payload(text[len(actor):]) or visible_payload(value[len(actor):])) and
-                    not lost_names(text,value,self.names) and
+                    (not lost_names(text,value,self.names) or text.casefold() in LABELS and value.casefold()==LABELS[text.casefold()].casefold()) and
                     len(value)<=max(35,int(len(text)*(4 if JP.search(text) else 2))+5)):return False
             if english_residual(ESCAPE.sub('',text[len(actor):]),ESCAPE.sub('',value[len(actor):]),self.names):
                 reasons.add('mixed_language');return False

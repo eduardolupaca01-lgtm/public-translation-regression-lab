@@ -77,7 +77,7 @@ DEFAULT_BASIC = "BasicData"
 NATIVE_CORE = ("CommonEvent.dat", "DataBase.dat", "CDataBase.dat", "SysDatabase.dat")
 
 
-def native_basic_folder(home):
+def native_basic_folder(home,empty_default=DEFAULT_BASIC):
     import re
     from pathlib import Path
     from wolf_memory import ordinary
@@ -86,7 +86,7 @@ def native_basic_folder(home):
         raise ValueError("WOLF_BASIC_CONFIG")
     path = home / "Game.ini"
     if not path.exists() and not path.is_symlink():
-        return DEFAULT_BASIC
+        return empty_default
     if not ordinary(path) or not path.is_file() or path.stat().st_size > 256 << 10:
         raise ValueError("WOLF_BASIC_CONFIG")
     raw = path.read_bytes()
@@ -111,7 +111,8 @@ def native_basic_folder(home):
     if len(values) > 1:
         raise ValueError("WOLF_BASIC_CONFIG_AMBIGUA")
     value = values[0] if values else ""
-    if not value or value.casefold() == DEFAULT_BASIC.casefold():
+    if not value:return empty_default
+    if value.casefold() == DEFAULT_BASIC.casefold():
         return DEFAULT_BASIC
     # Narrow single-component Windows-safe names, no paths or aliases.
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,63}", value):
@@ -183,19 +184,143 @@ def verify_native_basic(home, folder, private=None):
     return basic
 
 
+ENGLISH_PAIR=('BasicData_EN','R18_BasicData_EN')
+
+def paired_english_folders(home):
+    """Recognize a complete split pair, not an arbitrary guessed locale."""
+    from pathlib import Path
+    from wolf_archive import packed_english_locale
+    home=Path(home)
+    return ENGLISH_PAIR if all(packed_english_locale(home,f) for f in ENGLISH_PAIR) else ()
+
+def retained_native_folder(home,launch_root,side,sha):
+    """An explicit next boot always wins. When the one-shot value is
+    consumed, resume only a previously proven game-selected split locale
+    tied to the original resource fingerprint. Never choose the edition."""
+    import json
+    from pathlib import Path
+    from wolf_memory import ordinary,content_identity
+    explicit=native_basic_folder(launch_root,None)
+    if explicit is not None:return explicit,'game_config'
+    pair=paired_english_folders(home)
+    receipt=Path(side)/'wolf-selected-locale-v1.json'
+    if pair and ordinary(receipt) and receipt.is_file() and receipt.stat().st_size<=4096:
+        try:
+            saved=json.loads(receipt.read_text('utf8'));folder=saved.get('folder')
+            if folder in pair and saved.get('game')==sha and saved.get('content')==content_identity(home,sha,folder):
+                return folder,'retained_selection'
+            if folder==DEFAULT_BASIC and saved.get('game')==sha:return DEFAULT_BASIC,'retained_default'
+        except (OSError,ValueError,TypeError):pass
+    # Versions before this receipt extracted a split pack only on an
+    # explicit native selection. Adopt a single exact legacy export;
+    # never choose between two ambiguous previously selected editions.
+    if pair and not receipt.exists():
+        known=[]
+        from wolf_archive import archives,sha as file_sha
+        for folder in pair:
+            export=Path(side)/('wolf-export-v1-'+folder);rec=export/'receipt.json'
+            try:
+                if not all(ordinary(p) for p in (export,rec)) or not rec.is_file() or rec.stat().st_size>4<<20:continue
+                identity=json.loads(rec.read_text('utf8')).get('identity')
+                expected={'version':1,'game':sha,'archives':{p.relative_to(home).as_posix():file_sha(p) for p in archives(home,folder)}}
+                if identity==expected:known.append(folder)
+            except (OSError,ValueError,TypeError):pass
+        if len(known)==1:return known[0],'legacy_selected_export'
+    return DEFAULT_BASIC,'default'
+
+def check_private_locale(root,folder):
+    from pathlib import Path
+    from wolf_memory import ordinary
+    data=Path(root)/'Data';basic=data/folder
+    if not all(ordinary(p) and p.is_dir() for p in (data,basic)):
+        raise ValueError("WOLF_BASIC_FALTA")
+    if any((data/(folder+ext)).exists() or (data/(folder+ext)).is_symlink() for ext in ('.wolf','.data')):
+        raise ValueError("WOLF_BASIC_PAQUETE_AMBIGUO")
+    for name in (*NATIVE_CORE,'Game.dat','TileSetData.dat'):
+        p=basic/name
+        if not ordinary(p) or not p.is_file() or not p.stat().st_size:
+            raise ValueError("WOLF_BASIC_INCOMPLETA")
+
+def remember_native_folder(home,root,side,sha,folder,prepared):
+    """Selection hint only; never marks rendering verified or changes game configuration."""
+    import json,tempfile
+    from pathlib import Path
+    from wolf_memory import ordinary,content_identity
+    if folder not in prepared or folder not in (DEFAULT_BASIC,*paired_english_folders(home)):return False
+    if not paired_english_folders(home):return False
+    check_private_locale(root,folder)
+    path=Path(side)/'wolf-selected-locale-v1.json'
+    if path.is_symlink() or path.exists() and not ordinary(path):raise ValueError('WOLF_BASIC_CONFIG')
+    data={'game':sha,'folder':folder,'content':content_identity(home,sha,folder)}
+    with tempfile.NamedTemporaryFile(dir=side,delete=False) as f:
+        tmp=Path(f.name);f.write(json.dumps(data,sort_keys=True).encode())
+    try:tmp.replace(path)
+    finally:tmp.unlink(missing_ok=True)
+    return True
+
+def native_launch_args(root,folder,retained=False,prepared=()):
+    """Pin the prepared route. Explicit config beats a retained choice."""
+    explicit=native_basic_folder(root,None)
+    if folder==DEFAULT_BASIC:
+        if explicit not in (None,DEFAULT_BASIC):raise ValueError("WOLF_BASIC_CAMBIO")
+        return []
+    if explicit!=folder and not (explicit is None and retained and folder in prepared):
+        raise ValueError("WOLF_BASIC_CAMBIO")
+    check_private_locale(root,folder)
+    args=['-basic',folder]
+    # Never select an edition-prefixed folder as a fallback for the normal
+    # edition. The known normal English pack is only a fallback in this direction.
+    if folder==ENGLISH_PAIR[1] and ENGLISH_PAIR[0] in prepared:
+        check_private_locale(root,ENGLISH_PAIR[0])
+        args+=['-basic2',ENGLISH_PAIR[0]]
+    return args
+
+
+def native_argv_folders(argv):
+    """Read only the documented folder switches, never expose other args.
+    A requested route is not confirmation of actual resource consumption."""
+    import re
+    if not argv:return {}
+    result={}
+    for i,arg in enumerate(argv[1:],1):
+        key=arg.casefold()
+        if key not in ('-basic','-basic2'):continue
+        if key in result or i+1>=len(argv):return {}
+        value=argv[i+1]
+        if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_-]{0,63}',value) or re.fullmatch(r'(?i)(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])',value):
+            return {}
+        result[key]=value
+    return result
+
+
+def route_observation(argv,prepared,worker):
+    if argv is None:
+        worker.update(native_route_state='argv_unavailable',native_route_requested=None,native_route_fallback=None)
+        return
+    values=native_argv_folders(argv)
+    primary=values.get('-basic');fallback=values.get('-basic2')
+    available={str(f).casefold() for f in worker.get('native_prepared_locales',())}|{prepared.casefold()}
+    if primary:state='prepared_requested' if primary.casefold() in available else 'other_locale_requested'
+    elif fallback:state='fallback_requested_unverified'
+    else:state='no_explicit_route'
+    worker.update(native_route_requested=primary,native_route_fallback=fallback,native_route_state=state,
+                  native_route_verified=False)
+    if state=='other_locale_requested':worker['presentation_verified']=False
+
+
 def locale_observation(root,active,worker):
-    """Observe only the private configuration; never force a language."""
-    try:next_folder=native_basic_folder(root)
+    """NextBoot is consumed at startup, not an actual current-locale read.
+    Empty/missing must not imply a native switch back to BasicData."""
+    try:next_folder=native_basic_folder(root,None)
     except (OSError,ValueError):
         worker['native_locale_read']='retry'
         return False
-    changed=next_folder!=active
+    changed=next_folder is not None and next_folder.casefold()!=active.casefold()
     worker.update(native_basic_folder=active,native_locale_next_boot=next_folder,
                   native_locale_changed=changed,native_locale_read='ok',
-                  native_locale_restart_required=changed)
+                  native_locale_restart_required=(changed and next_folder not in worker.get('native_prepared_locales',())) or worker.get('native_route_state')=='other_locale_requested')
     if changed:worker['presentation_verified']=False
     return changed
-
 
 def event_page_queue(primary,groups,opening,repair,labels,ordered):
     """Prioritize complete primary assemblies, then alternatives. Each
