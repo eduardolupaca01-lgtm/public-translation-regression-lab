@@ -296,7 +296,7 @@ def active_locale_page_queue_tests(d):
     order=event_page_queue(primary,groups,[opening,alt],[],[menu],dict.fromkeys([alt,opening,menu,*groups[0],*groups[1]]))
     assert order[:2]==[opening,menu] and order[14]==groups[1][0] and order[-1]==alt
     assert len(order)==len(primary)+1 and startup_mode('event-page',5000,0)=='event-page'
-    assert preparation_budget('event-page',True,True)==20
+    assert preparation_budget('event-page',True,True)==15
     print('WOLF_ACTIVE_PRIVATE_LOCALE_EXACT_INPUTS_PAGE_QUEUE_OK',flush=True)
 
 def native_route_display_regressions(d):
@@ -744,7 +744,7 @@ def regression431(d):
     assert preparation_budget('30s',True)==15
     assert preparation_budget('auto',False,True)==15
     assert preparation_budget('cached',True)==0
-    assert preparation_budget('full',True)==float('inf')
+    assert preparation_budget('full',True)==15
     assert preparation_budget('',True,False,False)==30
     assert visible_payload('Mapa') and visible_payload('…')
     assert not visible_payload('  \u200b\u2060') and not visible_payload(r'\c[1]  ')
@@ -832,7 +832,7 @@ def start_tests(d):
     assert startup_mode('auto',8532,12464)=='cached'
     assert startup_mode('auto',2000,12464)=='cached'
     assert startup_mode('auto',8001,0)=='cached'
-    assert startup_mode('full',99999,123)=='full'
+    assert startup_mode('full',99999,123)=='opening'
     assert startup_mode('30s',1,0)=='opening'
     sha='123456789abc'+'0'*52;worker=Path(d)/'IATraductora.exe'
     class Proc:
@@ -1085,6 +1085,60 @@ def regression_v14(d):
     assert is_owned_launch(record,sha,exe,'Game.exe',lambda _:proc,include_finalizing=True)
     print('WOLF_V14_NPC_PAGE_CONTROL_AND_SUPPORT_BUNDLE_OK',flush=True)
 
+
+def regression_v15(d):
+    from wolf_fast_start import save_ready,restore_ready,RECEIPT,BUDGET,checkpoint
+    from wolf_launch import preparation_budget,startup_mode
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    import wolf_text,wolf_archive,wolf_bank,hashlib,shutil,time
+    root=Path(d)/'fast-v15';home=root/'source';side=root/'worker';copy=side/'juego'
+    for path in (home/'Data/BasicData',home/'Data/MapData',side):path.mkdir(parents=True)
+    game=home/'Game.exe';game.write_bytes(b'neutral executable fixture, never run')
+    exe_sha=hashlib.sha256(game.read_bytes()).hexdigest()
+    (home/'Data/BasicData/CommonEvent.dat').write_bytes(common(202))
+    (home/'Data/MapData/Map001.mps').write_bytes(b'neutral map fixture')
+    (home/'Data/BasicData/DataBase.dat').write_bytes(database()[0])
+    shutil.copytree(home,copy)
+    (copy/'.ia-copia-3').write_text(exe_sha)
+    localized=copy/'Data/BasicData/CommonEvent.dat';doc=Resource(localized.read_bytes())
+    written,n,c=doc.build(lambda role,t:'Abre la puerta.' if t=='Please open the door.' else None)
+    assert n==1;localized.write_bytes(written)
+    def make():
+        ad=SimpleNamespace(home=home,side=side,copy=copy,game=game,sha=exe_sha,
+                           wolf_content_id='b'*64,wolf_related_content=(),wolf_basic_folder='BasicData',
+                           wolf_source=home,wolf_locale_sources={},wolf_catalog_source=None,
+                           wolf_alias_sources=set(),worker={'state':'resources','native_core_unparsed':0,
+                           'unresolved_keys':30000},live={'resource_replacements':1,'resource_choices':0},
+                           docs={localized:doc},wolf_disk_verified={localized},procgame=copy/game.name)
+        return ad
+    saved=make();assert save_ready(saved)
+    restored=make()
+    begin=time.monotonic()
+    # The normal play handoff must not parse resources, load OPUS, copy
+    # assets or extract archives regardless of the pending queue.
+    with patch.object(wolf_text.Resource,'__init__',side_effect=AssertionError('parsed at launch')),          patch.object(wolf_archive,'obtain',side_effect=AssertionError('unpacked at launch')),          patch.object(wolf_bank.WolfBank,'load',side_effect=AssertionError('OPUS at launch')),          patch.object(shutil,'copyfile',side_effect=AssertionError('copied at launch')):
+        assert restore_ready(restored,begin+BUDGET)
+    assert restored.fast_launch and restored.worker['startup_policy']=='cached-background'
+    assert restored.worker['prelaunch_pending']==30000 and restored.worker['prelaunch_applied']==1
+    assert time.monotonic()-begin<15 and localized.read_bytes()==written
+    assert (home/'Data/BasicData/CommonEvent.dat').read_bytes()==doc.source
+    assert all(preparation_budget(mode,True)<=15 for mode in ('auto','full','30s','opening','static','event-page','evtext','cached'))
+    assert startup_mode('full',30000,1000)!='full'
+    # Any source/private change or expired deadline rejects the fast handoff.
+    try:restore_ready(make(),time.monotonic()-1);raise AssertionError('expired deadline accepted')
+    except TimeoutError:pass
+    with localized.open('ab') as f:f.write(b'x')
+    try:restore_ready(make(),time.monotonic()+15);raise AssertionError('altered private accepted')
+    except ValueError as e:assert str(e)=='WOLF_LISTO_COPIA_CAMBIO'
+    localized.write_bytes(written);assert save_ready(saved)
+    with (home/'Data/BasicData/CommonEvent.dat').open('ab') as f:f.write(b'x')
+    try:restore_ready(make(),time.monotonic()+15);raise AssertionError('altered source accepted')
+    except ValueError as e:assert str(e)=='WOLF_LISTO_ORIGEN_CAMBIO'
+    try:save_ready(saved);raise AssertionError('new source certified after play')
+    except ValueError as e:assert str(e)=='WOLF_LISTO_ORIGEN_CAMBIO'
+    print('WOLF_V15_FAST_HANDOFF_NO_INDEX_COPY_OR_OPUS_15S_OK',flush=True)
+
 def run():
     with tempfile.TemporaryDirectory() as d:
         # Match lectura.py: its executable directory is already resolved.
@@ -1199,7 +1253,7 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);packed_locale_c3_ca_tests(d);active_locale_page_queue_tests(d);native_route_display_regressions(d);dual_native_locale_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);regression_v11(d);regression_v12(d);regression_v13(d);regression_v14(d);translation_list_tests(d);translatorpp_tests(d);bound_native_database_tests(d);display_numeric_page_tests(d);native_basic_locale_tests(d);native_basic_scoped_export_tests(d);native_csv_contract_tests(d);evtext_family_tests(d);evtext_page_priority_tests(d);evtext_auto_priority_tests(d);native_bare_e_menu_tests(d);native_startup_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
+        packed_tests(d);packed_locale_c3_ca_tests(d);active_locale_page_queue_tests(d);native_route_display_regressions(d);dual_native_locale_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);regression_v11(d);regression_v12(d);regression_v13(d);regression_v14(d);regression_v15(d);translation_list_tests(d);translatorpp_tests(d);bound_native_database_tests(d);display_numeric_page_tests(d);native_basic_locale_tests(d);native_basic_scoped_export_tests(d);native_csv_contract_tests(d);evtext_family_tests(d);evtext_page_priority_tests(d);evtext_auto_priority_tests(d);native_bare_e_menu_tests(d);native_startup_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
     print('WOLF432_DETECTION_BUDGET_STORAGE_COVERAGE_OK')
 def regression434(d):
     from wolf_bank import english_residual
@@ -2104,7 +2158,7 @@ def evtext_page_priority_tests(d):
     assert list(ad.pending)[:2]==keys and ad.wolf_policy=='evtext',list(ad.pending)[:2]
     assert ad.worker['evtext_focus_pending']==2
     assert startup_mode(ad.wolf_policy,len(ad.pending),0)=='evtext'
-    assert preparation_budget('evtext',True)==20
+    assert preparation_budget('evtext',True)==15
     assert preparation_budget('opening',True)==15 and preparation_budget('cached',True)==0
     ad.bank.known[keys[0]]='Encuentra el libro azul.'
     ad.dirty.add(focus);ad.flush()
@@ -2123,7 +2177,7 @@ def evtext_page_priority_tests(d):
     assert order[:2]==[('dialogue','Open the red door.'),('dialogue','Close the red door.')]
     assert set(order)==set(ad.pending)
     ad.bank.db.close()
-    print('WOLF_EVTEXT_PAGE_PRIORITY_20S_COLLISION_SAFE_PRIVATE_OK',flush=True)
+    print('WOLF_EVTEXT_PAGE_PRIORITY_15S_COLLISION_SAFE_PRIVATE_OK',flush=True)
 
 
 def evtext_auto_priority_tests(d):

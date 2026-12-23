@@ -390,6 +390,18 @@ class WolfExportAdapter(Adapter):
             from wolf_native_startup import NativeStartup
             self.native_startup=NativeStartup(self,self.open_export.folder)
 
+    def prepare_fast(self,deadline):
+        from wolf_fast_start import restore_ready
+        restore_ready(self,deadline)
+        if self.wolf_basic_folder!='BasicData':
+            self.open_export=ExportPrefetch(self.home,self.worker,self.wolf_basic_folder)
+        # The explicitly bound native CSV experiment has its own recovery
+        # rules and never uses the ordinary fast-ready receipt.
+        from wolf_native_startup import NativeStartup
+        self.native_startup=NativeStartup(self,self.open_export.folder)
+        if self.native_startup.profile:raise ValueError('WOLF_LISTO_PERFIL')
+        return True
+
     def work(self,warm=False,startup=False):
         self.native_warm_launch=bool(warm and startup)
         policy=self.wolf_policy
@@ -519,3 +531,4 @@ class WolfExportAdapter(Adapter):
             if self.wolf_running:self.poll_evtext_observer()
             self.evtext_report(force=force)
             self.open_export.report(self.bank, force=force)
+

@@ -10,15 +10,15 @@ PREFIX = "conectar/integrado/"
 # Reviewed WOLF-only changes in shared host code; exact Git blob hashes
 # make any future unreviewed change to these files fail the build.
 SHARED = {
-    "adaptadores.py": "e41c050c84a73d4d177d5d93d642d2968e53338b",
-    "lanzador.go": "4bc0b4d71a66cbdc926903ad3f91851ff0a0aef7",
-    "lectura.py": "afd1946ea8065ef685333a4e381e0ac43b616b07",
-    "panel_windows.go": "4cb91ab503497d4b1bef12747f75fd5253b653ef",
+    "adaptadores.py": "5e26f88f21e78ab30bca34dd5bf863a7ee082ca0",
+    "lanzador.go": "ef9b1bb5d48d13577d2eb3b3e187d43b9619c7f8",
+    "lectura.py": "ccda1efdfeba0678cead2496e4736c4e355928cf",
+    "panel_windows.go": "f75d2a7868d1706a73d6de29ff0126e61bf50dcb",
     "integrar.py": "100b7e7a758d7898775651917d9afc0cff54f8ac",
     "verificar_test.go": "6328e10fedcbff8a36eaa4c7704c35a9e311477a",
 }
 # A limited, explicitly owned set for this release. New modules need review.
-OWNED = {"wolf_storage.py", "wolf_runtime.py", "wolf_preparation.py", "wolf_memory.py", "wolf_export_runtime.py", "wolf_native_startup.py", "WOLF_3396_NATIVE_CSV_LAB.md", "wolf_translatorpp.py", "wolf_translation_list.py", "wolf_text.py", "wolf_bank.py", "wolf_launch.py", "wolf_inventory.py", "wolf_catalog.py", "wolf_archive.py", "wolf_dx8.py", "test_wolf_dx8.py", "test_wolf417.py", "verify_wolf_isolation.py"}
+OWNED = {"wolf_fast_start.py", "wolf_storage.py", "wolf_runtime.py", "wolf_preparation.py", "wolf_memory.py", "wolf_export_runtime.py", "wolf_native_startup.py", "WOLF_3396_NATIVE_CSV_LAB.md", "wolf_translatorpp.py", "wolf_translation_list.py", "wolf_text.py", "wolf_bank.py", "wolf_launch.py", "wolf_inventory.py", "wolf_catalog.py", "wolf_archive.py", "wolf_dx8.py", "test_wolf_dx8.py", "test_wolf417.py", "verify_wolf_isolation.py"}
 WORKFLOW = ".github/workflows/conectar-piloto.yml"
 
 

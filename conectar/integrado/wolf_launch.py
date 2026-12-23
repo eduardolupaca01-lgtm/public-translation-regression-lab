@@ -18,10 +18,11 @@ def session_lock(path,locking=None,seconds=12,onretry=lambda n:None):
     if locking is None:
         import msvcrt
         locking=lambda f,release:msvcrt.locking(f.fileno(),msvcrt.LK_UNLCK if release else msvcrt.LK_NBLCK,1)
+    deadline=time.monotonic()+seconds
     with retry_start(lambda:path.open('a+b'),seconds=seconds,onretry=onretry) as f:
         def acquire():
             f.seek(0);locking(f,False)
-        retry_start(acquire,seconds=seconds,onretry=onretry)
+        retry_start(acquire,seconds=max(0,deadline-time.monotonic()),onretry=onretry)
         try:yield
         finally:
             f.seek(0)
@@ -35,7 +36,7 @@ def startup_mode(config,pending,variable_dialogues,opening_pending=0,static_pend
     """Default: apply cached resources, then translate asynchronously."""
     if config in ('evtext','event-page'):return config
     if config=='30s':return 'opening'
-    if config=='full':return 'full'
+    if config=='full':return 'opening' # legacy setting never blocks play
     if config=='auto' and pending and ((pending<=250 and static_pending>0) or (pending>=200 and static_pending>=max(120,pending*.6))):return 'static'
     if config=='auto' and opening_pending:return 'opening'
     return 'cached'
@@ -44,9 +45,8 @@ def preparation_budget(mode,startup,warm=False,wolf=True):
     # Inference budget, not a guaranteed total startup time: game copy,
     # resource indexing, model load and the current batch are not interruptible.
     if not wolf:return 30.0 if startup else 3.0
-    if startup and mode=='full':return float('inf')
     if startup and mode=='cached':return 0.0
-    if startup and mode in ('evtext','event-page'):return 20.0
+    if startup and mode in ('evtext','event-page'):return 15.0
     if startup or warm:return 15.0
     return 3.0
 

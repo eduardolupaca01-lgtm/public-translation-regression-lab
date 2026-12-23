@@ -17,15 +17,6 @@ from bakin_inicio import Activation, recognize, runtime_manifest
 from bakin_espacio import cleanup
 from java_probe import inspect_game,manifest as java_manifest,catalog as java_catalog,TYPING,TEXTRA
 from java_text import JavaBank,JAVA_UI,MARKUP
-# These exact content fingerprints exhibited untranslated preloaded text in
-# actual user sessions. Auto now waits for all indexed text before launching;
-# explicit fast/cached/30s settings and the preparation window remain usable.
-FULL_PREPARATION_CONTENT=frozenset((
-    'c4379b8156c53d08148cccc952f3c6484101997751e830b296bae246d9596c5a',
-    '64ee8cd9a94c6be73ca3d0c5851c4a1408b83acf1f9e050bf677fcca8a5c42b0',
-    '94c10ec07168a4bfdcdf2f4b21c8344aea395322dc2cfd4cdcdb8e8964425bce',
-    '843ce7fb4c980779664c51cb51ccc37b624375ba5d84ccd90616ce52e6544fc5',
-))
 def safe(path):
     s=path.lstat()
     return not (stat.S_ISLNK(s.st_mode) or getattr(s,'st_file_attributes',0)&stat.FILE_ATTRIBUTE_REPARSE_POINT)
@@ -105,7 +96,7 @@ class Adapter:
             self.wolf_policy='auto'
             if policy.is_file() and safe(policy) and policy.stat().st_size<64:
                 value=policy.read_text('ascii').strip()
-                if value in ('cached','fast','30s','full'):self.wolf_policy=value
+                if value in ('cached','fast','30s','full'):self.wolf_policy='auto' if value in ('30s','full') else value
             self.wolf_full=self.wolf_policy=='full'
             self.worker['startup_policy']=self.wolf_policy
         self.docs={};self.ready={};self.slots=defaultdict(list)
@@ -524,7 +515,6 @@ class Adapter:
         if not self.wolf_running:self.wolf_probe_pairs=[]
         # Native large-event games need complete dialogue assemblies rather
         # than all alternate fragmentations mixed into the opening queue.
-        auto_requested=self.slug=='WOLF' and self.wolf_policy=='auto'
         page_mode=(self.slug=='WOLF' and any(p.name.casefold()=='commonevent.dat' and len(d.slots)>=2000 for p,d in self.docs.items())
                    and not any(isinstance(d,ExternalCatalog) for d in self.docs.values()))
         page_primary=set();page_groups={}
@@ -595,10 +585,7 @@ class Adapter:
             self.pending.extend(dict.fromkeys((*openers,*list(completions)[:128],*scene_heads,*heads,*static_keys,*labels,*completions,*ordered)))
             if self.slug=='WOLF':self.worker['page_queue_enabled']=False;self.wolf_page_primary=set()
         if self.slug=='WOLF':
-            reviewed_full=bool(auto_requested and getattr(self,'native_warm_launch',False) and
-                               self.wolf_content_id in FULL_PREPARATION_CONTENT and self.pending)
-            self.worker['reviewed_full_preparation']=reviewed_full
-            if reviewed_full:self.wolf_policy='full'
+            self.worker['reviewed_full_preparation']=False
             self.wolf_opening=opening_all
             self.wolf_repair=list(completions);self.wolf_static_keys=list(static_keys);self.wolf_keys=all_keys;self.wolf_all_static=all_static
             self.wolf_start_priority=dict.fromkeys(k for k in (*opening_all,*list(completions)[:128],*list(scene_heads)[:96],*list(heads)[:48]) if not page_mode or k in page_primary)
@@ -813,7 +800,14 @@ class Adapter:
                 for k,v in reasons.items():by_reason[k]+=v
             self.worker['lookup_reasons']=dict(by_reason)
             self.worker['dialogue_incomplete']=misses.get('incomplete_dialogue',0)+misses.get('incomplete_page',0)
-            if self.wolf_running:self.worker['background_applied']=max(0,self.live['resource_replacements']-self.worker.get('prelaunch_applied',0))
+            if self.wolf_running:
+                self.worker['background_applied']=max(0,self.live['resource_replacements']-self.worker.get('prelaunch_applied',0))
+                if getattr(self,'fast_launch',False) and not self.wolf_probe_pairs:
+                    pairs=[]
+                    for p in self.wolf_disk_verified:
+                        pairs.extend(getattr(self.docs[p],'probe_pairs',())[:24])
+                        if len(pairs)>=24:break
+                    self.wolf_probe_pairs=list(dict.fromkeys(pairs))[:24]
     def poll(self):
         if self.slug=='Bakin' or self.java_profile:self.poll_path('foreground-requests','read_foreground')
         self.poll_path('requests','read')
@@ -963,7 +957,9 @@ class Adapter:
                 self.wolf_full=mode=='full';self.worker['startup_policy']=mode
                 self.worker['preparation_complete']=False
                 self.s.persist(True)
-            until=time.monotonic()+preparation_budget(mode if self.slug=='WOLF' else '',startup,warm,self.slug=='WOLF');refresh=time.monotonic()+2
+            until=time.monotonic()+preparation_budget(mode if self.slug=='WOLF' else '',startup,warm,self.slug=='WOLF')
+            if startup and self.slug=='WOLF':until=min(until,getattr(self.s,'startup_deadline',getattr(self.s,'t0',time.monotonic())+15.0))
+            refresh=time.monotonic()+2
             fit_budget=48 if startup else 96;iteration=0
             while not self.s.done.is_set():
                 if self.bridge and not warm:
@@ -988,8 +984,6 @@ class Adapter:
                     # visible string arrives, process it without scanning first.
                     if not self.foreground and not self.visible:self.scan_java(256)
                     elif not warm and len(self.pending)<12:self.scan_java(16)
-                if warm and startup and self.slug=='WOLF' and getattr(self.s,'preparation_full',None) is not None and self.s.preparation_full.is_set() and not self.wolf_full:
-                    self.wolf_full=True;mode='full';until=float('inf');self.worker['startup_policy']='full';self.s.persist(True)
                 if warm and startup and self.slug=='WOLF' and self.s.preparation_early.is_set():
                     self.worker['startup_policy']='manual-early';break
                 if warm and (time.monotonic()>=until or (not self.pending and self.java_scan is None and not (self.slug=='WOLF' and self.wolf_full and fit_budget and self.bank.fit_requests)) or (startup and mode=='opening' and not any(not self.bank.prior(*k) and k not in self.bank.rejected for k in self.wolf_start_priority))):break

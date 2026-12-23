@@ -29,6 +29,7 @@ func fallo(code string){
  syscall.NewLazyDLL("user32.dll").NewProc("MessageBoxW").Call(0,uintptr(unsafe.Pointer(t)),uintptr(unsafe.Pointer(h)),0x10)
 }
 func iniciar()error{
+ clickStarted:=time.Now()
  self,e:=os.Executable();if e!=nil{return e}
  f,e:=os.Open(self);if e!=nil{return e};defer f.Close()
  st,e:=f.Stat();if e!=nil{return e}
@@ -65,14 +66,14 @@ func iniciar()error{
   if !comprobar(worker,c.Aux){return errors.New("IA_LECTOR_INCOMPLETO. Usa Estado / Diagnóstico.")}
   cmd=exec.Command(worker,c.Juego,c.Huella,c.Motor);cmd.Dir=side
   if c.Motor!="WOLF RPG"{return cmd.Run()}
-  started:=time.Now()
+  started:=clickStarted
   var nonce [16]byte
   if _,e=rand.Read(nonce[:]);e!=nil{return e}
   launchID:=hex.EncodeToString(nonce[:])
   makeCmd:=func()*exec.Cmd{
    next:=exec.Command(worker,c.Juego,c.Huella,c.Motor);next.Dir=side
-   for _,v:=range os.Environ(){if !strings.HasPrefix(strings.ToUpper(v),"IA_WOLF_START_ID="){next.Env=append(next.Env,v)}}
-   next.Env=append(next.Env,"IA_WOLF_START_ID="+launchID)
+   for _,v:=range os.Environ(){if !strings.HasPrefix(strings.ToUpper(v),"IA_WOLF_START_ID=")&&!strings.HasPrefix(strings.ToUpper(v),"IA_WOLF_CLICK_MS="){next.Env=append(next.Env,v)}}
+   next.Env=append(next.Env,"IA_WOLF_START_ID="+launchID,fmt.Sprintf("IA_WOLF_CLICK_MS=%d",started.UnixMilli()))
    return next
   }
   // Retry only failed CreateProcess or an early worker exit before its
@@ -82,7 +83,7 @@ func iniciar()error{
    for n:=0;;n++{
     e=cmd.Start()
     if e==nil{break}
-    if n>=7||!(errors.Is(e,syscall.Errno(5))||errors.Is(e,syscall.Errno(32))||errors.Is(e,syscall.Errno(33))){return fmt.Errorf("IA_WOLF_LANZAR_LECTOR: %w",e)}
+    if n>=5||time.Since(started)>=15*time.Second||!(errors.Is(e,syscall.Errno(5))||errors.Is(e,syscall.Errno(32))||errors.Is(e,syscall.Errno(33))){return fmt.Errorf("IA_WOLF_LANZAR_LECTOR: %w",e)}
     time.Sleep(time.Duration(n+1)*200*time.Millisecond)
     cmd=makeCmd()
    }
@@ -90,7 +91,7 @@ func iniciar()error{
    var receipt struct {Launch_id string}
    raw,err:=os.ReadFile(filepath.Join(filepath.Dir(side),"launch.json"))
    // Only absence of a valid receipt permits the single early retry.
-   if boot==0&&(err!=nil||json.Unmarshal(raw,&receipt)!=nil||receipt.Launch_id!=launchID){
+   if boot==0&&time.Since(started)<14*time.Second&&(err!=nil||json.Unmarshal(raw,&receipt)!=nil||receipt.Launch_id!=launchID){
     time.Sleep(1200*time.Millisecond);continue
    }
    break
@@ -112,4 +113,5 @@ func iniciar()error{
  return cmd.Run()
 }
 func main(){if e:=iniciar();e!=nil{fallo(e.Error());os.Exit(1)}}
+
 

@@ -42,9 +42,9 @@ class Session:
         self.live=dict(connected=False,resource_replacements=0,resource_choices=0,native_replacements=0,native_choices=0,
                        skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
         self.worker=dict(state='starting',reason='',last_error='',messages=0,choices=0,indexed=0,pending=0)
-        if self.slug=='WOLF':self.worker['build_revision']='V14-NPC-Script-FullPreparation'
+        if self.slug=='WOLF':self.worker['build_revision']='V15-FastReady-15s'
         self.opus=dict(ready=False,state='standby',translated=0,cached=0,rejected=0,dictionary=0,errors=0)
-        self.detail=False
+        self.detail=False;self.startup_deadline=self.t0+15.0
     def persist(self,force=False):
         now=time.monotonic()
         if not force and now<self.next:return
@@ -84,6 +84,7 @@ class Session:
             f"Rutas multimedia {w.get('legacy_asset_aliases',0)} · No resueltas {w.get('legacy_asset_unresolved',0)}" if self.slug=='WOLF' and (w.get('legacy_asset_aliases') or w.get('legacy_asset_unresolved')) else '',
             f"Catálogos {w.get('external_catalog_files',0)} · Textos {w.get('external_catalog_slots',0)}" if w.get('external_catalog_files') else '',
             f"CSV eventos {w.get('event_csv_files',0)} · Escritos {w.get('event_csv_applied',0)}" if w.get('event_csv_files') else '',
+            f"Arranque IA: {w.get('process_started_ms',0)/1000:.1f}s · Ventana: {w.get('game_window_ready_ms',0)/1000:.1f}s" if self.slug=='WOLF' and 'process_started_ms' in w else '',
             f"NPC BD: {w.get('npc_script_pages_applied',0)}/{w.get('npc_script_pages',0)} págs." if self.slug=='WOLF' and w.get('npc_script_pages') else '',
             f"En segundo plano {w.get('background_applied',0)} · BD al reiniciar {w.get('deferred_static_files',0)}" if self.slug=='WOLF' else '',
             f"Inicio: {w.get('opening_pending',0)} · BD pendientes {w.get('static_pending',0)}" if self.slug=='WOLF' else '',
@@ -115,26 +116,59 @@ class Session:
         status=None
         if self.slug=='WOLF' and not warm:
             self.session['state']='preparing';self.persist(True)
-            if ad.wolf_policy in ('auto','full','30s'):status=PreparationWindow(self)
+            status=PreparationWindow(self)
         try:
-            ad.prepare()
-            if warm:
-                ad.work(True)
-                self.session.update(state='prepared')
+            if self.slug=='WOLF' and not warm:
+                from wolf_fast_start import checkpoint
+                from wolf_native_startup import PROFILE_EXE
+                from wolf_storage import RECEIPT as STORAGE_RECEIPT
+                # A normal installed game must open from a verified prepared
+                # copy, never re-import/copy all packages or run OPUS here.
+                if sha==PROFILE_EXE or (ad.copy/STORAGE_RECEIPT).exists():
+                    # Explicit native CSV experiment or opt-in compact storage
+                    # require recovery/restore; not the regular fast path.
+                    self.worker['fast_ready_state']='special_recovery'
+                    ad.prepare()
+                    if self.worker['state'] not in ('unsupported','error'):
+                        if sha==PROFILE_EXE:
+                            ad.work(True,startup=True)
+                        else:
+                            self.worker['startup_policy']='cached-background'
+                            ad.fast_launch=True
+                    self.worker['startup_required_recovery_ms']=int((time.monotonic()-self.t0)*1000)
+                else:
+                    try:
+                        ad.prepare_fast(self.startup_deadline)
+                    except TimeoutError as exc:
+                        self.worker.update(fast_ready_state='deadline_exceeded',preparation_failure='WOLF_ARRANQUE_LIMITE')
+                        raise ValueError('WOLF_ARRANQUE_LIMITE') from exc
+                    except (ValueError,OSError,TypeError,KeyError,IndexError) as exc:
+                        code=str(exc) if isinstance(exc,ValueError) and str(exc).startswith('WOLF_LISTO_') else 'WOLF_LISTO_REINSTALAR'
+                        self.worker.update(fast_ready_state='needs_installation',preparation_failure=code)
+                        raise ValueError(code) from exc
+                    checkpoint(self.startup_deadline)
                 self.persist(True)
-                if self.worker['state']=='error':raise RuntimeError('PREPARACION')
-                return
-            if self.slug=='WOLF' and self.worker['state']!='unsupported':
-                self.session['state']='preparing';self.persist(True)
-                ad.work(True,startup=True)
-                if ad.procgame!=game and self.worker['state'] not in ('error','unsupported'):
-                    from wolf_archive import legacy_aliases
-                    try:ad.wolf_alias_sources=legacy_aliases(ad.wolf_source,ad.copy,side,self.worker,basic_folder=ad.wolf_basic_folder)
-                    except (ValueError,OSError,UnicodeError) as exc:self.worker['legacy_path_error']=type(exc).__name__
-                if self.worker['state'] in ('unsupported','error'):
-                    self.worker['preparation_failure']=self.worker.get('reason','')
-                    raise ValueError(self.worker.get('reason') or 'WOLF_PREPARACION_NO_VERIFICADA')
-                self.persist(True)
+            else:
+                ad.prepare()
+                if warm:
+                    ad.work(True)
+                    if self.slug=='WOLF' and self.worker['state'] not in ('unsupported','error'):
+                        from wolf_archive import legacy_aliases
+                        from wolf_fast_start import save_ready
+                        try:ad.wolf_alias_sources=legacy_aliases(ad.wolf_source,ad.copy,side,self.worker,basic_folder=ad.wolf_basic_folder)
+                        except (ValueError,OSError,UnicodeError) as exc:self.worker['legacy_path_error']=type(exc).__name__
+                        try:
+                            if not save_ready(ad):self.worker['fast_ready_state']='not_eligible'
+                        except (OSError,ValueError,TypeError,KeyError) as exc:
+                            self.worker['fast_ready_state']='needs_installation'
+                            self.worker['fast_ready_error']=str(exc) if isinstance(exc,ValueError) and str(exc).startswith('WOLF_LISTO_') else type(exc).__name__
+                        from wolf_native_startup import PROFILE_EXE
+                        if sha!=PROFILE_EXE and self.worker.get('fast_ready_state')!='saved':
+                            raise ValueError('WOLF_LISTO_REINSTALAR')
+                    self.session.update(state='prepared')
+                    self.persist(True)
+                    if self.worker['state']=='error':raise RuntimeError('PREPARACION')
+                    return
         finally:
             if status:status.close()
         if self.slug=='WOLF' and self.worker.get('state') in ('unsupported','error'):
@@ -173,7 +207,16 @@ class Session:
                 from wolf_launch import native_launch_args
                 args+=native_launch_args(ad.copy,ad.wolf_basic_folder,retained=getattr(ad,'wolf_locale_retained',False),prepared=self.worker.get('native_prepared_locales',()))
             launch=lambda:subprocess.Popen(args,cwd=ad.procgame.parent,shell=False,env=env)
-            p=retry_start(launch,onretry=lambda n:self.session.update(launch_retries=n)) if self.slug=='WOLF' else launch()
+            if self.slug=='WOLF':
+                fast=getattr(ad,'fast_launch',False) and self.worker.get('fast_ready_state')=='reused'
+                if fast:
+                    from wolf_fast_start import checkpoint
+                    checkpoint(self.startup_deadline)
+                self.worker['prelaunch_elapsed_ms']=int((time.monotonic()-self.t0)*1000)
+                p=retry_start(launch,seconds=min(8,max(0,self.startup_deadline-time.monotonic())) if fast else 8,onretry=lambda n:self.session.update(launch_retries=n))
+                self.worker['process_started_ms']=int((time.monotonic()-self.t0)*1000)
+                self.worker['startup_within_15s']=self.worker['process_started_ms']<=15000
+            else:p=launch()
         except BaseException:
             if ad.activation:ad.activation.recover()
             raise
@@ -186,7 +229,7 @@ class Session:
                 try:route_observation(next(iter(vivos)).cmdline(),ad.wolf_basic_folder,self.worker)
                 except (OSError,psutil.Error):route_observation(None,ad.wolf_basic_folder,self.worker)
         task=None
-        if self.slug!='WOLF' or background_needed(self.worker):
+        if self.slug!='WOLF' or getattr(ad,'fast_launch',False) or background_needed(self.worker):
             task=threading.Thread(target=ad.work,daemon=True);task.start()
         elif self.worker['state']!='unsupported' and self.worker['state']!='error':self.worker['state']='resources'
         refresh=0;l=self.live;config_restored=False;child_deadline=time.monotonic()+90;wolf_probe_started=False;wolf_probe_next=0.0;wolf_probe_count=0;wolf_locale_next=0;wolf_locale_grace=0;wolf_active_pid=p.pid;wolf_f10_down=False;wolf_f10_last=0.0
@@ -301,6 +344,7 @@ class Session:
                             if now-wolf_f10_last<.12:hot=set(hot)-{121}
                             else:wolf_f10_last=now
                     if r:
+                        if not self.session['window_ready'] and self.slug=='WOLF':self.worker['game_window_ready_ms']=int((time.monotonic()-self.t0)*1000)
                         self.session['window_ready']=True
                         if self.slug=='WOLF' and not wolf_probe_started and wolf_probe_count<8 and time.monotonic()>=wolf_probe_next and ad.procgame!=game and ad.wolf_probe_pairs:
                             wolf_probe_started=True;wolf_probe_count+=1;wolf_probe_next=time.monotonic()+12
@@ -360,6 +404,10 @@ class Session:
             if ad.bridge and not l['connected'] and self.worker.get('reason','') in ('','BAKIN_ESPERANDO_CATALOGO'):self.worker['reason']=self.slug.upper()+'_SIN_PUENTE'
             if self.slug=='WOLF' and ad.procgame!=game and self.game_exited.is_set() and p.poll() is not None and (task is None or not task.is_alive()):
                 from wolf_storage import compact_assets,storage_mode,support_bundle
+                from wolf_fast_start import save_ready
+                try:
+                    if not save_ready(ad):self.worker['fast_ready_state']='not_eligible'
+                except (OSError,ValueError,TypeError,KeyError) as e:self.worker['fast_ready_state']='needs_installation'
                 try:
                     self.worker.update(support_bundle(ad,side))
                 except (OSError,ValueError,UnicodeError,RuntimeError) as e:self.worker['diagnostic_bundle_state']='unavailable_'+type(e).__name__
@@ -399,7 +447,16 @@ def main(args):
     nombre,sha,perfil=args[1:] if warm else args
     if Path(nombre).name!=nombre or ':' in nombre or not nombre.lower().endswith('.exe') or nombre.lower().endswith('ia.exe'):raise ValueError('EXE')
     if perfil not in PROFILES or side.name!=PROFILES[perfil][1] or not safe(side) or not safe(root):raise ValueError('MOTOR')
-    wolf=perfil=='WOLF RPG';attempts=0
+    wolf=perfil=='WOLF RPG';attempts=0;launch_clock=time.monotonic()
+    # The Go launcher timestamps the click before its executable integrity
+    # checks and before the one-file worker bootstrap. Keep the genuine wall
+    # timing separate from the bounded in-worker preparation.
+    click_offset=0.0
+    if wolf and not warm:
+        try:
+            delta=time.time()-int(os.environ.get('IA_WOLF_CLICK_MS','0'))/1000
+            if 0<=delta<=300:click_offset=delta
+        except (TypeError,ValueError,OverflowError):pass
     def note(n):
         nonlocal attempts
         attempts=max(attempts,n)
@@ -411,9 +468,13 @@ def main(args):
                 if old.get('state')!='finalizing':raise SessionActive()
     lockpath=side/'sesion.lock'
     try:
-        with session_lock(lockpath,seconds=180 if wolf and not warm else 12 if wolf else 0,onretry=note):
+        with session_lock(lockpath,seconds=15 if wolf and not warm else 12 if wolf else 0,onretry=note):
             s=Session(perfil,sha)
             if wolf:
+                if not warm:
+                    s.t0=launch_clock-click_offset;s.startup_deadline=launch_clock+15.0
+                    s.worker['launcher_boot_ms']=int(click_offset*1000)
+                    s.worker['preparation_limit_ms']=15000
                 s.session.update(lock_retries=attempts,worker_pid=os.getpid(),worker_started=psutil.Process().create_time(),mode='warm' if warm else 'play')
                 if not write('launch',{**s.common,'state':'acquired','attempts':attempts,'launch_id':os.environ.get('IA_WOLF_START_ID',''),'schema':'ia-wolf-launch-v1'}):return 1
             try:
