@@ -760,7 +760,7 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);translation_list_tests(d);translatorpp_tests(d);bound_native_database_tests(d);display_numeric_page_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
+        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);translation_list_tests(d);translatorpp_tests(d);bound_native_database_tests(d);display_numeric_page_tests(d);native_basic_locale_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
     print('WOLF432_DETECTION_BUDGET_STORAGE_COVERAGE_OK')
 def regression434(d):
     from wolf_bank import english_residual
@@ -1201,6 +1201,93 @@ def display_numeric_page_tests(d):
     assert bank.lookup('dialogue','Please check this.\npath = assets/file')=='Please check this.\npath = assets/file'
     bank.db.close()
     print('WOLF_NUMERIC_DISPLAY_PAGE_PRESERVES_OPERANDS_OK',flush=True)
+
+def native_basic_locale_tests(d):
+    import threading, types
+    from adaptadores import Adapter, candidates, digest
+    from wolf_launch import native_basic_folder, verify_native_basic, NATIVE_CORE
+    from wolf_memory import content_identity
+    home=Path(d)/'locale-original';home.mkdir()
+    game=home/'GamePro.exe';game.write_bytes(b'Neutral launcher fixture')
+    h=digest(game)
+    ini=home/'Game.ini'
+    selected='BasicData_EN'
+    cfg=(f'[DEFAULT]\r\r\nNextBoot_BasicFolder={selected}\r\n').encode()
+    ini.write_bytes(cfg)
+    assert native_basic_folder(home)==selected
+    native_common=common(144)
+    native_db,schema=database()
+    def create(folder):
+        folder.mkdir(parents=True)
+        (folder/'CommonEvent.dat').write_bytes(native_common)
+        for name in NATIVE_CORE[1:]:
+            p=folder/name;p.write_bytes(native_db);p.with_suffix('.project').write_bytes(schema)
+        for name in ('Game.dat','TileSetData.dat'):(folder/name).write_bytes(b'Neutral metadata fixture')
+    default=home/'Data'/'BasicData';active=home/'Data'/selected
+    create(default);create(active)
+    core=verify_native_basic(home,selected)
+    assert core==active
+    originals={p:p.read_bytes() for p in home.rglob('*') if p.is_file()}
+    assert set(p.parent for p in candidates(home,'WOLF',selected))=={active}
+    assert content_identity(home,h)!=content_identity(home,h,selected)
+    side=Path(d)/'locale-private';side.mkdir()
+    def new_adapter():
+        session=types.SimpleNamespace(slug='WOLF',worker={},live={},opus=collections.defaultdict(int),common={'revision':'neutral'},done=threading.Event())
+        return Adapter(session,game,side,h,side/'exchange')
+    ad=new_adapter();ad.prepare()
+    assert ad.worker['native_basic_mode']=='game_selected_loose' and ad.worker['state']=='index'
+    ad.bank=WolfBank(home,side,h,ad.s.opus,ad.wolf_content_id)
+    ad.bank.known[('dialogue','Please open the door.')]='Abre la puerta.'
+    ad.index()
+    target=ad.copy/'Data'/selected/'CommonEvent.dat'
+    assert target in ad.docs and ad.live['resource_replacements']>0
+    assert ad.worker['native_core_files']==dict.fromkeys(NATIVE_CORE,'parsed')
+    assert ad.worker['native_core_unparsed']==0
+    assert ad.docs[target].same_structure(ad.docs[target].reopen(target.read_bytes()))
+    assert 'Abre la puerta.' in [slot[3] for slot in Resource(target.read_bytes()).slots]
+    assert (ad.copy/'Data'/'BasicData'/'CommonEvent.dat').read_bytes()==native_common
+    assert (ad.copy/'Game.ini').read_bytes()==cfg
+    for p,raw in originals.items():assert p.read_bytes()==raw
+    ad.bank.db.close()
+    # In-game language choice belongs to the next private launch, not source.
+    (ad.copy/'Game.ini').write_bytes(b'[DEFAULT]\nNextBoot_BasicFolder=\n')
+    next_ad=new_adapter();next_ad.prepare()
+    assert next_ad.wolf_basic_folder=='BasicData' and next_ad.wolf_content_id!=ad.wolf_content_id
+    assert ini.read_bytes()==cfg
+    # Unsafe, duplicate, missing and unsupported native selections fail closed.
+    for value in ('../outside','C:\\outside','a/b','NUL','BasicData_EN.wolf',''):
+        raw=f'[DEFAULT]\nNextBoot_BasicFolder={value}\n'.encode()
+        ini.write_bytes(raw)
+        if not value:
+            assert native_basic_folder(home)=='BasicData'
+            continue
+        try:native_basic_folder(home)
+        except ValueError:pass
+        else:raise AssertionError('WOLF_BASIC_UNSAFE_ACCEPTED')
+    ini.write_bytes(b'[DEFAULT]\nNextBoot_BasicFolder=BasicData_EN\nNextBoot_BasicFolder=BasicData\n')
+    try:native_basic_folder(home)
+    except ValueError:pass
+    else:raise AssertionError('WOLF_BASIC_AMBIGUOUS_ACCEPTED')
+    ini.write_bytes(cfg)
+    bad=active/'CommonEvent.dat';bad.write_bytes(b'Unknown native format')
+    (ad.copy/'Game.ini').write_bytes(cfg)
+    blocked=new_adapter();blocked.prepare()
+    assert blocked.worker['state']=='unsupported' and blocked.worker['reason']=='WOLF_BASIC_ESTRUCTURA'
+    assert bad.read_bytes()==b'Unknown native format'
+    # Default game with an unreadable core may still have readable maps; it
+    # must show the actual native parse gap rather than "all resolved".
+    ini.write_bytes(b'[DEFAULT]\nNextBoot_BasicFolder=\n')
+    (ad.copy/'Game.ini').write_bytes(ini.read_bytes())
+    bad=default/'CommonEvent.dat';bad.write_bytes(b'Unknown native format')
+    partial=new_adapter();partial.prepare()
+    partial.bank=WolfBank(home,side,h,partial.s.opus,partial.wolf_content_id)
+    partial.index()
+    assert partial.worker['native_core_files']['CommonEvent.dat']=='unsupported'
+    assert partial.worker['native_core_unparsed']==1
+    assert partial.worker['coverage_signals']['native_core_unparsed']==1
+    assert partial.worker['coverage_status']=='incomplete_or_unclassified'
+    partial.bank.db.close()
+    print('WOLF_NATIVE_LOCALE_SELECTION_AND_CORE_GAP_OK',flush=True)
 
 def isolated_test_run():
     # Each regression process gets its own recovery vault. On Windows,

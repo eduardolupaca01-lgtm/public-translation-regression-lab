@@ -81,14 +81,14 @@ def legacy_rows(side,exe_sha):
         except (OSError,ValueError,sqlite3.Error):pass
     return result
 
-def content_identity(home,exe_sha):
+def content_identity(home,exe_sha,basic_folder="BasicData"):
     """Stable content identity, independent of engine version and install path."""
     import hashlib
     from wolf_archive import archives,sha
     home=Path(home)
     data=home/'Data'
     paths=set(archives(home))
-    for folder,ext in (('BasicData',{'.dat','.project'}),('MapData',{'.mps'}),('Text',{'.txt'}),('Evtext',{'.txt'}),('AddLanguage',{'.txt','.csv'})):
+    for folder,ext in ((basic_folder,{'.dat','.project'}),('MapData',{'.mps'}),('Text',{'.txt'}),('Evtext',{'.txt'}),('AddLanguage',{'.txt','.csv'})):
         root=data/folder
         if not ordinary(root) or not root.is_dir():continue
         for base,dirs,files in os.walk(root,followlinks=False):

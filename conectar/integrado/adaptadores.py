@@ -7,7 +7,7 @@ from wolf_bank import WolfBank, ACTOR, AT_ACTOR, COLON_ACTOR
 from wolf_memory import content_identity
 from wolf_archive import archives, obtain, apply_export, install_catalogs, alternate_dx8
 from wolf_catalog import ExternalCatalog, catalog_kind, opening_slots
-from wolf_launch import startup_mode, preparation_budget
+from wolf_launch import startup_mode, preparation_budget, native_basic_folder, verify_native_basic, NATIVE_CORE
 from regiones import Locale,Visible
 from memoria import Bank,SPEAKER,pieces
 from bakin_texto import BakinBank,LABELS,JP,protected
@@ -64,11 +64,11 @@ def nw_setup(source,copy,adapter):
     if (copy/hook).exists() and digest(copy/hook)!=digest(adapter):raise ValueError('ADAPTADOR_DISTINTO')
     atom(copy/hook,adapter.read_bytes());atom(dst,payload)
     return True
-def candidates(folder,slug):
+def candidates(folder,slug,basic_folder='BasicData'):
     if slug=='WOLF':
-        yield folder/'Data/BasicData/CommonEvent.dat'
+        yield folder/'Data'/basic_folder/'CommonEvent.dat'
         for name in ('DataBase.dat','CDataBase.dat','SysDatabase.dat'):
-            p=folder/'Data/BasicData'/name
+            p=folder/'Data'/basic_folder/name
             if p.is_file():yield p
         d=folder/'Data/MapData'
         if d.is_dir() and safe(d):yield from sorted(d.glob('*.mps'))[:2048]
@@ -144,6 +144,19 @@ class Adapter:
                 self.bridge=True;self.worker.update(state='waiting',reason='BAKIN_SIN_CONFIRMAR',runtime_verified=False,profile_reason=self.bakin_rejection)
             return
         if self.slug=='WOLF':
+            # The actual launch directory owns its language configuration.
+            # An existing private Game.ini may reflect a language change made in-game.
+            launch_root=self.copy if getattr(self,'copy',None) is not None and self.copy.exists() else self.home
+            try:
+                self.wolf_basic_folder=native_basic_folder(launch_root)
+                if self.wolf_basic_folder!='BasicData':
+                    if archives(self.home) or alternate_dx8(self.home):raise ValueError('WOLF_BASIC_PAQUETE_NO_VERIFICADO')
+                    verify_native_basic(self.home,self.wolf_basic_folder)
+                    if launch_root!=self.home:verify_native_basic(launch_root,self.wolf_basic_folder)
+                self.worker['native_basic_mode']='default' if self.wolf_basic_folder=='BasicData' else 'game_selected_loose'
+            except (ValueError,OSError,IndexError,RecursionError) as exc:
+                reason=str(exc) if isinstance(exc,ValueError) and str(exc).startswith('WOLF_BASIC_') else 'WOLF_BASIC_ESTRUCTURA'
+                self.worker.update(state='unsupported',reason=reason,native_status='locale_unverified');return
             variant=alternate_dx8(self.home)
             if variant and not archives(self.home):
                 # The alternate pack is never imported or modified. Only
@@ -160,7 +173,7 @@ class Adapter:
                 if not valid_common or not valid_map:
                     self.worker.update(state='unsupported',reason='WOLF_PAQUETE_ALTERNATIVO_SIN_RECURSOS',archive_formats=variant,archive_phase='alternate_extension',native_status='no_verified_renderer')
                     return
-            self.wolf_content_id=content_identity(self.home,self.sha)
+            self.wolf_content_id=content_identity(self.home,self.sha,self.wolf_basic_folder)
             self.worker['content_sha']=self.wolf_content_id[:12]
             if archives(self.home):
                 try:
@@ -178,7 +191,7 @@ class Adapter:
                     if isinstance(ex,ValueError) and str(ex).startswith('ALMACEN_'):raise
                     code=str(ex) if isinstance(ex,ValueError) and re.fullmatch(r'ARCHIVO_[A-Z_]+',str(ex)) else type(ex).__name__
                     self.worker.update(state='unsupported',reason='WOLF_PAQUETE_CERRADO',archive_error=code,native_status='no_verified_renderer');return
-            if not any(p.is_file() and safe(p) for p in candidates(self.wolf_source,self.slug)):
+            if not any(p.is_file() and safe(p) for p in candidates(self.wolf_source,self.slug,self.wolf_basic_folder)):
                 self.worker.update(state='unsupported',reason='WOLF_SIN_RECURSOS_COMPATIBLES',native_status='no_verified_renderer');return
         if self.slug=='JavaScript':
             self.java_profile,why=inspect_game(self.game)
@@ -192,6 +205,7 @@ class Adapter:
         self.worker.update(state='copy')
         clone(self.home,self.copy,self.game.name,self.sha)
         if self.slug=='WOLF' and not archives(self.home):
+            if native_basic_folder(self.copy)!=self.wolf_basic_folder:raise ValueError('WOLF_BASIC_CAMBIO')
             from wolf_storage import restore_assets
             self.worker['storage_restored_bytes']=restore_assets(self.home,self.copy)
         if self.slug=='JavaScript':
@@ -302,7 +316,14 @@ class Adapter:
             self.worker.update(catalog_entries=0,catalog_scanning=True)
             return
         source=self.wolf_source if self.slug=='WOLF' else self.home
-        paths=[(source,p,None) for p in candidates(source,self.slug)]
+        if self.slug=='WOLF':
+            basic_folder=getattr(self,'wolf_basic_folder','BasicData')
+            paths=[(source,p,None) for p in candidates(source,self.slug,basic_folder)]
+            basic=source/'Data'/basic_folder
+            core={name:('not_parsed' if (basic/name).is_file() else 'absent') for name in NATIVE_CORE}
+            self.worker['native_core_files']=core
+        else:
+            paths=[(source,p,None) for p in candidates(source,self.slug)]
         if self.slug=='WOLF':
             roots=list(dict.fromkeys([self.home,source]+([self.wolf_catalog_source] if self.wolf_catalog_source else [])))
             catalogs={}
@@ -364,6 +385,7 @@ class Adapter:
                 else:
                     doc=Visible();doc.source=data;doc.feed(data.decode('utf-8-sig'));doc.close()
                 self.worker['files']+=1
+                if self.slug=='WOLF' and path.parent==basic and path.name in core:core[path.name]='parsed'
                 if not doc.slots and not (self.slug=='WOLF' and (getattr(doc.slots,'layout',{}) or getattr(doc.slots,'calls',{}))):
                     if self.slug=='WOLF':
                         self.wolf_audit_only[self.copy/path.relative_to(root)]=(dict(getattr(doc,'audit',{})),dict(getattr(doc,'references',{})),bool(getattr(doc.slots,'audit_limited',False)),dict(getattr(doc,'field_inventory',{})),bool(getattr(doc,'inventory_limited',False)))
@@ -381,7 +403,9 @@ class Adapter:
                 if self.slug=='WOLF':
                     code=str(exc) if isinstance(exc,ValueError) and re.fullmatch(r'[A-Z_Ñ]{2,40}',str(exc)) else type(exc).__name__
                     reasons=self.worker.setdefault('skip_reasons',{});reasons[code]=reasons.get(code,0)+1
+                    if path.parent==basic and path.name in core:core[path.name]='unsupported'
         if self.slug=='WOLF':
+            self.worker['native_core_unparsed']=sum(v in ('not_parsed','unsupported') for v in core.values())
             from wolf_text import opening_priority
             self.worker['opening_resources']=opening_priority(self.docs)
         ordered={};all_keys=set();all_static=set()
@@ -473,6 +497,7 @@ class Adapter:
                            coverage_report='wolf-coverage-v1.json',coverage_resources=len(resources),coverage_audit_only=len(getattr(self,'wolf_audit_only',{})),presentation_verified=False)
         pending_signals={
             'queue':self.worker.get('pending',0),
+            'native_core_unparsed':self.worker.get('native_core_unparsed',0),
             'unresolved_keys':len(missing),
             'not_selected_files':self.worker.get('metadata_inventory',{}).get('not_selected_files',0),
             'unclassified_fields':self.worker['unclassified_text_fields'],
@@ -497,7 +522,7 @@ class Adapter:
                     display_references=dict(refs),resources=resources,presentation_verified=False,resources_audited=len(resources),resources_without_verified_slots=len(getattr(self,'wolf_audit_only',{})),
                     field_inventory=dict(inventory),inventory_scope='parsed command string arguments and database row string fields; excludes metadata, catalogs, images, runtime-generated text and unparsed resources',
                     inventory_limited_resources=limited_resources,parsed_resource_gap=self.worker['parsed_resource_gap'],
-                    skipped_resources=self.worker.get('skipped',0),skip_reasons=self.worker.get('skip_reasons',{}),metadata_inventory=self.worker.get('metadata_inventory',{}),coverage_status=self.worker['coverage_status'],coverage_signals=pending_signals,disk_verified_resources=self.worker.get('disk_verified_resources',0))
+                    skipped_resources=self.worker.get('skipped',0),skip_reasons=self.worker.get('skip_reasons',{}),native_core_files=self.worker.get('native_core_files',{}),native_basic_mode=self.worker.get('native_basic_mode','default'),metadata_inventory=self.worker.get('metadata_inventory',{}),coverage_status=self.worker['coverage_status'],coverage_signals=pending_signals,disk_verified_resources=self.worker.get('disk_verified_resources',0))
         try:atom(self.side/'wolf-coverage-v1.json',json.dumps(report,ensure_ascii=True,separators=(',',':')).encode())
         except (OSError,ValueError):self.worker['coverage_report']='unavailable'
 

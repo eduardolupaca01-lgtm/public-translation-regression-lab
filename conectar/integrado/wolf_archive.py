@@ -415,7 +415,8 @@ def legacy_aliases(source,copy,side,worker,decoder=None):
     acp,convert=ansi_codec() if decoder is None else (1252,decoder)
     worker.update(legacy_path_acp=acp,legacy_path_aliases=0,legacy_path_unresolved=0,legacy_asset_aliases=0,legacy_asset_unresolved=0,legacy_asset_bytes=0)
     if convert is None:return
-    common=source/'Data/BasicData/CommonEvent.dat'
+    from wolf_launch import native_basic_folder
+    common=source/'Data'/native_basic_folder(copy)/'CommonEvent.dat'
     if not ordinary(common) or not common.is_file():return
     with common.open('rb') as f:
         if f.read(11)[:10]!=b'\0W\0\0OL\0FC\0':return
