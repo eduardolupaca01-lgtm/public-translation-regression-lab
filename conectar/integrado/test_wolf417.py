@@ -1565,7 +1565,7 @@ def native_csv_contract_tests(d):
 
 
 def native_startup_tests(d):
-    from wolf_native_startup import append_event,csv_cmd,table_plan,row_digest
+    from wolf_native_startup import append_event,csv_cmd,table_plan,row_digest,exact_table_rows
     from wolf_catalog import preview_native_csv,preview_native_csv_replacements
     import copy
     # Neutral empty map with full tile stream, both ordinary and compressed.
@@ -1598,6 +1598,50 @@ def native_startup_tests(d):
     try:table_plan(table,baseline.source.replace(b'Immutable',b'Other',1),Memory())
     except ValueError:pass
     else:raise AssertionError('mismatched native snapshot accepted')
+    # Same native int32 bits may be signed in WOLF CSV but unsigned in a
+    # typed export. All other cells, including stringified numbers, stay exact.
+    unsigned=copy.deepcopy(table)
+    signed=copy.deepcopy(table)
+    for i,v in enumerate((4294967295,2147483648,2147483647)):
+        unsigned['data'][i]['data'][1]['value']=v
+        signed['data'][i]['data'][1]['value']=v-(1<<32) if v>=(1<<31) else v
+        unsigned['data'][i]['data'][3]['value']=signed['data'][i]['data'][3]['value']='4294967295'
+    unsigned_original=copy.deepcopy(unsigned)
+    actual,_=preview_native_csv(signed)
+    normalized,proof,count=exact_table_rows(unsigned,b'\xef\xbb\xbf'+actual.source)
+    assert normalized==signed and count==2 and unsigned==unsigned_original
+    info={}
+    pieces,changed,expected=table_plan(unsigned,b'\xef\xbb\xbf'+actual.source,Memory(),info)
+    assert info==dict(signed32_equivalences=2,aligned_cells=12,eligible_cells=3)
+    assert changed==2 and unsigned==unsigned_original
+    complete,_=preview_native_csv_replacements(signed,{(0,2):tr[before[0]],(2,2):tr[before[2]]})
+    assert row_digest(complete)==expected
+    from wolf_catalog import csv_row_spans
+    for first,number,raw in pieces:
+        values=[[v for _,_,v in row] for row in csv_row_spans(raw.decode('utf8'))][1:]
+        for row,got in enumerate(values,first):
+            assert got[1]==str(signed['data'][row]['data'][1]['value']) and got[3]=='4294967295'
+    for corrupted in (actual.source.replace(b',-1,',b',-2,',1),actual.source.replace(b'"4294967295"',b'"-1"',1)):
+        try:table_plan(unsigned,corrupted,Memory())
+        except ValueError:pass
+        else:raise AssertionError('Non-equivalent integer or text accepted')
+    # A fragmented table must not silently stop at the original 120 ranges.
+    fragmented=copy.deepcopy(table);fragmented['data']=[]
+    for i in range(245):
+        value='Open the door.' if i%2==0 else 'Do not modify.'
+        fragmented['data'].append({'data':[{'name':f,'value':v} for f,v in zip(fields,[str(i),-i,value,'Immutable'])]})
+    baseline,_=preview_native_csv(fragmented)
+    pieces,changed,expected=table_plan(fragmented,baseline.source,Memory())
+    assert changed==123 and len(pieces)<=120
+    for start,number,raw in pieces:
+        values=[[v for _,_,v in row] for row in csv_row_spans(raw.decode('utf8'))][1:]
+        assert len(values)==number
+        for i,got in enumerate(values,start):
+            assert got[:2]==[str(i),str(-i)] and got[3]=='Immutable'
+            assert got[2]==('Abre la puerta.' if i%2==0 else 'Do not modify.')
+    complete,_=preview_native_csv_replacements(fragmented,{(i,2):'Abre la puerta.' for i in range(0,245,2)})
+    assert row_digest(complete)==expected
+    print('WOLF_NATIVE_STARTUP_SIGNED32_AND_COMPLETE_RANGES_OK',flush=True)
     print('WOLF_NATIVE_STARTUP_MAP_AND_EXACT_SNAPSHOT_OK',flush=True)
 
 def isolated_test_run():

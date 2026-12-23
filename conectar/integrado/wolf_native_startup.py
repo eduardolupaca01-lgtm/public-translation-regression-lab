@@ -2,7 +2,7 @@
 Only the translator's private copy is changed. Native database files remain
 untouched. An actual native export is required before any UDB input.
 """
-import collections, hashlib, json, re, struct, tempfile, time, uuid
+import collections, copy, hashlib, json, re, struct, tempfile, time, uuid
 from pathlib import Path
 from wolf_text import Reader, Resource, commands, require, ESCAPE, translation_role, visible_payload
 from wolf_inventory import ordinary
@@ -100,9 +100,28 @@ def bounded(path,max_size=8<<20):
 
 def exact_table_rows(table,snapshot):
     # Full native export must agree cell by cell, before using it as a locator.
+    # WOLF CSV serializes int32 as signed decimal. Some open typed catalogs
+    # serialize the identical 32-bit bits as unsigned. Never coerce strings,
+    # arbitrary different numbers, or a value outside the int32/uint32 range.
     proof=native_csv_table_proof(table,preview_multiline=True)
-    NativeDatabaseCSV(snapshot,table,proof)
-    return proof
+    try:
+        NativeDatabaseCSV(snapshot,table,proof)
+        return table,proof,0
+    except ValueError as error:
+        if str(error)!='CSV_NATIVO_VALOR':raise
+        # Build a typed, private in-memory projection; the exported source
+        # and native snapshot remain immutable. Recheck EVERY cell, the
+        # ordered headers, dimensions, trailing delimiters and field types.
+        normalized=copy.deepcopy(table);count=0
+        for row in normalized['data']:
+            for cell in row['data']:
+                value=cell['value']
+                if type(value) is int and (1<<31)<=value<(1<<32):
+                    cell['value']=value-(1<<32);count+=1
+        if not count:raise
+        proof=native_csv_table_proof(normalized,preview_multiline=True)
+        NativeDatabaseCSV(snapshot,normalized,proof)
+        return normalized,proof,count
 
 def eligible_translation(src,dst):
     if not isinstance(dst,str) or src==dst or not safe_value(dst) or not visible_payload(dst):return False
@@ -114,8 +133,11 @@ def eligible_translation(src,dst):
         if not safe_value(b):return False
     return True
 
-def table_plan(table,snapshot,bank):
-    fields,expected,eligible,_=exact_table_rows(table,snapshot)
+def table_plan(table,snapshot,bank,report=None):
+    table,proof,signed=exact_table_rows(table,snapshot)
+    fields,expected,eligible,_=proof
+    if report is not None:
+        report.update(signed32_equivalences=signed,aligned_cells=len(fields)*len(expected),eligible_cells=len(eligible))
     replacements={}
     for (r,c),role in sorted(eligible.items()):
         src=expected[r][c]
@@ -123,15 +145,17 @@ def table_plan(table,snapshot,bank):
         dst=bank.lookup(translation_role(role,src),src)
         if eligible_translation(src,dst):replacements[r,c]=dst
     if not replacements:return None
-    # Bounded contiguous ranges; import only rows with verified visible edits.
+    # Keep every verified replacement within the command budget. When more
+    # than 120 disjoint ranges exist, join the closest neighboring ranges.
+    # Intervening rows are exact native-snapshot values, NOT changed cells.
     ranges=[]
     for r in sorted({r for r,c in replacements}):
         if ranges and r==ranges[-1][1]+1:ranges[-1]=(ranges[-1][0],r)
-        elif len(ranges)<120:ranges.append((r,r))
-        else:break
-    keep={r for a,b in ranges for r in range(a,b+1)}
-    replacements={p:v for p,v in replacements.items() if p[0] in keep}
-    raw,report=preview_native_csv_replacements(table,replacements)
+        else:ranges.append((r,r))
+    while len(ranges)>120:
+        i=min(range(len(ranges)-1),key=lambda j:ranges[j+1][0]-ranges[j][1])
+        ranges[i:i+2]=[(ranges[i][0],ranges[i+1][1])]
+    raw,preview_report=preview_native_csv_replacements(table,replacements)
     text=raw.decode('utf8');spans=csv_row_spans(text)
     header=text[:spans[1][0][0]]
     parts=[]
@@ -142,7 +166,7 @@ def table_plan(table,snapshot,bank):
         parts.append((a,b-a+1,piece))
     # Compare normalized rows so native optional trailing delimiters/BOM may vary.
     expected_hash=row_digest(raw)
-    return parts,report['replaced_cells'],expected_hash
+    return parts,preview_report['replaced_cells'],expected_hash
 
 def row_digest(raw):
     rows=csv_row_spans(raw.decode('utf-8-sig'))
@@ -188,7 +212,7 @@ class NativeStartup:
             require(filehash(self.copy/'Data'/'BasicData'/'DataBase.dat')==PROFILE_UDB,'CSV_ARRANQUE_BASE_COPIA')
             require(not (self.source/'Data'/'IaWolfNativeV2').exists(),'CSV_ARRANQUE_RUTA_RESERVADA')
             self.profile=True
-            self.worker['native_startup_revision']='map-csv-v2'
+            self.worker['native_startup_revision']='map-csv-v3'
             self.worker.setdefault('native_startup_state','eligible')
             self.worker.setdefault('native_startup_runtime_verified',False)
         except (OSError,ValueError,TypeError,UnicodeError,KeyError) as e:
@@ -264,16 +288,27 @@ class NativeStartup:
         if not self.profile or self.previous is None or self.worker.get('native_startup_state')=='native_udb_readback_mismatch':return
         try:
             root,name=self.previous;tables=load_tables(self.folder/'db'/'DataBase.json')
+            reports={}
             for t,table in tables.items():
-                path=root/f'{Path(name).stem}-{t}-before.csv'
-                value=table_plan(table,bounded(path),bank)
+                path=root/f'{Path(name).stem}-{t}-before.csv';report={}
+                value=table_plan(table,bounded(path),bank,report)
+                reports[str(t)]=report
                 if value:self.plan[t]=value
-            self.worker.update(native_startup_alignment='exact',native_startup_state='native_plan_ready' if self.plan else 'native_plan_empty',
+            state='native_plan_ready' if self.plan else 'native_plan_empty'
+            self.worker.update(native_startup_alignment='exact_int32' if any(r['signed32_equivalences'] for r in reports.values()) else 'exact',
+                               native_startup_state=state,native_startup_plan_state=state,
+                               native_startup_signed32_equivalences=sum(r['signed32_equivalences'] for r in reports.values()),
+                               native_startup_aligned_cells=sum(r['aligned_cells'] for r in reports.values()),
+                               native_startup_eligible_cells=sum(r['eligible_cells'] for r in reports.values()),
                                native_startup_planned_cells=sum(v[1] for v in self.plan.values()))
         except (OSError,ValueError,UnicodeError,TypeError,IndexError,KeyError) as e:
-            self.plan.clear();self.worker.update(native_startup_alignment='unverified',native_startup_state='native_snapshot_unaligned',native_startup_error=str(e) if re.fullmatch(r'[A-Z_Ñ]+',str(e)) else type(e).__name__)
+            self.plan.clear();self.worker.update(native_startup_alignment='unverified',native_startup_state='native_snapshot_unaligned',native_startup_plan_state='native_snapshot_unaligned',native_startup_planned_cells=0,native_startup_error=str(e) if re.fullmatch(r'[A-Z_Ñ]+',str(e)) else type(e).__name__)
     def install(self):
         if not self.profile:return
+        # A captured snapshot with no safe plan is not an instruction to
+        # probe forever. Preserve the snapshot and explain the actual blocker.
+        # A later opening can use a larger local cache without re-probing.
+        if self.previous is not None and not self.plan:return
         nonce=uuid.uuid4().hex;folder=self.copy/'Data'/'IaWolfNativeV2'
         folder.mkdir(exist_ok=True);require(ordinary(folder),'CSV_ARRANQUE_RUTA')
         root=folder/nonce;root.mkdir();self.csv_root(nonce)
