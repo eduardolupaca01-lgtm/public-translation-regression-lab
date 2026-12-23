@@ -1110,7 +1110,7 @@ def regression_v15(d):
                            wolf_source=home,wolf_locale_sources={},wolf_catalog_source=None,
                            wolf_alias_sources=set(),worker={'state':'resources','native_core_unparsed':0,
                            'unresolved_keys':30000},live={'resource_replacements':1,'resource_choices':0},
-                           docs={localized:doc},wolf_disk_verified={localized},procgame=copy/game.name)
+                           docs={localized:doc},wolf_disk_verified={localized},ready={localized:(1,0)},procgame=copy/game.name)
         return ad
     saved=make();assert save_ready(saved)
     restored=make()
@@ -1121,6 +1121,8 @@ def regression_v15(d):
         assert restore_ready(restored,begin+BUDGET)
     assert restored.fast_launch and restored.worker['startup_policy']=='cached-background'
     assert restored.worker['prelaunch_pending']==30000 and restored.worker['prelaunch_applied']==1
+    assert restored.ready=={localized:(1,0)} and restored.wolf_disk_verified=={localized}
+    assert restored.worker['pending']==30000 and restored.worker['pending_estimate']
     assert time.monotonic()-begin<15 and localized.read_bytes()==written
     assert (home/'Data/BasicData/CommonEvent.dat').read_bytes()==doc.source
     assert all(preparation_budget(mode,True)<=15 for mode in ('auto','full','30s','opening','static','event-page','evtext','cached'))
@@ -1138,6 +1140,69 @@ def regression_v15(d):
     try:save_ready(saved);raise AssertionError('new source certified after play')
     except ValueError as e:assert str(e)=='WOLF_LISTO_ORIGEN_CAMBIO'
     print('WOLF_V15_FAST_HANDOFF_NO_INDEX_COPY_OR_OPUS_15S_OK',flush=True)
+
+
+def regression_v16(d):
+    import threading,types,hashlib
+    from unittest.mock import patch
+    from adaptadores import Adapter
+    from wolf_catalog import catalog_kind,legacy_evtext_contract,ExternalCatalog
+    from wolf_archive import legacy_script_aliases
+    from wolf_memory import content_identity
+    from wolf_fast_start import snapshot
+    from wolf_export_runtime import evtext_queue,evtext_target
+    from wolf_runtime import scene_names
+    root=Path(d)/'v16';home=root/'source';side=root/'worker';copy=side/'juego'
+    for parent in (home/'Data/BasicData',home/'Data/EVtext',home/'Data/EVtext2',side):parent.mkdir(parents=True)
+    core=common(143);(home/'Data/BasicData/CommonEvent.dat').write_bytes(core)
+    a=home/'Data/EVtext'/'00_開始_01.txt';b=home/'Data/EVtext2'/'002_extra.txt'
+    original=b'// comment\r\n/stand 12\r\nAlex:\r\nOpen the door.\r\n\r\n*branch_id\r\n/fout\r\nPlease wait.\r\n'
+    a.write_bytes(original);b.write_bytes(original)
+    assert catalog_kind(a.relative_to(home/'Data')) is None and not legacy_evtext_contract(home,'BasicData')
+    assert catalog_kind(a.relative_to(home/'Data'),legacy_reader=True)=='legacy_evtext'
+    assert catalog_kind(b.relative_to(home/'Data'),legacy_reader=True)=='legacy_evtext'
+    doc=ExternalCatalog(original,'legacy_evtext')
+    assert [t for _,_,_,t in doc.slots]==['Open the door.','Please wait.']
+    pairs={'Open the door.':'Abre la puerta.','Please wait.':'Espera, por favor.'}
+    out,n,c=doc.build(lambda role,text:pairs.get(text,text))
+    assert n==2 and doc.same_structure(doc.reopen(out)) and b'*branch_id' in out and b'/stand 12' in out and b'Alex:' in out
+    bad,n,c=doc.build(lambda role,text:'*new_branch' if text=='Open the door.' else text)
+    assert n==0 and bad==original
+    shutil.copytree(home,copy)
+    target=copy/a.relative_to(home);target.write_bytes(out)
+    with patch('wolf_catalog.LEGACY_EVTEXT_CORE',hashlib.sha256(core).hexdigest()):
+        assert legacy_evtext_contract(home,'BasicData')
+        old_id=content_identity(home,'a'*64,include_legacy_evtext=False)
+        new_id=content_identity(home,'a'*64)
+        assert old_id!=new_id
+        w={};convert=lambda raw:raw.decode('cp1252',errors='replace')
+        sources=legacy_script_aliases(home,copy,side,w,'BasicData',decoder=convert)
+        assert target.relative_to(copy).as_posix().casefold() in sources
+        alias=target.with_name(convert(target.name.encode('cp932')))
+        assert alias.read_bytes()==out and a.read_bytes()==original
+        alias.write_bytes(b'unrelated')
+        assert legacy_script_aliases(home,copy,side,w,'BasicData',decoder=convert)==set()
+        assert alias.read_bytes()==b'unrelated' and w['legacy_script_alias_unresolved']==1
+        stamps=snapshot(home,['BasicData'],legacy_scripts=True)
+        assert 'Data/EVtext2/002_extra.txt' in stamps
+        b.write_bytes(original+b'\r\n')
+        assert content_identity(home,'a'*64)!=new_id
+        assert snapshot(home,['BasicData'],legacy_scripts=True)!=stamps
+    pending=[('dialogue','Open the door.'),('dialogue','Please wait.')]
+    targets={pending[0]:[target],pending[1]:[target]};docs={target:doc}
+    order,by=evtext_queue(pending,targets,docs)
+    assert order==pending and target in by and evtext_target(docs,target.name)==target
+    assert scene_names(b'Data/EVtext2/002_extra.txt',{'002_extra.txt'})=={'002_extra.txt'}
+    # Verify retained counts when a pretranslated database is deferred.
+    common_file=copy/'Data/BasicData/CommonEvent.dat'
+    res=Resource(common_file.read_bytes())
+    pre,n,c=res.build(lambda r,t:'Abre la puerta.' if t=='Please open the door.' else t)
+    common_file.write_bytes(pre)
+    s=types.SimpleNamespace(done=threading.Event(),game_exited=threading.Event())
+    ad=types.SimpleNamespace(slug='WOLF',wolf_running=True,dirty={common_file},docs={common_file:res},worker={'skipped':0,'prelaunch_applied':1},live={},wolf_deferred=set(),wolf_doc_misses={},wolf_doc_fit={},copy=copy,s=s,ready={common_file:(1,0)},wolf_disk_verified={common_file},bank=types.SimpleNamespace(lookup=lambda r,t:t))
+    Adapter.flush(ad)
+    assert ad.live['resource_replacements']==1 and ad.live['resource_choices']==0 and common_file in ad.wolf_deferred and common_file.read_bytes()==pre
+    print('WOLF_V16_LEGACY_TXT_TWO_FOLDERS_ALIAS_SAFETY_AND_PERSISTENT_COUNTS_OK',flush=True)
 
 def run():
     with tempfile.TemporaryDirectory() as d:
@@ -1253,7 +1318,7 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);packed_locale_c3_ca_tests(d);active_locale_page_queue_tests(d);native_route_display_regressions(d);dual_native_locale_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);regression_v11(d);regression_v12(d);regression_v13(d);regression_v14(d);regression_v15(d);translation_list_tests(d);translatorpp_tests(d);bound_native_database_tests(d);display_numeric_page_tests(d);native_basic_locale_tests(d);native_basic_scoped_export_tests(d);native_csv_contract_tests(d);evtext_family_tests(d);evtext_page_priority_tests(d);evtext_auto_priority_tests(d);native_bare_e_menu_tests(d);native_startup_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
+        packed_tests(d);packed_locale_c3_ca_tests(d);active_locale_page_queue_tests(d);native_route_display_regressions(d);dual_native_locale_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);regression_v11(d);regression_v12(d);regression_v13(d);regression_v14(d);regression_v15(d);regression_v16(d);translation_list_tests(d);translatorpp_tests(d);bound_native_database_tests(d);display_numeric_page_tests(d);native_basic_locale_tests(d);native_basic_scoped_export_tests(d);native_csv_contract_tests(d);evtext_family_tests(d);evtext_page_priority_tests(d);evtext_auto_priority_tests(d);native_bare_e_menu_tests(d);native_startup_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
     print('WOLF432_DETECTION_BUDGET_STORAGE_COVERAGE_OK')
 def regression434(d):
     from wolf_bank import english_residual

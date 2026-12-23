@@ -281,7 +281,7 @@ def evtext_queue(pending, slot_targets, docs, native_priority=(), focus=None):
     """
     from wolf_catalog import ExternalCatalog
     waiting=set(pending)
-    targets={p for p,d in docs.items() if isinstance(d,ExternalCatalog) and d.kind=='evtext'}
+    targets={p for p,d in docs.items() if isinstance(d,ExternalCatalog) and d.kind in ('evtext','legacy_evtext')}
     by_file={p:[] for p in targets}
     for key,paths in slot_targets.items():
         if key in waiting:
@@ -295,7 +295,10 @@ def evtext_queue(pending, slot_targets, docs, native_priority=(), focus=None):
     ranked=sorted((p for p in targets if by_file[p]),key=lambda p:(
         0 if p==focus else 1 if getattr(docs[p],'opening_priority',()) else 2,
         len(by_file[p])/max(1,len(docs[p].slots)),p.as_posix().casefold()))
+    legacy=any(docs[p].kind=='legacy_evtext' for p in targets)
     heads=[] if focus in targets else [k for k in native_priority if k in waiting and k not in evkeys][:24]
+    if legacy and focus not in targets:
+        heads.extend(k for k in list(pending)[:256] if k[0]=='choice' and k not in evkeys)
     ordered=list(dict.fromkeys((*heads,*(k for p in ranked for k in by_file[p]),*pending)))
     return ordered,by_file
 
@@ -307,7 +310,7 @@ def evtext_focus(side,docs):
         if not ordinary(path) or not path.is_file() or path.stat().st_size>256:return None
         name=path.read_text('utf-8-sig').strip()
         if not re.fullmatch(r'[A-Za-z0-9_-]{1,80}\.txt',name,re.I):return None
-        matches=[p for p,d in docs.items() if isinstance(d,ExternalCatalog) and d.kind=='evtext' and p.name.casefold()==name.casefold()]
+        matches=[p for p,d in docs.items() if isinstance(d,ExternalCatalog) and d.kind in ('evtext','legacy_evtext') and p.name.casefold()==name.casefold()]
         return matches[0] if len(matches)==1 else None
     except (OSError,UnicodeError):return None
 
@@ -323,8 +326,8 @@ EVTEXT_REPRO_FOCUS={
 
 def evtext_target(docs,name):
     from wolf_catalog import ExternalCatalog
-    if not isinstance(name,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,80}\.txt',name,re.I):return None
-    matches=[p for p,d in docs.items() if isinstance(d,ExternalCatalog) and d.kind=='evtext' and p.name.casefold()==name.casefold()]
+    if not isinstance(name,str) or not 1<=len(name)<=180 or '/' in name or '\\' in name or Path(name).suffix.casefold()!='.txt':return None
+    matches=[p for p,d in docs.items() if isinstance(d,ExternalCatalog) and d.kind in ('evtext','legacy_evtext') and p.name.casefold()==name.casefold()]
     return matches[0] if len(matches)==1 else None
 
 def evtext_read_hint(side,docs,sha,identity):

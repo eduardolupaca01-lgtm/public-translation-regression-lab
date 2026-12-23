@@ -19,9 +19,9 @@ FIXED_FOLDERS=('MapData','Text','Evtext','AddLanguage','EventCSV')
 STATS=('native_basic_mode','archive_phase','archive_formats','native_status','native_core_files',
        'native_locale_core','native_companion_status','catalog_imports','legacy_path_acp','legacy_path_aliases',
        'legacy_path_unresolved','legacy_asset_aliases','legacy_asset_unresolved','disk_verified_resources',
-       'opening_pending','static_pending','candidate_keys','unresolved_keys','npc_script_fields',
+       'opening_pending','static_pending','candidate_keys','unresolved_keys','rejected_keys','npc_script_fields',
        'npc_script_pages','npc_script_pages_applied','notification_dialogues','event_csv_files',
-       'event_csv_slots','files','messages','choices','indexed','fit_retry_pending')
+       'event_csv_slots','files','messages','choices','indexed','fit_retry_pending','legacy_evtext_state','legacy_evtext_files','legacy_evtext_slots','legacy_script_aliases','legacy_script_alias_unresolved')
 
 def checkpoint(deadline,clock=time.monotonic):
     if deadline is not None and clock()>=deadline:raise TimeoutError('WOLF_ARRANQUE_LIMITE')
@@ -33,7 +33,7 @@ def file_stamp(path):
     # mtime, size and identity are the portable local freshness signal.
     return [s.st_size,s.st_mtime_ns,s.st_ino]
 
-def snapshot(root,folders,deadline=None):
+def snapshot(root,folders,deadline=None,legacy_scripts=False):
     root=Path(root);data=root/'Data'
     if not all(ordinary(p) and p.is_dir() for p in (root,data)):raise ValueError('WOLF_LISTO_RUTA')
     result={}
@@ -46,7 +46,13 @@ def snapshot(root,folders,deadline=None):
         if p.suffix.lower() in ('.wolf','.data') and (p.is_file() or p.is_symlink()):include(p)
     p=root/'Data.wolf'
     if p.exists() or p.is_symlink():include(p)
-    for folder in sorted(set(folders)|set(FIXED_FOLDERS)):
+    # Case-insensitive directory names on Windows; exact actual paths on
+    # POSIX. Scope extra event folders to the inspected reader.
+    extra=()
+    if legacy_scripts:
+        extra=tuple(p.name for p in data.iterdir() if p.name.casefold() in ('evtext','evtext2') and ordinary(p) and p.is_dir())
+    existing={p.name.casefold():p.name for p in data.iterdir() if ordinary(p) and p.is_dir()}
+    for folder in sorted({existing.get(f.casefold(),f) for f in set(folders)|set(FIXED_FOLDERS)|set(extra)}):
         if not PATTERN.fullmatch(folder):raise ValueError('WOLF_LISTO_LOCALE')
         path=data/folder
         if not path.exists() and not path.is_symlink():continue
@@ -130,15 +136,24 @@ def save_ready(ad):
     paths={source_label(ad,p):p for p in [ad.home,*locales.values()]}
     catalog=source_label(ad,ad.wolf_catalog_source) if ad.wolf_catalog_source else None
     if catalog:paths[catalog]=ad.wolf_catalog_source
-    sources={name:snapshot(p,names) for name,p in paths.items()}
+    legacy_scripts=w.get('legacy_evtext_state')=='validated_reader'
+    sources={name:snapshot(p,names,legacy_scripts=legacy_scripts) for name,p in paths.items()}
     previous=getattr(ad,'fast_source_stamps',None)
     if previous is not None and previous!=sources:raise ValueError('WOLF_LISTO_ORIGEN_CAMBIO')
     aliases=sorted(getattr(ad,'wolf_alias_sources',()) or ())
-    private=snapshot(ad.copy,names)
+    private=snapshot(ad.copy,names,legacy_scripts=legacy_scripts)
+    # Exact previously verified resources, not counters from newly scanned
+    # background subset. Preserve counts before static files can be re-read.
+    ready={}
+    for path,counts in getattr(ad,'ready',{}).items():
+        if path not in ad.wolf_disk_verified:continue
+        rel=path.relative_to(ad.copy).as_posix()
+        if rel in private:ready[rel]=list(counts)
+    script_aliases=sorted(getattr(ad,'wolf_script_alias_sources',()) or ())
     record=dict(schema=1,game=ad.sha,content=identities[folder],identities=identities,
                 related=list(dict.fromkeys((*getattr(ad,'wolf_related_content',()),*identities.values()))),folder=folder,
                 locales={f:source_label(ad,p) for f,p in locales.items()},catalog=catalog,
-                source_stamps=sources,private_stamps=private,exe_stamp=stamp,aliases=aliases,
+                source_stamps=sources,private_stamps=private,exe_stamp=stamp,aliases=aliases,legacy_scripts=legacy_scripts,ready_resources=ready,script_aliases=script_aliases,
                 stats={k:w[k] for k in STATS if k in w},
                 applied=int(ad.live.get('resource_replacements',0)),choices=int(ad.live.get('resource_choices',0)))
     path=ad.side/RECEIPT
@@ -177,13 +192,27 @@ def restore_ready(ad,deadline):
         if catalog!='wolf-catalog-source-v1':raise ValueError('WOLF_LISTO_FUENTE')
         paths[catalog]=source_path(ad,catalog)
     if set(paths)!=set(r['source_stamps']):raise ValueError('WOLF_LISTO_FUENTE')
+    legacy_scripts=r.get('legacy_scripts',False)
+    if type(legacy_scripts) is not bool:raise ValueError('WOLF_LISTO_RUTA')
     for label,p in paths.items():
-        if snapshot(p,locales,deadline)!=r['source_stamps'][label]:raise ValueError('WOLF_LISTO_ORIGEN_CAMBIO')
-    if snapshot(ad.copy,locales,deadline)!=r['private_stamps']:raise ValueError('WOLF_LISTO_COPIA_CAMBIO')
+        if snapshot(p,locales,deadline,legacy_scripts)!=r['source_stamps'][label]:raise ValueError('WOLF_LISTO_ORIGEN_CAMBIO')
+    if snapshot(ad.copy,locales,deadline,legacy_scripts)!=r['private_stamps']:raise ValueError('WOLF_LISTO_COPIA_CAMBIO')
     explicit=native_basic_folder(ad.copy,None)
     aliases=r.get('aliases',[])
     if not isinstance(aliases,list) or len(aliases)>2048 or any(not isinstance(a,str) or Path(a).name!=a for a in aliases):raise ValueError('WOLF_LISTO_ALIAS')
+    ready=r.get('ready_resources',{})
+    if not isinstance(ready,dict) or len(ready)>MAX_ENTRIES:raise ValueError('WOLF_LISTO_RECURSOS')
+    verified={}
+    for rel,counts in ready.items():
+        if rel not in r['private_stamps'] or not isinstance(counts,list) or len(counts)!=2 or any(type(n) is not int or not 0<=n<=1000000 for n in counts):raise ValueError('WOLF_LISTO_RECURSOS')
+        p=ad.copy/rel
+        if not p.is_relative_to(ad.copy) or '..' in Path(rel).parts or Path(rel).is_absolute():raise ValueError('WOLF_LISTO_RECURSOS')
+        verified[p]=tuple(counts)
+    script_aliases=r.get('script_aliases',[])
+    stamp_keys={p.casefold() for p in r['private_stamps']}
+    if not isinstance(script_aliases,list) or len(script_aliases)>2048 or any(not isinstance(a,str) or a not in stamp_keys for a in script_aliases):raise ValueError('WOLF_LISTO_ALIAS')
     checkpoint(deadline)
+    ad.ready=verified;ad.wolf_disk_verified=set(verified);ad.wolf_script_alias_sources=set(script_aliases)
     ad.wolf_basic_folder=folder;ad.wolf_locale_retained=explicit is None and folder!='BasicData'
     ad.wolf_source=paths[locales[folder]]
     ad.wolf_locale_sources={f:paths[label] for f,label in locales.items()}
@@ -197,7 +226,7 @@ def restore_ready(ad,deadline):
     w.update(state='launch_ready',startup_policy='cached-background',fast_ready_state='reused',
              native_basic_folder=folder,native_prepared_locales=list(locales),
              native_locale_selection='retained_selection' if ad.wolf_locale_retained else 'game_config' if explicit else 'default',
-             content_sha=ad.wolf_content_id[:12],prelaunch_applied=r['applied'],
+             content_sha=ad.wolf_content_id[:12],prelaunch_applied=r['applied'],pending=max(0,w.get('unresolved_keys',0)-w.get('rejected_keys',0)),pending_estimate=True,
              prelaunch_pending=w.get('unresolved_keys',0),startup_prior_applied=r['applied'],
              startup_prior_choices=r['choices'],presentation_verified=False)
     ad.live.update(resource_replacements=r['applied'],resource_choices=r['choices'])

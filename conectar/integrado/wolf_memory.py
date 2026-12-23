@@ -81,7 +81,7 @@ def legacy_rows(side,exe_sha):
         except (OSError,ValueError,sqlite3.Error):pass
     return result
 
-def content_identity(home,exe_sha,basic_folder="BasicData",include_event_csv=True):
+def content_identity(home,exe_sha,basic_folder="BasicData",include_event_csv=True,include_legacy_evtext=True):
     """Stable content identity, independent of engine version and install path."""
     import hashlib
     from wolf_archive import archives,sha
@@ -96,6 +96,11 @@ def content_identity(home,exe_sha,basic_folder="BasicData",include_event_csv=Tru
             for name in files:
                 p=base/name
                 if p.suffix.lower() in ext and ordinary(p):paths.add(p)
+    if include_legacy_evtext:
+        from wolf_catalog import legacy_evtext_contract,legacy_evtext_directories
+        if legacy_evtext_contract(home,basic_folder):
+            for directory in legacy_evtext_directories(data):
+                paths.update(p for p in directory.glob('*.txt') if ordinary(p) and p.is_file())
     if include_event_csv:
         root=data/'EventCSV'
         if ordinary(root) and root.is_dir():

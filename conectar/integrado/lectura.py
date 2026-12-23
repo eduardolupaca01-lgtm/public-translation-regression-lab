@@ -42,17 +42,26 @@ class Session:
         self.live=dict(connected=False,resource_replacements=0,resource_choices=0,native_replacements=0,native_choices=0,
                        skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
         self.worker=dict(state='starting',reason='',last_error='',messages=0,choices=0,indexed=0,pending=0)
-        if self.slug=='WOLF':self.worker['build_revision']='V15-FastReady-15s'
+        if self.slug=='WOLF':self.worker['build_revision']='V16-Coverage-FastReady'
         self.opus=dict(ready=False,state='standby',translated=0,cached=0,rejected=0,dictionary=0,errors=0)
-        self.detail=False;self.startup_deadline=self.t0+15.0
+        self.detail=False;self.startup_deadline=self.t0+15.0;self.wolf_persist_lock=threading.Lock()
     def persist(self,force=False):
+        if self.slug!='WOLF':return self._persist(force)
+        # The foreground loop and worker used the same PID temporary file;
+        # serialize diagnostic writes without blocking normal frame polling.
+        if not self.wolf_persist_lock.acquire(blocking=force):return
+        try:self._persist(force)
+        finally:self.wolf_persist_lock.release()
+    def _persist(self,force=False):
         now=time.monotonic()
         if not force and now<self.next:return
         self.next=now+.5
         self.session['duration_ms']=int((now-self.t0)*1000)
+        ok=True
         for key in ('live','opus','worker','session'):
             data={**self.common,**getattr(self,key),'schema':'ia-'+self.slug.lower()+'-'+key+'-v3'}
-            if not write(key,data):self.live['last_error']='DIAGNOSTICO_ESCRITURA'
+            if not write(key,data):self.live['last_error']='DIAGNOSTICO_ESCRITURA';ok=False
+        if self.slug=='WOLF' and ok and self.live.get('last_error')=='DIAGNOSTICO_ESCRITURA':self.live['last_error']=''
     def error(self,phase,e):
         code=phase+'_'+type(e).__name__
         if getattr(e,'winerror',None):code+='_WIN_'+str(e.winerror)
@@ -72,6 +81,7 @@ class Session:
             f"Antes de abrir {w.get('prelaunch_applied',0)} · Ajuste {l.get('skipped_fit',0)}" if self.slug=='WOLF' else '',
             f"BD {w.get('database_files',0)} · Imágenes de texto {w.get('picture_texts',0)}" if self.slug=='WOLF' else '',
             f"Mensajes por variable {w.get('variable_dialogues',0)}" if w.get('variable_dialogues') else '',
+            f"Guiones TXT {w.get('legacy_evtext_files',0)} · Campos {w.get('legacy_evtext_slots',0)}" if w.get('legacy_evtext_files') else '',
             f"Avisos indirectos {w.get('notification_dialogues',0)}" if w.get('notification_dialogues') else '',
             f"Opciones por BD {w.get('variable_choices',0)}" if w.get('variable_choices') else '',
             "Paquete · "+w.get('archive_phase','') if w.get('archive_phase') else '',
@@ -155,7 +165,10 @@ class Session:
                     if self.slug=='WOLF' and self.worker['state'] not in ('unsupported','error'):
                         from wolf_archive import legacy_aliases
                         from wolf_fast_start import save_ready
-                        try:ad.wolf_alias_sources=legacy_aliases(ad.wolf_source,ad.copy,side,self.worker,basic_folder=ad.wolf_basic_folder)
+                        try:
+                            ad.wolf_alias_sources=legacy_aliases(ad.wolf_source,ad.copy,side,self.worker,basic_folder=ad.wolf_basic_folder)
+                            from wolf_archive import legacy_script_aliases
+                            ad.wolf_script_alias_sources=legacy_script_aliases(ad.home,ad.copy,side,self.worker,ad.wolf_basic_folder)
                         except (ValueError,OSError,UnicodeError) as exc:self.worker['legacy_path_error']=type(exc).__name__
                         try:
                             if not save_ready(ad):self.worker['fast_ready_state']='not_eligible'
@@ -228,9 +241,20 @@ class Session:
                 from wolf_launch import route_observation
                 try:route_observation(next(iter(vivos)).cmdline(),ad.wolf_basic_folder,self.worker)
                 except (OSError,psutil.Error):route_observation(None,ad.wolf_basic_folder,self.worker)
-        task=None
+        task=None;wolf_window_event=threading.Event()
+        def background():
+            if self.slug=='WOLF' and getattr(ad,'fast_launch',False):
+                # Avoid competing with the game while it loads hundreds of
+                # resources. A bounded fallback also supports hidden windows.
+                until=time.monotonic()+45
+                self.worker['background_start']='waiting_window'
+                while not wolf_window_event.is_set() and not self.done.is_set() and time.monotonic()<until:
+                    wolf_window_event.wait(.2)
+                if self.done.is_set():return
+                self.worker['background_start']='window_ready' if wolf_window_event.is_set() else 'bounded_fallback'
+            ad.work()
         if self.slug!='WOLF' or getattr(ad,'fast_launch',False) or background_needed(self.worker):
-            task=threading.Thread(target=ad.work,daemon=True);task.start()
+            task=threading.Thread(target=background,daemon=True);task.start()
         elif self.worker['state']!='unsupported' and self.worker['state']!='error':self.worker['state']='resources'
         refresh=0;l=self.live;config_restored=False;child_deadline=time.monotonic()+90;wolf_probe_started=False;wolf_probe_next=0.0;wolf_probe_count=0;wolf_locale_next=0;wolf_locale_grace=0;wolf_active_pid=p.pid;wolf_f10_down=False;wolf_f10_last=0.0
         try:
@@ -344,7 +368,10 @@ class Session:
                             if now-wolf_f10_last<.12:hot=set(hot)-{121}
                             else:wolf_f10_last=now
                     if r:
-                        if not self.session['window_ready'] and self.slug=='WOLF':self.worker['game_window_ready_ms']=int((time.monotonic()-self.t0)*1000)
+                        if not self.session['window_ready'] and self.slug=='WOLF':
+                            self.worker['game_window_ready_ms']=int((time.monotonic()-self.t0)*1000)
+                            self.worker['window_within_15s']=self.worker['game_window_ready_ms']<=15000
+                            wolf_window_event.set()
                         self.session['window_ready']=True
                         if self.slug=='WOLF' and not wolf_probe_started and wolf_probe_count<8 and time.monotonic()>=wolf_probe_next and ad.procgame!=game and ad.wolf_probe_pairs:
                             wolf_probe_started=True;wolf_probe_count+=1;wolf_probe_next=time.monotonic()+12
@@ -406,10 +433,12 @@ class Session:
                 from wolf_storage import compact_assets,storage_mode,support_bundle
                 from wolf_fast_start import save_ready
                 try:
-                    if not save_ready(ad):self.worker['fast_ready_state']='not_eligible'
+                    if getattr(ad,'fast_launch',False) and not ad.docs:
+                        self.worker['fast_ready_state']='reused'
+                    elif not save_ready(ad):self.worker['fast_ready_state']='not_eligible'
                 except (OSError,ValueError,TypeError,KeyError) as e:self.worker['fast_ready_state']='needs_installation'
                 try:
-                    self.worker.update(support_bundle(ad,side))
+                    if ad.docs:self.worker.update(support_bundle(ad,side))
                 except (OSError,ValueError,UnicodeError,RuntimeError) as e:self.worker['diagnostic_bundle_state']='unavailable_'+type(e).__name__
                 try:
                     self.worker['storage_mode']=storage_mode(side)

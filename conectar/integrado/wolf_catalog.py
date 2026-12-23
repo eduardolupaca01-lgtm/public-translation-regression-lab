@@ -40,14 +40,16 @@ def tagged(text):
 
 EVTEXT_ACTOR=re.compile(r"[A-Za-zÀ-ÿぁ-ヿ一-鿿0-9 ・.'’!?()（）-]{1,35}[:：]")
 
-def event_lines(text,narration_starts=None):
+def event_lines(text,narration_starts=None,legacy=False):
     """Slash commands/comments and the initial actor line of each page are immutable."""
     actor=True
     for p,q,v in lines(text):
         s=v.strip()
         if not s:
             actor=True;continue
-        if s.startswith('/'):continue
+        if s.startswith('/') or legacy and s.startswith(('*','@','#','$','<','[','【','※','◆','■','●','＞','>','＝','=')):continue
+        if legacy and EVTEXT_ACTOR.fullmatch(s):
+            actor=False;continue
         if actor:
             actor=False
             # The first line is only an actor when explicitly labelled.
@@ -166,15 +168,19 @@ class ExternalCatalog:
         # catalog schema. The byte-order marker stays exactly as supplied.
         require(not raw.startswith((codecs.BOM_UTF32_LE,codecs.BOM_UTF32_BE)),'CATALOGO_CODEC')
         self.bom=b''
-        self.codec='cp932' if kind in ('evtext','event_csv') else 'utf8'
+        self.codec='cp932' if kind in ('evtext','legacy_evtext','event_csv') else 'utf8'
         for marker,codec in ((codecs.BOM_UTF8,'utf8'),(codecs.BOM_UTF16_LE,'utf-16-le'),(codecs.BOM_UTF16_BE,'utf-16-be')):
             if raw.startswith(marker):self.bom=marker;self.codec=codec;break
         self.body=raw[len(self.bom):].decode(self.codec)
         require('\0' not in self.body and self.bom+self.body.encode(self.codec)==raw,'CATALOGO_CODEC')
-        if kind=='evtext':
-            require(re.search(r'(?m)^/(?:evcg|bgvv|fin|fout|sese|f|wait|/)',self.body),'CATALOGO_EVENTO')
+        if kind in ('evtext','legacy_evtext'):
+            # This additional grammar is enabled only by the original reader
+            # fingerprint. No arbitrary TXT files, dump JSONs or syntax guesses.
+            grammar=r'(?m)^/(?:evcg|bgvv|fin|fout|sese|f|wait|/|stand|bgm|bgimg|ste|v|action)' if kind=='legacy_evtext' else r'(?m)^/(?:evcg|bgvv|fin|fout|sese|f|wait|/)'
+            require(re.search(grammar,self.body),'CATALOGO_EVENTO')
             self.evtext_narration_starts=set()
-            self.slots=list(event_lines(self.body,self.evtext_narration_starts))
+            self.actor_names={v.strip()[:-1] for _,_,v in lines(self.body) if EVTEXT_ACTOR.fullmatch(v.strip())} if kind=='legacy_evtext' else set()
+            self.slots=list(event_lines(self.body,self.evtext_narration_starts,kind=='legacy_evtext'))
         elif kind=='tags':
             require(TAG.search(self.body),'CATALOGO_TAGS')
             self.slots=list(tagged(self.body))
@@ -195,7 +201,7 @@ class ExternalCatalog:
         groups=[]
         for slot in self.slots:
             a,b,role,src=slot
-            if (self.kind in ('evtext','tags','scene_script') and role=='dialogue' and groups and
+            if (self.kind in ('evtext','legacy_evtext','tags','scene_script') and role=='dialogue' and groups and
                     groups[-1][-1][2]=='dialogue' and self.body[groups[-1][-1][1]:a] in ('\r\n','\n','\r')):
                 groups[-1].append(slot)
             else:groups.append([slot])
@@ -218,12 +224,12 @@ class ExternalCatalog:
                     self.misses['invisible_result']+=1;blocked=True;continue
                 if any(unicodedata.category(c)=='Cc' and not (self.kind=='event_csv' and c in '\r\n\t') for c in ESCAPE.sub('',dst)):
                     self.misses['invalid_display_control']+=1;blocked=True;continue
-                if (self.kind=='scene_script' and SCENE_CONTROL.match(dst.strip())) or ESCAPE.findall(src)!=ESCAPE.findall(dst) or '\0' in dst or re.search(r'<<#|<</#>>',dst) or dst.lstrip().startswith(('/', '@','---')) or not dst.strip() or (self.kind!='event_csv' and ('\r' in dst or '\n' in dst)):
+                if (self.kind=='legacy_evtext' and (dst.lstrip().startswith(('*','@','#','$','<','[','【','※','◆','■','●','＞','>','＝','=')) or EVTEXT_ACTOR.fullmatch(dst.strip()))) or (self.kind=='scene_script' and SCENE_CONTROL.match(dst.strip())) or ESCAPE.findall(src)!=ESCAPE.findall(dst) or '\0' in dst or re.search(r'<<#|<</#>>',dst) or dst.lstrip().startswith(('/', '@','---')) or not dst.strip() or (self.kind!='event_csv' and ('\r' in dst or '\n' in dst)):
                     self.misses['control']+=1;blocked=True;continue
                 # The translated first narration line must never become a
                 # speaker declaration. Retain an introductory punctuation
                 # mark, using a dash instead of a colon in this exact case.
-                if self.kind=='evtext' and a in self.evtext_narration_starts and EVTEXT_ACTOR.fullmatch(dst.strip()):
+                if self.kind in ('evtext','legacy_evtext') and a in self.evtext_narration_starts and EVTEXT_ACTOR.fullmatch(dst.strip()):
                     tail=dst[len(dst.rstrip()):]
                     dst=dst.rstrip()[:-1].rstrip()+' -'+tail
                     self.actor_collision_adjusted+=1
@@ -252,7 +258,7 @@ class ExternalCatalog:
             try:return (raw,n,c) if not n or self.same_structure(self.reopen(raw)) else None
             except (ValueError,UnicodeError):return None
         result=checked(groups)
-        if result is None and self.kind=='evtext':
+        if result is None and self.kind in ('evtext','legacy_evtext'):
             # Rare safety fallback: isolate only the structurally unsafe
             # page. Never discard already validated unrelated pages.
             good=[]
@@ -422,8 +428,28 @@ def preview_native_csv_replacements(table, replacements):
                     csv_bytes=len(raw),runtime_verified=False)
 
 
-def catalog_kind(relative):
+LEGACY_EVTEXT_CORE='37d79c7a9a2efc4a8c1e4d8a8b387f76868e77f771928055c71367acb066db49'
+
+def legacy_evtext_contract(root,basic_folder):
+    # Inspected original common event 187: builds Data/<string>, reads
+    # script lines, dispatches slash controls, then displays cself[7] via 101.
+    # Exact resource identity, not shared Game.exe fingerprint.
+    from pathlib import Path
+    from wolf_inventory import ordinary
+    import hashlib
+    core=Path(root)/'Data'/basic_folder/'CommonEvent.dat'
+    try:return ordinary(core) and core.is_file() and core.stat().st_size<=32<<20 and hashlib.sha256(core.read_bytes()).hexdigest()==LEGACY_EVTEXT_CORE
+    except (OSError,ValueError):return False
+
+def legacy_evtext_directories(data):
+    from wolf_inventory import ordinary
+    try:
+        return sorted(p for p in data.iterdir() if p.name.casefold() in ('evtext','evtext2') and ordinary(p) and p.is_dir())
+    except OSError:return []
+
+def catalog_kind(relative,legacy_reader=False):
     p=relative.parts
+    if legacy_reader and len(p)==2 and p[0].casefold() in ('evtext','evtext2') and relative.suffix.lower()=='.txt':return 'legacy_evtext'
     if len(p)==2 and p[0].casefold()=='evtext' and EVTEXT_NAME.fullmatch(p[1]):return 'evtext'
     if len(p)==3 and p[:2]==('AddLanguage','ENG') and p[2] in ('EventErotic.txt','EventMasturbation.txt','EventScene.txt','EventSexualContact.txt','GameGuide.txt','MiniEvent.txt','TaskList.txt'):return 'tags'
     if p==('AddLanguage','Restaurant.csv'):return 'restaurant'
@@ -435,6 +461,7 @@ def opening_slots(relative,doc):
     if doc.kind=='scene_script' and __import__('unicodedata').normalize('NFKC',relative.stem).casefold() in ('op','opening','intro','prologue'):return {a for a,_,_,_ in doc.slots[:100]}
     if p[:2]==('AddLanguage','ENG') and p[-1] in ('EventScene.txt','GameGuide.txt','TaskList.txt'):
         return {a for a,_,_,_ in doc.slots[:100 if p[-1]=='EventScene.txt' else 24]}
+    if doc.kind=='legacy_evtext' and p[-1].startswith(('00_','01_')):return {a for a,_,_,_ in doc.slots[:32]}
     if len(p)==2 and p[0].casefold()=='evtext' and p[-1].casefold().startswith(('000_','hev_00_')):
         return {a for a,_,_,_ in doc.slots[:24]}
     return set()

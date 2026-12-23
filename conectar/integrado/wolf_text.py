@@ -1035,9 +1035,10 @@ OPENING_MAP_RANGES={
 def opening_priority(docs):
     """Prioritize direct startup maps and only their explicit common-event calls."""
     title=re.compile(r'(?i)(?:title(?:map)?|start(?:map)?|opening|prologue|intro|op)(?:[_ -]?\d+)?')
-    calls=set();marked=0;commons=[]
+    calls=set();all_map_calls=set();marked=0;commons=[]
     for path,doc in docs.items():
         if not isinstance(doc,Resource):continue
+        if path.suffix.lower()=='.mps':all_map_calls.update(doc.slots.calls.get(-1,()))
         if path.name.casefold()=='commonevent.dat':
             commons.append(doc)
             limits=OPENING_COMMON_RANGES.get(hashlib.sha256(doc.source).hexdigest(),{})
@@ -1077,6 +1078,22 @@ def opening_priority(docs):
         for path,doc in maps[:8]:
             selected=[p for p,e,role,t in doc.slots if role in ('dialogue','choice')][:32]
             if selected:doc.slots.priority.update(selected);doc.opening_rank=0;marked+=1
+    for common in commons:
+        fingerprint=hashlib.sha256(common.source).hexdigest()
+        if fingerprint not in DISPLAY_CALL_CORES:continue
+        # Observed field in event 910, offset ordinal verified in each
+        # locale. No story text or assets embedded. Nearby dialogue and
+        # first pages of directly reachable NPC event groups get priority.
+        point=782 if fingerprint==DISPLAY_CALL_LOCALE_CORES['R18_BasicData_EN'] else 593
+        count=collections.Counter()
+        common.slots.visible_miss_priority=set()
+        for a,_,role,_ in common.slots:
+            e=common.slots.events.get(a);count[e]+=1
+            if role not in ('dialogue','choice','picture'):continue
+            if e==910 and point-3<=count[e]<=point+3:
+                common.slots.priority.add(a);common.slots.visible_miss_priority.add(a)
+            elif e in all_map_calls and e is not None and 910<=e<985 and count[e]<=16:
+                common.slots.priority.add(a)
     # An audited menu binding is high priority; the original assignments
     # and their comparisons are an atomic unit.
     for common in commons:

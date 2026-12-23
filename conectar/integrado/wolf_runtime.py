@@ -71,8 +71,8 @@ def probe(pid,exe,pairs,byte_limit=64<<20,seconds=1.8):
 
 # WOLF Evtext scene hints: bounded match of known file names, not dialogue,
 # not raw dumps. A resident path is a queue hint, never draw/read proof.
-_SCENE_ASCII=re.compile(rb'(?i)(?<![a-z0-9_-])evtext[\\/]([a-z0-9_-]{1,80}\.txt)(?![a-z0-9_.-])')
-_SCENE_UTF16=re.compile(rb'(?i)(?<![a-z0-9_-]\x00)e\x00v\x00t\x00e\x00x\x00t\x00[\\/]\x00((?:[a-z0-9_-]\x00){1,80}\.\x00t\x00x\x00t\x00)(?![a-z0-9_.-]\x00)')
+_SCENE_ASCII=re.compile(rb'(?i)(?<![a-z0-9_-])evtext2?[\\/]([a-z0-9_-]{1,80}\.txt)(?![a-z0-9_.-])')
+_SCENE_UTF16=re.compile(rb'(?i)(?<![a-z0-9_-]\x00)e\x00v\x00t\x00e\x00x\x00t\x00(?:2\x00)?[\\/]\x00((?:[a-z0-9_-]\x00){1,80}\.\x00t\x00x\x00t\x00)(?![a-z0-9_.-]\x00)')
 
 
 def scene_names(data,allowed):
@@ -96,7 +96,11 @@ def scene_observation(pid,exe,targets,byte_limit=48<<20,seconds=0.9):
     try:
         proc=psutil.Process(int(pid))
         if not proc.is_running() or Path(proc.exe()).resolve()!=Path(exe).resolve():return 'unavailable',None
-        allowed={p.name.casefold():p.resolve() for p in targets}
+        # Duplicate basenames across folders are ambiguous; do not guess
+        # which reader instance was active.
+        names={}
+        for p in targets:names.setdefault(p.name.casefold(),[]).append(p.resolve())
+        allowed={k:v[0] for k,v in names.items() if len(v)==1}
         try:
             paths={Path(f.path).resolve() for f in proc.open_files()}
             hit={n for n,p in allowed.items() if p in paths}
@@ -134,3 +138,4 @@ def scene_observation(pid,exe,targets,byte_limit=48<<20,seconds=0.9):
             return ('not_seen' if used else 'unavailable'),None
         finally:k.CloseHandle(handle)
     except (OSError,ValueError,psutil.Error,AttributeError):return 'unavailable',None
+

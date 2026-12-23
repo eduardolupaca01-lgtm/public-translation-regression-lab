@@ -633,3 +633,63 @@ def install_catalogs(home,copy,side,worker):
     if applied:worker['catalog_imports']=applied
     return root if any(x['state']=='loose_verified' for x in applied.values()) else None
 
+
+def legacy_script_aliases(home,copy,side,worker,basic_folder,decoder=None):
+    """Private script aliases only for an exact inspected legacy loader.
+
+    No original writes and no file links. An existing alias may only be
+    refreshed if it is identical to the canonical source or the previous
+    translator-owned alias. During play, aliased scripts remain deferred.
+    """
+    from wolf_catalog import legacy_evtext_contract,legacy_evtext_directories,ExternalCatalog
+    worker.update(legacy_script_aliases=0,legacy_script_alias_unresolved=0)
+    if not legacy_evtext_contract(home,basic_folder):return set()
+    acp,convert=ansi_codec() if decoder is None else (1252,decoder)
+    if convert is None:return set()
+    receipt=side/'wolf-script-aliases-v1.json';owned={}
+    if receipt.exists() or receipt.is_symlink():
+        if not ordinary(receipt) or receipt.stat().st_size>1<<20:raise ValueError('ARCHIVO_ALIAS_SCRIPT')
+        previous=json.loads(receipt.read_text('utf8'))
+        if previous.get('acp')==acp:owned=previous.get('files',{})
+    data=home/'Data';private=copy/'Data';targets={};sources=set();current={};failed=0
+    for directory in legacy_evtext_directories(data):
+        dst_dir=private/directory.name
+        if not ordinary(dst_dir) or not dst_dir.is_dir():continue
+        originals={p.name.casefold() for p in directory.glob('*.txt')}
+        for original in sorted(directory.glob('*.txt')):
+            if original.name.isascii() or not ordinary(original) or not original.is_file():continue
+            try:
+                name=convert(original.name.encode('cp932'))
+                if name==original.name:continue
+                if not windows_component(name) or Path(name).suffix.casefold()!='.txt' or name.casefold() in originals:
+                    failed+=1;continue
+                key=(directory.name.casefold(),name.casefold())
+                if key in targets:targets[key]=None;failed+=1;continue
+                targets[key]=(original,dst_dir/original.name,dst_dir/name)
+            except (UnicodeError,ValueError):failed+=1
+    for pair in targets.values():
+        if pair is None:continue
+        original,src,dst=pair
+        try:
+            if not ordinary(src) or not src.is_file() or src.stat().st_size>8<<20 or original.stat().st_size>8<<20:raise ValueError('SCRIPT_RUTA')
+            # Only verified physical grammar, and only if the private copy
+            # still matches every original control line.
+            before=ExternalCatalog(original.read_bytes(),'legacy_evtext')
+            if not before.same_structure(before.reopen(src.read_bytes())):raise ValueError('SCRIPT_ESTRUCTURA')
+            wanted=sha(src);rel=dst.relative_to(copy).as_posix()
+            if dst.exists() or dst.is_symlink():
+                if not ordinary(dst) or not dst.is_file():raise ValueError('SCRIPT_COLISION')
+                have=sha(dst)
+                if have not in (wanted,owned.get(rel),sha(original)):raise ValueError('SCRIPT_COLISION')
+            if not dst.exists() or sha(dst)!=wanted:
+                with tempfile.NamedTemporaryFile(dir=dst.parent,delete=False) as f:tmp=Path(f.name)
+                try:shutil.copyfile(src,tmp);tmp.replace(dst)
+                finally:tmp.unlink(missing_ok=True)
+            if sha(dst)!=wanted:raise ValueError('SCRIPT_RELECTURA')
+            current[rel]=wanted;sources.add(src.relative_to(copy).as_posix().casefold())
+        except (OSError,ValueError,UnicodeError):failed+=1
+    with tempfile.NamedTemporaryFile(dir=side,delete=False) as f:tmp=Path(f.name)
+    try:tmp.write_text(json.dumps({'acp':acp,'files':current},ensure_ascii=True),'utf8');tmp.replace(receipt)
+    finally:tmp.unlink(missing_ok=True)
+    worker.update(legacy_script_aliases=len(sources),legacy_script_alias_unresolved=failed)
+    return sources

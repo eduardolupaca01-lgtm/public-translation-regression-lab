@@ -85,7 +85,7 @@ class Adapter:
     def __init__(self,s,game,side,sha,exchange):
         self.s=s;self.game=game;self.home=game.parent;self.side=side;self.sha=sha;self.exchange=exchange
         self.slug=s.slug;self.worker=s.worker;self.live=s.live
-        self.copy=side/'juego';self.wolf_locale_sources={};self.wolf_source=self.home;self.wolf_catalog_source=None;self.procgame=game;self.bridge=False;self.wolf_running=False;self.wolf_doc_misses={};self.wolf_doc_fit={};self.wolf_doc_partial={};self.wolf_doc_lookup={};self.wolf_probe_pairs=[];self.wolf_deferred=set();self.wolf_content_id=sha;self.wolf_keys=set();self.wolf_all_static=set();self.wolf_coverage_next=0;self.wolf_audit_only={};self.wolf_resume_fit={};self.wolf_disk_verified=set()
+        self.copy=side/'juego';self.wolf_locale_sources={};self.wolf_source=self.home;self.wolf_catalog_source=None;self.procgame=game;self.bridge=False;self.wolf_running=False;self.wolf_doc_misses={};self.wolf_doc_fit={};self.wolf_doc_partial={};self.wolf_doc_lookup={};self.wolf_probe_pairs=[];self.wolf_deferred=set();self.wolf_content_id=sha;self.wolf_keys=set();self.wolf_all_static=set();self.wolf_coverage_next=0;self.wolf_audit_only={};self.wolf_resume_fit={};self.wolf_disk_verified=set();self.wolf_script_alias_sources=set()
         self.wolf_ascii=sha=='4672342c2abbc3d4d352908b79ccf0bcbd790c0f55a7d3b2159eee2cd8fae2bd'
         if self.slug=='WOLF':
             mode=side/'wolf-layout.txt'
@@ -188,6 +188,10 @@ class Adapter:
             if self.wolf_basic_folder=='BasicData' and not pair:
                 related.extend(f for f in ('BasicData_EN','R18_BasicData_EN') if packed_english_locale(self.home,f))
             self.wolf_related_content=tuple(dict.fromkeys(content_identity(self.home,self.sha,f) for f in related if f!=self.wolf_basic_folder)) if self.wolf_basic_folder in related else ()
+            from wolf_catalog import legacy_evtext_contract
+            if legacy_evtext_contract(self.home,self.wolf_basic_folder):
+                old=content_identity(self.home,self.sha,self.wolf_basic_folder,include_legacy_evtext=False)
+                if old!=self.wolf_content_id:self.wolf_related_content=tuple(dict.fromkeys((*self.wolf_related_content,old)))
             if (self.home/'Data'/'EventCSV').is_dir():
                 old=content_identity(self.home,self.sha,self.wolf_basic_folder,include_event_csv=False)
                 if old!=self.wolf_content_id:self.wolf_related_content=tuple(dict.fromkeys((*self.wolf_related_content,old)))
@@ -385,6 +389,10 @@ class Adapter:
         if self.slug=='WOLF':
             roots=list(dict.fromkeys([self.home,source]+([self.wolf_catalog_source] if self.wolf_catalog_source else [])))
             catalogs={}
+            from wolf_catalog import legacy_evtext_contract,legacy_evtext_directories
+            legacy_reader=legacy_evtext_contract(self.home,basic_folder)
+            self.worker['legacy_evtext_state']='validated_reader' if legacy_reader else 'absent'
+            self.worker['legacy_evtext_files']=0;self.worker['legacy_evtext_slots']=0
             for root in roots:
                 data=root/'Data'
                 for name in ('Text','Evtext','AddLanguage'):
@@ -395,6 +403,11 @@ class Adapter:
                         rel=p.relative_to(data);kind=catalog_kind(rel)
                         if kind and p.is_file() and safe(p) and p.resolve().is_relative_to(directory.resolve()):
                             catalogs[rel]=(root,p,kind)
+            if legacy_reader:
+                for directory in legacy_evtext_directories(self.home/'Data'):
+                    for p in sorted(directory.glob('*.txt'))[:2048]:
+                        if safe(p) and p.is_file() and p.resolve().is_relative_to(directory.resolve()):
+                            catalogs[p.relative_to(self.home/'Data')]=(self.home,p,'legacy_evtext')
             # Event-table CSV files have a separate verified loader and
             # schema. They are not Translator++ exports or arbitrary CSV.
             from wolf_catalog import event_csv_contract
@@ -437,6 +450,8 @@ class Adapter:
                             doc.opening_priority={a for a,_,_,_ in doc.slots[:24]}
                     self.worker['external_catalog_files']=self.worker.get('external_catalog_files',0)+1
                     self.worker['external_catalog_slots']=self.worker.get('external_catalog_slots',0)+len(doc.slots)
+                    if kind=='legacy_evtext':
+                        self.worker['legacy_evtext_files']+=1;self.worker['legacy_evtext_slots']+=len(doc.slots)
                     if kind=='event_csv':
                         self.worker['event_csv_files']+=1;self.worker['event_csv_slots']+=len(doc.slots)
                 elif self.slug=='WOLF':
@@ -486,6 +501,8 @@ class Adapter:
                 target=self.copy/path.relative_to(root)
                 if not target.resolve().is_relative_to(self.copy) or not safe(target):raise ValueError('DESTINO')
                 self.docs[target]=doc
+                if self.slug=='WOLF' and getattr(doc,'kind',None)=='legacy_evtext':
+                    self.bank.names.update(n.casefold() for n in doc.actor_names if not actor_name_is_generic(n))
                 for _,_,role,text in doc.slots:
                     self.worker['messages' if role=='dialogue' else 'choices']+=1
                     actor=SPEAKER.match(text) if self.slug!='WOLF' or role=='dialogue' else None
@@ -511,7 +528,7 @@ class Adapter:
             self.worker['opening_resources']=opening_priority(self.docs)
         ordered={};all_keys=set();all_static=set()
         # Un primer bloque de cada mapa antes de completar los guiones largos.
-        heads={};labels={};openers={};opening_all={};completions={};static_keys={};scene_heads={}
+        heads={};labels={};openers={};opening_all={};completions={};static_keys={};scene_heads={};visible_misses={}
         if not self.wolf_running:self.wolf_probe_pairs=[]
         # Native large-event games need complete dialogue assemblies rather
         # than all alternate fragmentations mixed into the opening queue.
@@ -555,6 +572,7 @@ class Adapter:
                     if self.slug=='WOLF' and priority:opening_all.setdefault(k,None)
                     known=self.bank.prior(*k)
                     if not known:
+                        if self.slug=='WOLF' and start in getattr(doc.slots,'visible_miss_priority',()):visible_misses.setdefault(k,None)
                         if priority:openers.setdefault(k,None)
                         if first<(24 if self.slug=='WOLF' else 8):heads.setdefault(k,None);first+=1
                         if static:static_keys.setdefault(k,None)
@@ -574,18 +592,30 @@ class Adapter:
                             if not self.bank.prior(*k):completions.setdefault(k,None)
             if not isinstance(doc,Visible):self.dirty.add(target)
         self.worker['indexed']=len(self.bank.known)
+        if self.slug=='WOLF':
+            self.ready={p:v for p,v in self.ready.items() if p in self.docs}
+            self.wolf_disk_verified.intersection_update(self.docs)
         if page_mode:
             from wolf_launch import event_page_queue
             primary_pending=page_primary.intersection(ordered)
-            self.pending.extend(event_page_queue(primary_pending,page_groups.values(),openers,completions,labels,ordered))
+            priority_order=dict.fromkeys((*visible_misses,*openers))
+            self.pending.extend(event_page_queue(primary_pending,page_groups.values(),priority_order,completions,labels,ordered))
             self.worker.update(page_queue_enabled=True,page_primary_pending=len(primary_pending),page_alternate_pending=len(ordered)-len(primary_pending),page_priority_groups=len(page_groups))
             self.wolf_page_primary=page_primary
             if self.wolf_policy=='auto':self.wolf_policy='event-page'
         else:
-            self.pending.extend(dict.fromkeys((*openers,*list(completions)[:128],*scene_heads,*heads,*static_keys,*labels,*completions,*ordered)))
+            large_map_catalog=self.slug=='WOLF' and sum(p.suffix.lower()=='.mps' for p in self.docs)>=300
+            if self.slug=='WOLF' and (self.worker.get('legacy_evtext_state')=='validated_reader' or large_map_catalog):
+                # Put small UI/choice pages ahead of the thousands of map
+                # heads. Do not force every static key before gameplay.
+                self.pending.extend(dict.fromkeys((*visible_misses,*list(openers)[:64],*list(labels)[:128],*openers,*list(completions)[:128],*scene_heads,*heads,*static_keys,*labels,*completions,*ordered)))
+                self.worker['large_map_ui_priority']=large_map_catalog
+            else:self.pending.extend(dict.fromkeys((*openers,*list(completions)[:128],*scene_heads,*heads,*static_keys,*labels,*completions,*ordered)))
             if self.slug=='WOLF':self.worker['page_queue_enabled']=False;self.wolf_page_primary=set()
         if self.slug=='WOLF':
             self.worker['reviewed_full_preparation']=False
+            self.worker['pending_estimate']=False
+            self.worker['observed_miss_priority_keys']=len(visible_misses)
             self.wolf_opening=opening_all
             self.wolf_repair=list(completions);self.wolf_static_keys=list(static_keys);self.wolf_keys=all_keys;self.wolf_all_static=all_static
             self.wolf_start_priority=dict.fromkeys(k for k in (*opening_all,*list(completions)[:128],*list(scene_heads)[:96],*list(heads)[:48]) if not page_mode or k in page_primary)
@@ -722,8 +752,9 @@ class Adapter:
             # loaded databases or promise live renderer updates. External
             # scripts and non-aliased maps can be atomically replaced for
             # subsequent reads during the session.
-            deferred={p for p in self.dirty if (not isinstance(self.docs[p],ExternalCatalog) or getattr(self.docs[p],'native_static',False)) and
-                      (p.suffix.lower()!='.mps' or (self.worker.get('legacy_path_aliases',0) and (getattr(self,'wolf_alias_sources',None) is None or p.name.casefold() in self.wolf_alias_sources)))}
+            deferred={p for p in self.dirty if ((not isinstance(self.docs[p],ExternalCatalog) or getattr(self.docs[p],'native_static',False)) and
+                      (p.suffix.lower()!='.mps' or (self.worker.get('legacy_path_aliases',0) and (getattr(self,'wolf_alias_sources',None) is None or p.name.casefold() in self.wolf_alias_sources))))
+                      or p.relative_to(self.copy).as_posix().casefold() in getattr(self,'wolf_script_alias_sources',())}
             self.worker['deferred_static_files']=len(set(getattr(self,'wolf_deferred',set()))|deferred)
             self.wolf_deferred=set(getattr(self,'wolf_deferred',set()))|deferred
             self.dirty.difference_update(deferred)
@@ -1082,7 +1113,10 @@ class Adapter:
                 before=self.live['resource_replacements'];self.wolf_running=False
                 self.dirty.update(self.wolf_deferred);self.flush(after_exit=True)
                 from wolf_archive import legacy_aliases
-                try:legacy_aliases(self.wolf_source,self.copy,self.side,self.worker,basic_folder=self.wolf_basic_folder)
+                try:
+                    self.wolf_alias_sources=legacy_aliases(self.wolf_source,self.copy,self.side,self.worker,basic_folder=self.wolf_basic_folder)
+                    from wolf_archive import legacy_script_aliases
+                    self.wolf_script_alias_sources=legacy_script_aliases(self.home,self.copy,self.side,self.worker,self.wolf_basic_folder)
                 except (OSError,ValueError,UnicodeError) as e:self.worker['legacy_path_error']=type(e).__name__
                 self.worker.update(postexit_applied=max(0,self.live['resource_replacements']-before),next_open_applied=self.live['resource_replacements'],deferred_static_files=len(self.dirty))
                 self.wolf_deferred.clear();self.coverage(True)
