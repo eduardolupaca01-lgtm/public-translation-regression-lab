@@ -207,48 +207,144 @@ jobs:
               [void][WolfLab]::SendMessage($edit,0xC,[IntPtr]::Zero,[string]$value)
               if([WolfLab]::ReadText($edit) -ne [string]$value) { throw 'Edit text mismatch' }
             }
-            # Save one genuine UDB import command from the editor, using a
-            # unique neutral path and one record. No game/user files involved.
-            $neutralPath='Data/IaWolfLabIn.csv'
+            # A neutral event exports one UDB record. Use only the official
+            # sample in this temporary lab; never publish the sample CSV.
+            $neutralPath='Data/IaWolfLabBefore.csv'
+            Click-Lab $panel 1350
             Set-LabText $panel 1641 $neutralPath
-            Set-LabText $panel 1331 '2'
-            Set-LabText $panel 1333 '3'
-            Set-LabText $panel 1640 '4'
+            Set-LabText $panel 1640 '1'
             Click-Lab $panel 1068
             $eventList=[WolfLab]::GetDlgItem($cw,1006)
             $length=[WolfLab]::SendMessage($eventList,0x18b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32()
-            Write-Output "WOLF_LAB_EVENT_COMMAND_COUNT $length"
             $found=$false
             for($i=0;$i -lt $length;$i++){
               $item=[WolfLab]::ListText($eventList,$i)
-              Write-Output "WOLF_LAB_EVENT_COMMAND $i|$item"
-              if($item -match 'IaWolfLabIn\.csv'){$found=$true}
+              if($item -match 'IaWolfLabBefore\.csv'){$found=$true;Write-Output 'WOLF_LAB_EXPORT_COMMAND_INSERTED'}
             }
-            if(-not $found){throw 'CSV input command not inserted'}
-            $dbFile=Join-Path $exe.DirectoryName 'Data\BasicData\CommonEvent.dat'
-            if(-not (Test-Path $dbFile)){throw 'Official sample CommonEvent.dat missing'}
-            $before=(Get-FileHash $dbFile).Hash
-            Click-Lab $cw 1
-            Start-Sleep -Seconds 1
-            $after=(Get-FileHash $dbFile).Hash
-            Write-Output "WOLF_LAB_COMMON_EVENT_CHANGED $($before -ne $after)"
-            $bytes=[IO.File]::ReadAllBytes($dbFile)
-            $needle=[Text.Encoding]::ASCII.GetBytes($neutralPath)
-            $positions=@()
-            for($i=27;$i -lt ($bytes.Length-$needle.Length);$i++){
-              if($bytes[$i] -ne $needle[0]){continue}
-              $ok=$true
-              for($j=1;$j -lt $needle.Length;$j++){if($bytes[$i+$j] -ne $needle[$j]){$ok=$false;break}}
-              if($ok){$positions+=$i}
+            if(-not $found){throw 'CSV output command not inserted'}
+            Set-LabText $cw 1039 'IA neutral CSV probe'
+            # Discover common event trigger options; select only an explicit
+            # always/automatic choice when present.
+            foreach($cid in @(1010,1016,1017)){
+              $combo=[WolfLab]::GetDlgItem($cw,$cid)
+              $n=[WolfLab]::SendMessage($combo,0x146,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32()
+              if($n -gt 0 -and $n -lt 100){
+                for($i=0;$i -lt $n;$i++){
+                  $buf=[Text.StringBuilder]::new(512)
+                  [void][WolfLab]::SendMessage($combo,0x148,[IntPtr]$i,$buf)
+                  Write-Output "WOLF_LAB_TRIGGER $cid|$i|$($buf.ToString())"
+                }
+              }
             }
-            if($positions.Count -ne 1){throw "Expected one neutral filename in native resource, found $($positions.Count)"}
-            $pos=$positions[0];$start=$pos-31
-            if($start -lt 0 -or $bytes[$start] -ne 6 -or [BitConverter]::ToUInt32($bytes,$start+1) -ne 251 -or $bytes[$start+26] -ne 4 -or [BitConverter]::ToUInt32($bytes,$start+27) -ne ($needle.Length+1)) { throw 'Command layout mismatch; no operands inferred' }
-            $values=@()
-            for($j=0;$j -lt 5;$j++){$values += [BitConverter]::ToUInt32($bytes,$start+5+4*$j)}
-            Write-Output ("WOLF_LAB_CSV_IMPORT_OPERANDS "+($values -join ','))
-            if(($values -join ',') -ne '2,3,0,512,4') { throw 'Unexpected test operands; inspect actual values' }
-            Write-Output 'WOLF_LAB_DISTINCT_OPERANDS_VERIFIED; runtime is not tested'
+            $trigger=[WolfLab]::GetDlgItem($cw,1016)
+            $buf=[Text.StringBuilder]::new(128)
+            [void][WolfLab]::SendMessage($trigger,0x148,[IntPtr]3,$buf)
+            if($buf.ToString() -notmatch '\u4e26\u5217.*\u5e38\u6642'){throw 'Always-run trigger not recognized'}
+            [void][WolfLab]::SendMessage($trigger,0x14e,[IntPtr]3,[IntPtr]::Zero)
+            [void][WolfLab]::PostMessage($cw,0x111,[IntPtr](0x10000+1016),$trigger)
+            Start-Sleep -Milliseconds 500
+            if([WolfLab]::SendMessage($trigger,0x147,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32() -ne 3){throw 'Always-run trigger not selected'}
+            function Stop-LabGame {
+              foreach($g in @(Get-Process -Name Game -ErrorAction SilentlyContinue)){
+                try{if($g.Path -and $g.Path.StartsWith($exe.DirectoryName,[StringComparison]::OrdinalIgnoreCase)){Stop-Process -Id $g.Id -Force; $g.WaitForExit(5000)|Out-Null}}catch{}
+              }
+            }
+            function Wait-LabFile($path) {
+              for($k=0;$k -lt 25;$k++){if((Test-Path $path) -and (Get-Item $path).Length -gt 0){Start-Sleep -Milliseconds 600;return};Start-Sleep -Seconds 1}
+              throw "Native runtime did not create expected file $([IO.Path]::GetFileName($path))"
+            }
+            $beforeCsv=Join-Path $exe.DirectoryName $neutralPath
+            $inputCsv=Join-Path $exe.DirectoryName 'Data\IaWolfLabIn.csv'
+            $afterCsv=Join-Path $exe.DirectoryName 'Data\IaWolfLabAfter.csv'
+            Click-Lab $cw 1486
+            try{Wait-LabFile $beforeCsv}finally{Stop-LabGame}
+            Write-Output "WOLF_LAB_NATIVE_EXPORT_BYTES $((Get-Item $beforeCsv).Length)"
+            # Read/write only the generated official-sample CSV in temporary storage.
+            # Use Python's stdlib parser for verification, not as a game translator.
+            # Do not log or publish any sample text.
+            $env:LAB_BEFORE=$beforeCsv
+            $env:LAB_IN=$inputCsv
+            $env:LAB_AFTER=$afterCsv
+            $env:LAB_PLAN=Join-Path $root 'probe.json'
+            $py=Get-Command python -ErrorAction Stop
+            $prep=@'
+          import os,csv,io,json,re,pathlib
+          before=pathlib.Path(os.environ['LAB_BEFORE']).read_bytes()
+          bom=b'\xef\xbb\xbf' if before.startswith(b'\xef\xbb\xbf') else b''
+          try:s=before[len(bom):].decode('utf-8'); encoding='utf-8'
+          except UnicodeError:s=before.decode('cp932');encoding='cp932';bom=b''
+          rows=list(csv.reader(io.StringIO(s,newline=''),strict=True))
+          assert len(rows)==2 and len(rows[0])==len(rows[1]), ('unexpected native export shape',len(rows))
+          # Exact field spans, respecting quoted commas, doubled quotes and newline.
+          spans=[];pos=0;record=[]
+          while pos<len(s):
+              a=pos
+              if s[pos]=='"':
+                  pos+=1
+                  while pos<len(s):
+                      if s[pos]=='"':
+                          pos+=1
+                          if pos<len(s) and s[pos]=='"':pos+=1;continue
+                          break
+                      pos+=1
+              else:
+                  while pos<len(s) and s[pos] not in ',\r\n': pos+=1
+              record.append((a,pos))
+              if pos==len(s): spans.append(record);break
+              ch=s[pos];pos+=1
+              if ch==',':
+                  if pos==len(s):record.append((pos,pos));spans.append(record)
+                  continue
+              assert ch in '\r\n'
+              if ch=='\r' and pos<len(s) and s[pos]=='\n':pos+=1
+              spans.append(record);record=[]
+          assert len(spans)==2 and len(spans[1])==len(rows[1])
+          quoted=[i for i,(a,b) in enumerate(spans[1]) if s[a:b].startswith('"')]
+          assert len(quoted)>1, 'need an existing non-identity string field'
+          index=quoted[1];a,b=spans[1][index]
+          target='Neutral, "quote", cafe.' if encoding=='cp932' else 'Neutral, "quote", café.'
+          new=s[:a]+'"'+target.replace('"','""')+'"'+s[b:]
+          expected=[list(r) for r in rows];expected[1][index]=target
+          assert list(csv.reader(io.StringIO(new,newline=''),strict=True))==expected
+          pathlib.Path(os.environ['LAB_IN']).write_bytes(bom+new.encode(encoding))
+          pathlib.Path(os.environ['LAB_PLAN']).write_text(json.dumps({'expected':expected,'index':index,'encoding':encoding,'before':rows}),encoding='utf-8')
+          print('WOLF_LAB_INPUT_READY shape=2x'+str(len(rows[0]))+' target_field='+str(index)+' encoding='+encoding)
+          '@
+            $prepPath=Join-Path $root 'prepare.py'
+            [IO.File]::WriteAllText($prepPath,$prep,[Text.UTF8Encoding]::new($false))
+            & $py.Source $prepPath
+            if($LASTEXITCODE -ne 0){throw 'Neutral CSV preparation failed'}
+            Click-Lab $panel 1349
+            Set-LabText $panel 1641 'Data/IaWolfLabIn.csv'
+            Set-LabText $panel 1640 '1'
+            Click-Lab $panel 1068
+            Click-Lab $panel 1350
+            Set-LabText $panel 1641 'Data/IaWolfLabAfter.csv'
+            Set-LabText $panel 1640 '1'
+            Click-Lab $panel 1068
+            $length=[WolfLab]::SendMessage($eventList,0x18b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32()
+            $paths=@()
+            for($i=0;$i -lt $length;$i++){
+              $item=[WolfLab]::ListText($eventList,$i)
+              if($item -match 'IaWolfLab(Before|In|After)\.csv'){$paths += $Matches[1]}
+            }
+            if(($paths -join ',') -ne 'Before,In,After'){throw "Unexpected command ordering $($paths -join ',')"}
+            Click-Lab $cw 1486
+            try{Wait-LabFile $afterCsv}finally{Stop-LabGame}
+            $verify=@'
+          import os,json,csv,io,pathlib
+          plan=json.loads(pathlib.Path(os.environ['LAB_PLAN']).read_text(encoding='utf-8'))
+          raw=pathlib.Path(os.environ['LAB_AFTER']).read_bytes()
+          encoding=plan['encoding']
+          result=list(csv.reader(io.StringIO(raw.decode('utf-8-sig' if encoding=='utf-8' else encoding),newline=''),strict=True))
+          assert result==plan['expected'], 'native output differs from planned exact cell replacement'
+          print('WOLF_LAB_RUNTIME_NATIVE_SINGLE_LINE_VERIFIED cells='+str(len(result[1]))+' changed=1')
+          '@
+            $verifyPath=Join-Path $root 'verify.py'
+            [IO.File]::WriteAllText($verifyPath,$verify,[Text.UTF8Encoding]::new($false))
+            & $py.Source $verifyPath
+            if($LASTEXITCODE -ne 0){throw 'Native output validation failed'}
+            Write-Output 'WOLF_LAB_SINGLE_LINE_ONLY; multiline and GamePro not tested'
           } finally {
             if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
           }
