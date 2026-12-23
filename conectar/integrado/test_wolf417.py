@@ -1390,7 +1390,7 @@ def native_basic_scoped_export_tests(d):
 def native_csv_contract_tests(d):
     import copy, threading, types, hashlib
     from wolf_export_runtime import native_csv_contracts
-    from wolf_catalog import NativeDatabaseCSV
+    from wolf_catalog import NativeDatabaseCSV,preview_native_csv
     from adaptadores import Adapter, digest
     home=Path(d)/'native-csv-source';basic=home/'Data'/'BasicData';basic.mkdir(parents=True)
     game=home/'GamePro.exe';game.write_bytes(b'Neutral launcher fixture');h=digest(game)
@@ -1416,6 +1416,36 @@ def native_csv_contract_tests(d):
         try:fn()
         except (ValueError,IndexError):return
         raise AssertionError('WOLF_NATIVE_CSV_UNSAFE')
+    preview,report=preview_native_csv(table)
+    assert preview.source==csvraw
+    assert report=={'rows':1,'columns':4,'cells':4,'visible_cells':1,'eligible_single_line':1,
+                    'visible_multiline':0,'multiline_rows':0,'csv_bytes':len(csvraw),
+                    'structural_verified':True,'runtime_verified':False}
+    # Preserve exact typed values, commas, double quotes, accented letters,
+    # empty cells, literal controls and multiline rows without inventing
+    # the native runtime's newline rules.
+    complex_table=copy.deepcopy(table)
+    complex_table['data'].append(copy.deepcopy(table['data'][0]))
+    complex_table['data'][1]['data'][0]['value']='Second, "key"'
+    complex_table['data'][1]['data'][1]['value']=-2147483648
+    complex_table['data'][1]['data'][2]['value']='Please, "wait".\nNext line, café.'
+    complex_table['data'][1]['data'][3]['value']=''
+    original=copy.deepcopy(complex_table)
+    preview2,report2=preview_native_csv(complex_table)
+    assert complex_table==original and report2['cells']==8 and report2['visible_multiline']==1
+    assert report2['multiline_rows']==1 and report2['eligible_single_line']==1
+    assert b'"Second, ""key""",-2147483648,' in preview2.source
+    rebuilt,n,c=preview2.build(lambda r,t:translated)
+    assert n==1 and c==0 and preview2.same_structure(preview2.reopen(rebuilt))
+    assert b'"Please, ""wait"".\nNext line, caf' in rebuilt
+    for bad in ('row','number','header','zero'):
+        wrong=copy.deepcopy(table)
+        if bad=='row':wrong['data'][0]['data'].pop()
+        elif bad=='number':wrong['data'][0]['data'][1]['value']=1<<32
+        elif bad=='header':wrong['fields'][0]['name']='Internal\nName';wrong['data'][0]['data'][0]['name']='Internal\nName'
+        else:wrong['data'][0]['data'][0]['value']='Key\0'
+        reject(lambda:preview_native_csv(wrong))
+    print('WOLF_NATIVE_CSV_OPEN_TABLE_PREVIEW_ROUND_TRIP_OK',flush=True)
     doc=NativeDatabaseCSV(csvraw,table)
     assert len(doc.slots)==1 and doc.slots[0][3]==source
     output,n,c=doc.build(lambda r,t:translated)

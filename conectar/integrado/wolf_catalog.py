@@ -179,6 +179,35 @@ class ExternalCatalog:
         if changed:require(self.same_structure(self.reopen(raw)),'CATALOGO_RELECTURA')
         return raw,changed,choices
 
+def native_csv_table_proof(table):
+    from wolf_text import database_role
+    require(isinstance(table,dict) and isinstance(table.get('name'),str) and isinstance(table.get('fields'),list) and isinstance(table.get('data'),list),'CSV_NATIVO_ESQUEMA')
+    fields=tuple(f.get('name') if isinstance(f,dict) else None for f in table['fields'])
+    require(0<len(fields)<=100 and all(isinstance(f,str) and f for f in fields) and len(set(fields))==len(fields),'CSV_NATIVO_ESQUEMA')
+    require(1<=len(table['data'])<=20000,'CSV_NATIVO_FILAS')
+    expected=[];eligible={};types=None;multiline=0
+    for ri,record in enumerate(table['data']):
+        cells=record.get('data') if isinstance(record,dict) else None
+        require(isinstance(cells,list) and len(cells)==len(fields),'CSV_NATIVO_CELDAS')
+        values=[]
+        for ci,cell in enumerate(cells):
+            require(isinstance(cell,dict) and cell.get('name')==fields[ci] and 'value' in cell and type(cell['value']) in (int,str),'CSV_NATIVO_CELDA')
+            value=cell['value'];values.append(str(value))
+            if type(value)is int:
+                require(-(1<<31)<=value<1<<32,'CSV_NATIVO_NUMERO')
+        signature=tuple(type(cell['value']) for cell in cells)
+        if types is None:types=signature
+        require(signature==types,'CSV_NATIVO_TIPOS')
+        first_text=next((ci for ci,cell in enumerate(cells) if isinstance(cell['value'],str)),None)
+        for ci,cell in enumerate(cells):
+            value=cell['value'];role=database_role(table['name'],fields[ci],ri)
+            # Protect identity/name columns and generic descriptions.
+            if ci!=first_text and isinstance(value,str) and value.strip() and role in ('dialogue','choice') and unicodedata.normalize('NFKC',fields[ci]).strip() not in ('説明','アイテム説明','スキル説明','解説','Description','Help Text'):
+                if any(c in value for c in '\r\n'):multiline+=1
+                else:eligible[(ri,ci)]=role
+        expected.append(tuple(values))
+    return fields,tuple(expected),eligible,multiline
+
 class NativeDatabaseCSV(ExternalCatalog):
     """Existing WOLF native CSV, scoped to a matching complete typed table.
 
@@ -188,7 +217,6 @@ class NativeDatabaseCSV(ExternalCatalog):
     """
     native_static=True
     def __init__(self,raw,table,proof=None):
-        from wolf_text import database_role
         self.source=raw;self.kind='native_db_csv';self.misses=collections.Counter();self.layout={}
         require(0<len(raw)<=8<<20 and not raw.startswith((codecs.BOM_UTF32_LE,codecs.BOM_UTF32_BE)),'CSV_NATIVO_TAMANO')
         self.bom=b'';self.codec='utf8'
@@ -198,33 +226,7 @@ class NativeDatabaseCSV(ExternalCatalog):
         require('\0' not in self.body and self.bom+self.body.encode(self.codec)==raw,'CSV_NATIVO_CODEC')
         rows=csv_row_spans(self.body)
         require(2<=len(rows)<=20001,'CSV_NATIVO_FILAS')
-        if proof is None:
-            require(isinstance(table,dict) and isinstance(table.get('name'),str) and isinstance(table.get('fields'),list) and isinstance(table.get('data'),list),'CSV_NATIVO_ESQUEMA')
-            fields=tuple(f.get('name') if isinstance(f,dict) else None for f in table['fields'])
-            require(0<len(fields)<=100 and all(isinstance(f,str) and f for f in fields) and len(set(fields))==len(fields),'CSV_NATIVO_ESQUEMA')
-            require(len(table['data'])==len(rows)-1,'CSV_NATIVO_FILAS')
-            expected=[];eligible={};types=None;multiline=0
-            for ri,record in enumerate(table['data']):
-                cells=record.get('data') if isinstance(record,dict) else None
-                require(isinstance(cells,list) and len(cells)==len(fields),'CSV_NATIVO_CELDAS')
-                values=[]
-                for ci,cell in enumerate(cells):
-                    require(isinstance(cell,dict) and cell.get('name')==fields[ci] and 'value' in cell and type(cell['value']) in (int,str),'CSV_NATIVO_CELDA')
-                    value=cell['value'];values.append(str(value))
-                    if type(value)is int:
-                        require(-(1<<31)<=value<1<<32,'CSV_NATIVO_NUMERO')
-                signature=tuple(type(cell['value']) for cell in cells)
-                if types is None:types=signature
-                require(signature==types,'CSV_NATIVO_TIPOS')
-                first_text=next((ci for ci,cell in enumerate(cells) if isinstance(cell['value'],str)),None)
-                for ci,cell in enumerate(cells):
-                    value=cell['value'];role=database_role(table['name'],fields[ci],ri)
-                    # Protect identity/name columns and generic descriptions.
-                    if ci!=first_text and isinstance(value,str) and value.strip() and role in ('dialogue','choice') and unicodedata.normalize('NFKC',fields[ci]).strip() not in ('説明','アイテム説明','スキル説明','解説','Description','Help Text'):
-                        if any(c in value for c in '\r\n'):multiline+=1
-                        else:eligible[(ri,ci)]=role
-                expected.append(tuple(values))
-            proof=(fields,tuple(expected),eligible,multiline)
+        if proof is None:proof=native_csv_table_proof(table)
         fields,expected,eligible,self.unsupported_multiline=proof
         header=tuple(x[2] for x in rows[0])
         trailing=header==fields+('',)
@@ -242,6 +244,41 @@ class NativeDatabaseCSV(ExternalCatalog):
         self.proof=proof;self.counts=collections.Counter(role for _,_,role,_ in self.slots)
     def reopen(self,raw):
         return NativeDatabaseCSV(raw,None,self.proof)
+
+
+def preview_native_csv(table):
+    """Render an *open typed table* as a bounded in-memory CSV preview.
+
+    The byte format follows the documented WOLF CSV convention (header,
+    quoted strings, trailing comma, CRLF rows). Python round-trip validation
+    is not native-engine validation. No loader, protected file, or on-disk
+    catalog is created. A caller may only use the returned preview for
+    structural validation, not as evidence of an executed import.
+    """
+    fields,expected,eligible,multiline=native_csv_table_proof(table)
+    require(all(not any(c in f for c in '\0\r\n') for f in fields),'CSV_NATIVO_CABECERA')
+    def quoted(value):
+        require('\0' not in value,'CSV_NATIVO_CODEC')
+        return '"'+value.replace('"','""')+'"'
+    result=io.BytesIO()
+    def emit(parts):
+        line=(','.join(parts)+',\r\n').encode('utf8')
+        require(result.tell()+len(line)<=8<<20,'CSV_NATIVO_TAMANO')
+        result.write(line)
+    emit(quoted(f) for f in fields)
+    multiline_rows=0
+    for ri,record in enumerate(table['data']):
+        cells=record['data']
+        values=[cell['value'] for cell in cells]
+        multiline_rows+=any(isinstance(v,str) and any(c in v for c in '\r\n') for v in values)
+        emit(quoted(v) if isinstance(v,str) else str(v) for v in values)
+    raw=result.getvalue()
+    doc=NativeDatabaseCSV(raw,table)
+    require(doc.proof==(fields,expected,eligible,multiline),'CSV_NATIVO_RELECTURA')
+    return doc,dict(rows=len(expected),columns=len(fields),cells=len(expected)*len(fields),
+                    visible_cells=len(eligible)+multiline,eligible_single_line=len(eligible),
+                    visible_multiline=multiline,multiline_rows=multiline_rows,
+                    csv_bytes=len(raw),structural_verified=True,runtime_verified=False)
 
 
 def catalog_kind(relative):
