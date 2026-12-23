@@ -137,7 +137,7 @@ jobs:
             if proc.poll() is None:proc.terminate();proc.wait(timeout=5)
           try:
            good=[]
-           for trigger in (4,5,6,1,2,3,0):
+           for trigger in (2,):
             if run(trigger):good.append(trigger);break
             print('MAP_LAB_TRIGGER_NO_PASS',trigger)
            assert good,'No one-shot native event verified'
@@ -145,12 +145,35 @@ jobs:
            s=baseline.decode('utf-8-sig');rows=list(csv.reader(io.StringIO(s,newline=''),strict=True))
            assert len(rows)==2 and len(rows[0])==len(rows[1])
            # Change one non-identity string and no other cells.
-           old=rows[1][1];needle='"'+old.replace('"','""')+'"'
-           assert needle in s and old
-           a=s.index('\r\n')+2;b=s.index(needle,a)
+           # Identify the exact second quoted field; empty strings are allowed.
+           spans=[];pos=0;record=[]
+           while pos<len(s):
+            a=pos
+            if s[pos]=='"':
+             pos+=1
+             while pos<len(s):
+              if s[pos]=='"':
+               pos+=1
+               if pos<len(s) and s[pos]=='"':pos+=1;continue
+               break
+              pos+=1
+            else:
+             while pos<len(s) and s[pos] not in ',\r\n':pos+=1
+            record.append((a,pos))
+            if pos==len(s):spans.append(record);break
+            ch=s[pos];pos+=1
+            if ch==',':
+             if pos==len(s):record.append((pos,pos));spans.append(record)
+             continue
+            assert ch in '\r\n'
+            if ch=='\r' and pos<len(s) and s[pos]=='\n':pos+=1
+            spans.append(record);record=[]
+           quoted=[i for i,(a,b) in enumerate(spans[1]) if s[a:b].startswith('"')]
+           assert len(quoted)>1
+           idx=quoted[1];b,end=spans[1][idx];needle=s[b:end]
            new='Primera l\u00ednea, "comillas".\r\nSegunda l\u00ednea.\r\nTercera l\u00ednea.'
            changed=s[:b]+'"'+new.replace('"','""')+'"'+s[b+len(needle):]
-           rows[1][1]=new;assert list(csv.reader(io.StringIO(changed,newline=''),strict=True))==rows
+           rows[1][idx]=new;assert list(csv.reader(io.StringIO(changed,newline=''),strict=True))==rows
            (root/inp).write_bytes(changed.encode('utf-8'));plan={'encoding':'utf-8','expected':rows}
            commands=[csvcmd(before,4608),csvcmd(inp,512),csvcmd(after,4608)]
            assert run(good[0]),'native map import failed'
