@@ -20,7 +20,9 @@ jobs:
           $zip = Join-Path $root 'official.zip'
           $url = 'https://www.silversecond.com/WolfRPGEditor/Data/WolfRPGEditor_3.396.zip'
           Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $zip -TimeoutSec 100
-          Write-Output "WOLF_LAB_ARCHIVE_SHA $((Get-FileHash $zip -Algorithm SHA256).Hash)"
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+          if ($hash -ne 'DF7EB1AFCB3D0E08BCF58D66ED5D4662FEEFBD0A16A1C43F35EF3E2FB0BB22D7') { throw 'Official archive changed' }
+          Write-Output "WOLF_LAB_ARCHIVE_SHA $hash"
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $dest = Join-Path $root 'editor'
           $arc = [IO.Compression.ZipFile]::OpenRead($zip)
@@ -62,7 +64,60 @@ jobs:
                 Write-Output ("WOLF_LAB_UI {0}|{1}|{2}|{3}" -f $c.ControlType.ProgrammaticName,$c.ClassName,$c.AutomationId,$c.Name)
               } catch { Write-Output 'WOLF_LAB_UI_UNAVAILABLE' }
             }
-            Write-Output 'WOLF_LAB_WINDOW_VERIFIED_ONLY; CSV runtime not yet tested'
+            Add-Type -TypeDefinition @'
+            using System;
+            using System.Text;
+            using System.Runtime.InteropServices;
+            public static class WolfLab {
+                public delegate bool Callback(IntPtr hwnd, IntPtr lParam);
+                [DllImport("user32.dll")] public static extern IntPtr GetMenu(IntPtr hwnd);
+                [DllImport("user32.dll")] public static extern IntPtr GetSubMenu(IntPtr menu, int pos);
+                [DllImport("user32.dll")] public static extern int GetMenuItemCount(IntPtr menu);
+                [DllImport("user32.dll")] public static extern uint GetMenuItemID(IntPtr menu,int pos);
+                [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern int GetMenuString(IntPtr menu,uint item,StringBuilder s,int cap,uint flags);
+                [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd,uint msg,IntPtr w,IntPtr l);
+                [DllImport("user32.dll")] public static extern bool EnumWindows(Callback cb,IntPtr l);
+                [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr hwnd,Callback cb,IntPtr l);
+                [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
+                [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hwnd,StringBuilder buf,int length);
+                [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr hwnd,StringBuilder buf,int length);
+                [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+                [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr hwnd);
+                public static string Title(IntPtr h) { var t=new StringBuilder(512);GetWindowText(h,t,t.Capacity);return t.ToString(); }
+                public static string Class(IntPtr h) { var t=new StringBuilder(128);GetClassName(h,t,t.Capacity);return t.ToString(); }
+                public static IntPtr[] Windows(uint pid) { var items=new System.Collections.Generic.List<IntPtr>();EnumWindows((h,l)=>{uint p;GetWindowThreadProcessId(h,out p);if(p==pid && IsWindowVisible(h)) items.Add(h);return true;},IntPtr.Zero);return items.ToArray(); }
+                public static IntPtr[] Children(IntPtr parent) { var items=new System.Collections.Generic.List<IntPtr>();EnumChildWindows(parent,(h,l)=>{if(IsWindowVisible(h)) items.Add(h);return true;},IntPtr.Zero);return items.ToArray(); }
+            }
+            '@
+            function Read-Menu($menu,$prefix) {
+              if ($menu -eq [IntPtr]::Zero) { return }
+              for($i=0;$i -lt [WolfLab]::GetMenuItemCount($menu);$i++) {
+                $buf=[Text.StringBuilder]::new(256)
+                [void][WolfLab]::GetMenuString($menu,[uint32]$i,$buf,$buf.Capacity,0x400)
+                $name=$buf.ToString()
+                $sub=[WolfLab]::GetSubMenu($menu,$i)
+                if($sub -ne [IntPtr]::Zero) { Read-Menu $sub "$prefix/$name" }
+                else { [pscustomobject]@{name=$name;path="$prefix/$name";id=[WolfLab]::GetMenuItemID($menu,$i)} }
+              }
+            }
+            $menu=@(Read-Menu ([WolfLab]::GetMenu($handle)) '')
+            foreach($m in $menu) { Write-Output ("WOLF_LAB_MENU {0}|{1}" -f $m.id,$m.path) }
+            $common=@($menu | Where-Object { $_.name -match 'コモンイベント' -and $_.id -gt 0 -and $_.id -lt 65535 })
+            if($common.Count -eq 1) {
+              Write-Output ("WOLF_LAB_OPEN_COMMON {0}|{1}" -f $common[0].id,$common[0].path)
+              [void][WolfLab]::PostMessage($handle,0x111,[IntPtr]([int]$common[0].id),[IntPtr]::Zero)
+              Start-Sleep -Seconds 3
+              foreach($win in [WolfLab]::Windows([uint32]$p.Id)) {
+                Write-Output ("WOLF_LAB_DIALOG {0}|{1}|{2}" -f $win,[WolfLab]::Class($win),[WolfLab]::Title($win))
+                if([WolfLab]::Title($win) -match 'コモン') {
+                  $children=@([WolfLab]::Children($win))
+                  foreach($ch in ($children | Select-Object -First 180)) {
+                    Write-Output ("WOLF_LAB_CHILD {0}|{1}|{2}" -f [WolfLab]::GetDlgCtrlID($ch),[WolfLab]::Class($ch),[WolfLab]::Title($ch))
+                  }
+                }
+              }
+            } else { Write-Output "WOLF_LAB_COMMON_MENU_MATCHES $($common.Count)" }
+            Write-Output 'WOLF_LAB_MENU_ONLY; no CSV import performed'
           } finally {
             if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
           }
