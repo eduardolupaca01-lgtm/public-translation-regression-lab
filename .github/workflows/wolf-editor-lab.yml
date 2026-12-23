@@ -102,14 +102,14 @@ jobs:
             }
             $menu=@(Read-Menu ([WolfLab]::GetMenu($handle)) '')
             foreach($m in $menu) { Write-Output ("WOLF_LAB_MENU {0}|{1}" -f $m.id,$m.path) }
-            $common=@($menu | Where-Object { $_.name -match 'コモンイベント' -and $_.id -gt 0 -and $_.id -lt 65535 })
+            $common=@($menu | Where-Object { $_.name -match '\u30b3\u30e2\u30f3\u30a4\u30d9\u30f3\u30c8' -and $_.id -gt 0 -and $_.id -lt 65535 })
             if($common.Count -eq 1) {
               Write-Output ("WOLF_LAB_OPEN_COMMON {0}|{1}" -f $common[0].id,$common[0].path)
               [void][WolfLab]::PostMessage($handle,0x111,[IntPtr]([int]$common[0].id),[IntPtr]::Zero)
               Start-Sleep -Seconds 3
               foreach($win in [WolfLab]::Windows([uint32]$p.Id)) {
                 Write-Output ("WOLF_LAB_DIALOG {0}|{1}|{2}" -f $win,[WolfLab]::Class($win),[WolfLab]::Title($win))
-                if([WolfLab]::Title($win) -match 'コモン') {
+                if([WolfLab]::Title($win) -match '\u30b3\u30e2\u30f3') {
                   $children=@([WolfLab]::Children($win))
                   foreach($ch in ($children | Select-Object -First 180)) {
                     Write-Output ("WOLF_LAB_CHILD {0}|{1}|{2}" -f [WolfLab]::GetDlgCtrlID($ch),[WolfLab]::Class($ch),[WolfLab]::Title($ch))
