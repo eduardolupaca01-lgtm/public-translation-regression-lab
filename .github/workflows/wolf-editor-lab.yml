@@ -381,7 +381,58 @@ jobs:
             [IO.File]::WriteAllText($verifyPath,$verify,[Text.UTF8Encoding]::new($false))
             & $py.Source $verifyPath
             if($LASTEXITCODE -ne 0){throw 'Native output validation failed'}
-            Write-Output 'WOLF_LAB_SINGLE_LINE_ONLY; multiline and GamePro not tested'
+            Write-Output 'WOLF_LAB_SINGLE_LINE_VERIFIED; testing physical multiline next'
+            $multilinePrep=@'
+          import json,pathlib,os,csv,io
+          p=pathlib.Path(os.environ['LAB_PLAN'])
+          plan=json.loads(p.read_text(encoding='utf-8'))
+          dest=pathlib.Path(os.environ['LAB_IN'])
+          raw=dest.read_bytes()
+          bom=b'\xef\xbb\xbf' if raw.startswith(b'\xef\xbb\xbf') else b''
+          encoding=plan['encoding']
+          text=raw[len(bom):].decode(encoding)
+          old=plan['expected'][1][plan['index']]
+          new='First, "quote".\r\nSecond line.\r\nThird line.'
+          if encoding=='utf-8':new='Primera l\u00ednea, "comillas".\r\nSegunda l\u00ednea.\r\nTercera l\u00ednea.'
+          needle='"'+old.replace('"','""')+'"'
+          assert text.count(needle)==1
+          result=text.replace(needle,'"'+new.replace('"','""')+'"',1)
+          plan['expected'][1][plan['index']]=new
+          assert list(csv.reader(io.StringIO(result,newline=''),strict=True))==plan['expected']
+          dest.write_bytes(bom+result.encode(encoding))
+          p.write_text(json.dumps(plan),encoding='utf-8')
+          print('WOLF_LAB_MULTILINE_INPUT_READY CRLF=2')
+          '@
+            $path=Join-Path $root 'multiline.py'
+            [IO.File]::WriteAllText($path,$multilinePrep,[Text.UTF8Encoding]::new($false))
+            & $py.Source $path
+            if($LASTEXITCODE -ne 0){throw 'Neutral multiline preparation failed'}
+            Remove-Item $beforeCsv -ErrorAction SilentlyContinue
+            Remove-Item $afterCsv -ErrorAction SilentlyContinue
+            $run=Start-Process -FilePath $gameExe -WorkingDirectory $exe.DirectoryName -ArgumentList 'Test_Of_Main' -PassThru
+            try{Wait-LabFile $afterCsv}finally{
+              $run.Refresh()
+              Write-Output "WOLF_LAB_MULTILINE_RUN exited=$($run.HasExited) before_exists=$(Test-Path $beforeCsv) after_exists=$(Test-Path $afterCsv)"
+              Stop-LabGame
+            }
+            $multilineVerify=@'
+          import csv,io,json,os,pathlib
+          plan=json.loads(pathlib.Path(os.environ['LAB_PLAN']).read_text(encoding='utf-8'))
+          raw=pathlib.Path(os.environ['LAB_AFTER']).read_bytes()
+          result=list(csv.reader(io.StringIO(raw.decode('utf-8-sig' if plan['encoding']=='utf-8' else plan['encoding']),newline=''),strict=True))
+          if result!=plan['expected']:
+              print('WOLF_LAB_MULTILINE_MISMATCH row_count='+str(len(result))+' columns='+str([len(r) for r in result]))
+              if len(result)>1 and len(result[1])>plan['index']:
+                  actual=result[1][plan['index']]
+                  print('WOLF_LAB_MULTILINE_TARGET_LENGTH '+str(len(actual))+' CRLF='+str(actual.count('\r\n'))+' LF='+str(actual.count('\n')))
+              raise AssertionError('Exact multiline native import not verified')
+          print('WOLF_LAB_RUNTIME_NATIVE_MULTILINE_VERIFIED cells='+str(len(result[1]))+' changed=1 preserved_CRLF=2')
+          '@
+            $path=Join-Path $root 'verify-multiline.py'
+            [IO.File]::WriteAllText($path,$multilineVerify,[Text.UTF8Encoding]::new($false))
+            & $py.Source $path
+            if($LASTEXITCODE -ne 0){throw 'Native multiline CSV result differs'}
+            Write-Output 'WOLF_LAB_NATIVE_NEUTRAL_SINGLE_AND_MULTILINE_OK; GamePro not tested'
           } finally {
             if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
           }
