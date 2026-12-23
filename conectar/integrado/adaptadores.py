@@ -188,6 +188,9 @@ class Adapter:
             if self.wolf_basic_folder=='BasicData' and not pair:
                 related.extend(f for f in ('BasicData_EN','R18_BasicData_EN') if packed_english_locale(self.home,f))
             self.wolf_related_content=tuple(dict.fromkeys(content_identity(self.home,self.sha,f) for f in related if f!=self.wolf_basic_folder)) if self.wolf_basic_folder in related else ()
+            if (self.home/'Data'/'EventCSV').is_dir():
+                old=content_identity(self.home,self.sha,self.wolf_basic_folder,include_event_csv=False)
+                if old!=self.wolf_content_id:self.wolf_related_content=tuple(dict.fromkeys((*self.wolf_related_content,old)))
             if archives(self.home,self.wolf_basic_folder):
                 try:
                     self.worker.update(state='archive_import',reason='')
@@ -381,6 +384,18 @@ class Adapter:
                         rel=p.relative_to(data);kind=catalog_kind(rel)
                         if kind and p.is_file() and safe(p) and p.resolve().is_relative_to(directory.resolve()):
                             catalogs[rel]=(root,p,kind)
+            # Event-table CSV files have a separate verified loader and
+            # schema. They are not Translator++ exports or arbitrary CSV.
+            from wolf_catalog import event_csv_contract
+            directory=self.home/'Data'/'EventCSV'
+            self.worker.update(event_csv_state='absent',event_csv_files=0,event_csv_slots=0)
+            if directory.is_dir() and safe(directory):
+                self.worker['event_csv_state']='reader_unverified'
+                if event_csv_contract(self.home,basic_folder):
+                    self.worker['event_csv_state']='validated_loader'
+                    for p in sorted(directory.glob('*.csv'))[:2048]:
+                        if re.fullmatch(r'[0-9]{1,9}\.csv',p.name) and p.is_file() and safe(p):
+                            catalogs[p.relative_to(self.home/'Data')]=(self.home,p,'event_csv')
             from wolf_export_runtime import native_csv_contracts
             for p,contract in native_csv_contracts(self.home,basic_folder,self.worker,private=self.copy):
                 catalogs[p.relative_to(self.home/'Data')]=(self.home,p,contract)
@@ -407,8 +422,12 @@ class Adapter:
                     else:
                         doc=ExternalCatalog(data,kind)
                         doc.opening_priority=opening_slots(path.relative_to(root/'Data'),doc)
+                        if kind=='event_csv' and path.stem in ('0','1','10','100'):
+                            doc.opening_priority={a for a,_,_,_ in doc.slots[:24]}
                     self.worker['external_catalog_files']=self.worker.get('external_catalog_files',0)+1
                     self.worker['external_catalog_slots']=self.worker.get('external_catalog_slots',0)+len(doc.slots)
+                    if kind=='event_csv':
+                        self.worker['event_csv_files']+=1;self.worker['event_csv_slots']+=len(doc.slots)
                 elif self.slug=='WOLF':
                     project=None
                     is_database=path.suffix.lower()=='.dat' and path.name.lower()!='commonevent.dat'
@@ -483,7 +502,10 @@ class Adapter:
             first=0;scene_first=0;slot_keys={}
             static=self.slug=='WOLF' and (not isinstance(doc,ExternalCatalog) or getattr(doc,'native_static',False)) and target.suffix.lower()!='.mps'
             for start,_,role,text in doc.slots:
-                keys=[] if role=='hud' else self.bank.segments(translation_role(role,text) if self.slug=='WOLF' else role,text)
+                from wolf_text import status_panel_rows
+                status=status_panel_rows(text) if self.slug=='WOLF' and role=='picture' else None
+                if status:keys=list(dict.fromkeys(k for _,label,_,_ in status for k in self.bank.segments('choice',label)))
+                else:keys=[] if role=='hud' else self.bank.segments(translation_role(role,text) if self.slug=='WOLF' else role,text)
                 if not keys:self.worker['filtered']+=1
                 if self.slug=='WOLF':slot_keys[start]=keys
                 primary=keys
@@ -587,6 +609,8 @@ class Adapter:
                                     'replacements':sum(self.ready.get(p,(0,0))[0] for p in docs),
                                     'choices':sum(self.ready.get(p,(0,0))[1] for p in docs)}
         self.worker['native_locale_results']=locale_results
+        csv_docs=[p for p,d in self.docs.items() if getattr(d,'kind',None)=='event_csv']
+        if csv_docs:self.worker.update(event_csv_applied=sum(self.ready.get(p,(0,0))[0] for p in csv_docs),event_csv_disk_verified=sum(p in self.wolf_disk_verified for p in csv_docs),event_csv_runtime_verified=False)
         limited_resources=sum(bool(r['inventory_limited']) for r in resources)
         self.worker.update(field_inventory=dict(inventory),inventory_limited_resources=limited_resources,
                            parsed_resource_gap=max(0,self.worker.get('files',len(resources))-len(resources)),
@@ -697,6 +721,9 @@ class Adapter:
                     if hasattr(self,'wolf_doc_partial'):self.wolf_doc_partial[target]=min(partial,count)
                     self.wolf_doc_misses[target]=dict(doc.misses);self.wolf_doc_fit[target]=doc.fit_skipped
                     self.wolf_doc_misses[target]['incomplete_dialogue']=incomplete
+                    if getattr(doc,'status_rows_applied',0) or getattr(doc,'status_rows_pending',0):
+                        self.wolf_doc_misses[target]['status_rows_applied']=doc.status_rows_applied
+                        self.wolf_doc_misses[target]['status_rows_pending']=doc.status_rows_pending
                     if hasattr(self,'wolf_doc_lookup'):self.wolf_doc_lookup[target]=dict(lookup_reasons)
                 elif count and self.ready.get(target)!=(count,options):
                     if not target.resolve().is_relative_to(self.copy) or not safe(target):raise ValueError('COPIA')

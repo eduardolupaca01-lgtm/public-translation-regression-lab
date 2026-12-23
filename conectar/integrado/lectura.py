@@ -81,6 +81,7 @@ class Session:
             f"Reflujo {w.get('dialogue_wrapped',0)} · Bloques incompletos {w.get('dialogue_incomplete',0)}" if self.slug=='WOLF' else '',
             f"Rutas multimedia {w.get('legacy_asset_aliases',0)} · No resueltas {w.get('legacy_asset_unresolved',0)}" if self.slug=='WOLF' and (w.get('legacy_asset_aliases') or w.get('legacy_asset_unresolved')) else '',
             f"Catálogos {w.get('external_catalog_files',0)} · Textos {w.get('external_catalog_slots',0)}" if w.get('external_catalog_files') else '',
+            f"CSV eventos {w.get('event_csv_files',0)} · Escritos {w.get('event_csv_applied',0)}" if w.get('event_csv_files') else '',
             f"En segundo plano {w.get('background_applied',0)} · BD al reiniciar {w.get('deferred_static_files',0)}" if self.slug=='WOLF' else '',
             f"Inicio: {w.get('opening_pending',0)} · BD pendientes {w.get('static_pending',0)}" if self.slug=='WOLF' else '',
             f"Ajustes: {w.get('fit_alternatives',0)+w.get('picture_fit_recovered',0)} · Reintentos {w.get('fit_retried',0)}" if self.slug=='WOLF' and (w.get('fit_retried') or w.get('picture_fit_recovered') or w.get('fit_alternatives')) else '',
@@ -181,7 +182,7 @@ class Session:
         if self.slug!='WOLF' or background_needed(self.worker):
             task=threading.Thread(target=ad.work,daemon=True);task.start()
         elif self.worker['state']!='unsupported' and self.worker['state']!='error':self.worker['state']='resources'
-        refresh=0;l=self.live;config_restored=False;child_deadline=time.monotonic()+90;wolf_probe_started=False;wolf_locale_next=0;wolf_locale_grace=0;wolf_active_pid=p.pid
+        refresh=0;l=self.live;config_restored=False;child_deadline=time.monotonic()+90;wolf_probe_started=False;wolf_locale_next=0;wolf_locale_grace=0;wolf_active_pid=p.pid;wolf_f10_down=False;wolf_f10_last=0.0
         try:
             while True:
                 win32gui.PumpWaitingMessages()
@@ -275,6 +276,23 @@ class Session:
                 try:
                     h=ventana();r=rect(h) if h else None
                     hot=keys.read(panel.hwnd if r else None)
+                    if self.slug=='WOLF':
+                        l['foreground_checks']=l.get('foreground_checks',0)+int(bool(h))
+                        # WM_HOTKEY can be consumed by a game in exclusive
+                        # input mode. Edge-sample F10 only while its own
+                        # verified window is focused; never global logging.
+                        down=bool(r and user.GetAsyncKeyState(121)&0x8000)
+                        if down and not wolf_f10_down and 121 not in hot:
+                            hot=set(hot);hot.add(121);l['f10_poll_fallback']=l.get('f10_poll_fallback',0)+1
+                        # Suppress duplicate registered hotkey while held.
+                        elif down and wolf_f10_down and 121 in hot:
+                            hot=set(hot)-{121}
+                        wolf_f10_down=down
+                        l['f10_registered']=121 in keys.registered
+                        if 121 in hot:
+                            now=time.monotonic()
+                            if now-wolf_f10_last<.12:hot=set(hot)-{121}
+                            else:wolf_f10_last=now
                     if r:
                         self.session['window_ready']=True
                         if self.slug=='WOLF' and not wolf_probe_started and ad.procgame!=game and ad.wolf_probe_pairs:
@@ -287,6 +305,10 @@ class Session:
                         if 121 in hot:self.detail=not self.detail;l['f10']+=1
                     if r:
                         visible=panel.show(self.panel() if self.detail else 'IA Traductora | '+self.worker.get('engine_family',self.slug)+' | F10',r,detail=self.detail)
+                        if self.slug=='WOLF':
+                            l['panel_attempts']=l.get('panel_attempts',0)+1
+                            l['panel_successes']=l.get('panel_successes',0)+int(bool(visible))
+                            l['panel_paints']=panel.hits;l['panel_paint_error']=panel.err
                         l['panel_visible']=bool(visible and self.detail)
                         l['badge_visible']=bool(visible and not self.detail)
                     else:panel.hide();l['panel_visible']=False;l['badge_visible']=False

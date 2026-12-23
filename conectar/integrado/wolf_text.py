@@ -89,6 +89,10 @@ def bound_menu_groups(rows,encoding):
     return result
 
 VISUAL_LOCAL_SHAPES={
+    # Independently inspected, local display-only assignment groups.
+    'dd0257b1d6ab3778d4faa5eda966ac79912db8d5db6a151a91c33b143b6bdc2a',
+    '7e428e4af6a7511d9d8e03b72934d2ede3b5c0dc4d32e943b877b42e0fac1f5f',
+    '88de6f9ed4d45c15289ae4cf91e1a892fcdf30bd5fe5280d5d33932d8cb790bd',
     '018e7c5947099797f208425bb58d1dcbdc366559e675de356938ba7fe892040f',
     '06c7b56f4927b8bd20a2cc529244fadfe67325b035a4b4bb5a74d10c9a1c4fa6',
     '0bdec5c891885defe9de9619f43a9d41da3d18c752f1e78d3c396c3793feb137',
@@ -160,6 +164,15 @@ def visible_local_assignments(rows,encoding):
             except UnicodeError:continue
             result.append((a,b,role,source))
     return result
+
+# Exact original common resources whose 505 renderer appends the string
+# parameter to its local text and displays it via picture opcode 150.
+# Named call operand 0 is a command identifier, never a translation slot.
+DISPLAY_CALL_CORES=frozenset((
+    '91ca88eb04d8dbf694a67dd0455ac494bc6387ddfe854ab456c2e912dde37799',
+    'e27ada2cfaaa496332a3a9d5621e6482b66407208f370ef0c6f6c97a07c1cd2f',
+))
+DISPLAY_CALL_NAME='da80e81aa3e75a7f9928f5cdeae987df399af40deed548884371c84fb6f64b9c'
 
 def commands(r,counts,encoding,extra=False,review=None):
     pending=None;scene_pending=None
@@ -262,6 +275,8 @@ def commands(r,counts,encoding,extra=False,review=None):
                 review.events[start]=review.event;counts['dialogue']+=1
             except UnicodeError:pass
             role='choice';selected=fields[2:4];counts['variable_choice']+=2
+        elif getattr(review,'display_call_profile',False) and op==300 and len(args)==4 and args[:2]==[0,4113] and len(fields)==2 and route==0 and hashlib.sha256(fields[0][2]).hexdigest()==DISPLAY_CALL_NAME:
+            role='dialogue';selected=fields[1:];counts['variable_dialogue']+=1
         elif op==122 and getattr(review,'character_message',False) and getattr(review,'event',-1)==250 and line in (3,7) and args==[1600005,0,0] and len(fields)==1:
             role='hud'
         elif op==122 and getattr(review,'character_message',False) and getattr(review,'event',-1)==245 and line==36 and args==[1600005,0,0] and len(fields)==1:
@@ -418,6 +433,25 @@ def translation_role(role,text,detect_picture_dialogue=True):
     plain=ESCAPE.sub('',text)
     return 'dialogue' if (len(plain.splitlines())>1 or width(plain)>45 or
         (len(re.findall(r"[A-Za-zÀ-ÿ]+",plain))>=7 and re.search(r'[.!?…]$',plain.strip()))) else 'choice' 
+def status_panel_rows(text):
+    """Independently drawn label/value rows, never narrative paragraphs.
+    Each value is an engine variable plus optional units, except the [Name]
+    label may contain a fixed name. Return exact separators and spans."""
+    rows=re.split(r'(\r\n|\r|\n)',text)
+    if len(rows)<5:return None
+    result=[]
+    for i,line in enumerate(rows[::2]):
+        m=re.fullmatch(r'([ \t]*)(\[?)([A-Za-z][A-Za-z -]{0,38})(\]?)([ \t]*:[ \t]*)(.*)',line)
+        if not m or bool(m[2])!=bool(m[4]):return None
+        value=m[6]
+        token=ESCAPE.match(value)
+        if token and re.fullmatch(r'\\(?:v|cself|self|s|udb|cdb|sdb)\[[^\r\n]+\]',token.group(),re.I):
+            if not re.fullmatch(r'[ \t]*(?:[A-Za-z]{1,5}|%)?[ \t]*',value[token.end():]):return None
+        elif m[3].casefold()=='name' and re.fullmatch(r"[A-Z][a-zA-Z' -]{0,35}",value.strip()):pass
+        else:return None
+        result.append((m[1]+m[2],m[3],m[4]+m[5]+m[6],rows[2*i+1] if 2*i+1<len(rows) else ''))
+    return result
+
 def compatible(text):
     text=text.translate(str.maketrans({'—':'-','–':'-','‑':'-','−':'-','…':'...','“':'"','”':'"','„':'"','‘':"'",'’':"'",'ʼ':"'",'‹':"'",'›':"'",'«':'"','»':'"','¿':'','¡':'',' ':' ',' ':' ','：':':'}))
     return text.translate(str.maketrans('áéíóúüñÁÉÍÓÚÜÑ','aeiouunAEIOUUN'))
@@ -523,6 +557,11 @@ def database_role(table,field,row=None):
     table_norm=unicodedata.normalize('NFKC',table).strip()
     # Explicitly named player-visible goal text, status messages and speech
     # bubbles. Do not infer meaning from arbitrary strings or table indices.
+    if table_norm=='選択肢説明' and re.fullmatch(r'選択肢(?:[1-9]|10)',field):return 'dialogue'
+    if table_norm=='クエストデータ':
+        if field in ('クエスト名','場所','報酬内容'):return 'choice'
+        if field in ('クエスト説明','クエストクリア条件'):return 'dialogue'
+    if table_norm=='技能' and field in ('使用時文章[移動](人名~','使用時文章[戦闘](人名~','失敗時文章[(対象)～]'):return 'dialogue'
     if table_norm=='目標テキスト' and field in ('目標','期限'):return 'dialogue'
     if table_norm=='探索ふきだし' and field in ('開始','ポジティブ','ネガティブ','取得'):return 'dialogue'
     if table_norm=='状態設定':
@@ -683,7 +722,7 @@ def bind_open_database(data,export,ascii_compat=False):
 
 class Resource:
     """Offsets accepted only after full schema/EOF validation."""
-    def __init__(self,data,project=None,ascii_compat=False,character_message=False,center_choices=False,variable_dialogue=False,scene_profile=None):
+    def __init__(self,data,project=None,ascii_compat=False,character_message=False,center_choices=False,variable_dialogue=False,scene_profile=None,display_call_profile=None):
         self.source=data;self.project=project;self.ascii_compat=ascii_compat;self.character_message=character_message;self.probe_pairs=[]
         self.export_schema_bound=isinstance(project,_BoundDatabaseSchema)
         self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.slots=Slots(character_message,center_choices,variable_dialogue);self.slots.opening_events=(73,72) if __import__('hashlib').sha256(data).hexdigest()=='57dabd0b7e09faa663510cf4f30e55e606f4f6da2f537a0710faacc241f3d54d' else ();self.fit_skipped=0;self.misses=collections.Counter();self.layout_applied=0
@@ -691,6 +730,8 @@ class Resource:
         # shared by different games. Reopen carries this validated contract.
         self.scene_profile=(__import__('hashlib').sha256(data).hexdigest()=='99060048cb2f724fb708e88aa4b0bbb3440176c9352d87fe2e19f65cb602b8ec') if scene_profile is None else scene_profile
         self.slots.scene_profile=self.scene_profile
+        self.display_call_profile=(hashlib.sha256(data).hexdigest() in DISPLAY_CALL_CORES) if display_call_profile is None else display_call_profile
+        self.slots.display_call_profile=self.display_call_profile
 
         common=data[:6]==b'\0W\0\0OL'
         db=common and data[7:10]==b'FM\0'
@@ -729,7 +770,7 @@ class Resource:
                 for control in ESCAPE.findall(value):
                     m=re.match(r'\\(udb|cdb|sdb|cself|self|s)\[',control)
                     if m:self.references[m[1]]+=1
-    def reopen(self,data):return Resource(data,self.project,self.ascii_compat,self.character_message,self.center_choices,self.variable_dialogue,self.scene_profile)
+    def reopen(self,data):return Resource(data,self.project,self.ascii_compat,self.character_message,self.center_choices,self.variable_dialogue,self.scene_profile,self.display_call_profile)
     def normalized_body(self):
         if not self.slots.layout:return self.body
         body=bytearray(self.body)
@@ -751,7 +792,7 @@ class Resource:
             h.update(role.encode('ascii')+b'\0');pos=b
         h.update(self.body[pos:]);return h.hexdigest()
     def build(self,lookup):
-        chunks=[];pos=0;changes=[];choices=0;self.probe_pairs=[];self.fit_skipped=0;self.misses.clear();self.wrapped=0;self.fit_alternatives=0;self.picture_fit_recovered=0;self.encoding_normalized=0
+        chunks=[];pos=0;changes=[];choices=0;self.probe_pairs=[];self.fit_skipped=0;self.misses.clear();self.wrapped=0;self.fit_alternatives=0;self.picture_fit_recovered=0;self.encoding_normalized=0;self.status_rows_applied=0;self.status_rows_pending=0
         body=self.normalized_body();self.layout_applied=sum(self.body[p:p+len(v)]!=v for p,v in self.slots.layout.items())
         # Resolve each display-variable domain atomically. Comparisons and
         # assignments reuse the same exact translation; no collision, no
@@ -783,6 +824,25 @@ class Resource:
             elif role=='hud':
                 terms={'Condition:':'Estado:','Affection:':'Afecto:','Interest:':'Interés:'}
                 dst=''.join(part if i%2 else re.sub(r'Condition:|Affection:|Interest:',lambda m:terms[m[0]],part) for i,part in enumerate(re.split('('+ESCAPE.pattern+')',src)))
+            elif role=='picture' and (status:=status_panel_rows(src)):
+                # These rows are separate UI labels, not a dialogue. Apply
+                # independently validated labels rather than discard the
+                # entire dashboard if one unrelated row does not fit.
+                result=[];limit=self.slots.limits.get(start,width(src))
+                for prefix,label,suffix,ending in status:
+                    translated=lookup('choice',label)
+                    if translated and translated!=label:
+                        try:translated,_=display_encoding(translated,self.codec,self.ascii_compat)
+                        except UnicodeError:translated=label
+                    if translated and translated!=label and width(prefix+translated+suffix)>limit:
+                        fit=getattr(lookup,'fit_alternative',None)
+                        if fit:
+                            translated=fit('choice',label,translated,max(1,limit-width(prefix+suffix)),self.ascii_compat or self.codec=='cp932') or label
+                    if not translated or not re.fullmatch(r'[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .-]{0,60}',translated) or width(prefix+translated+suffix)>limit:translated=label
+                    if translated!=label:self.status_rows_applied+=1
+                    else:self.status_rows_pending+=1
+                    result.append(prefix+translated+suffix+ending)
+                dst=''.join(result)
             else:dst=lookup(translation_role(role,src),src)
             if not dst or src==dst:
                 if ESCAPE.sub('',src).strip():self.misses[role]+=1

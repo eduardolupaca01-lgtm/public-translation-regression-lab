@@ -116,6 +116,47 @@ def csv_fields(text):
             a,b,v=row[j]
             if v:yield a,b,role,v
 
+# A verified message-table CSV, not an arbitrary spreadsheet. Only field 0
+# of command-ID 0 is displayed; command text (field 5), numbers, IDs, headers,
+# and every other cell remain byte-identical.
+EVENT_CSV_HEADER=('ﾃｷｽﾄ','ﾋﾟｸﾁｬＩＤ','BGMID','MAPID','ｺﾏﾝﾄﾞID','ｺﾏﾝﾄﾞﾃｷｽﾄ','ｺﾏﾝﾄﾞ値1','ｺﾏﾝﾄﾞ値2','ｺﾏﾝﾄﾞ値3','ｺﾏﾝﾄﾞ値4')
+EVENT_CSV_SOURCE='5e35656a0573a80f11a2c7739b12845973e9a64de223a5d2cda77d02887f5806'
+
+def event_csv_contract(root,basic_folder):
+    from pathlib import Path
+    from wolf_text import read_project, Resource
+    from wolf_inventory import ordinary
+    import hashlib
+    root=Path(root);data=root/'Data';directory=data/'EventCSV';basic=data/basic_folder
+    if not(isinstance(basic_folder,str) and re.fullmatch(r'[A-Za-z0-9_-]{1,64}',basic_folder)):return False
+    if not all(ordinary(p) and p.is_dir() for p in (root,data,directory,basic)):return False
+    event=basic/'CommonEvent.dat';schema=basic/'CDataBase.project'
+    try:
+        if not all(ordinary(p) and p.is_file() and 0<p.stat().st_size<=16<<20 for p in (event,schema)):return False
+        raw=event.read_bytes()
+        # The inspected event 250 reads Data/EventCSV/\cself[1].csv
+        # into temporary table 20, then displays \cdb[20:\cself[10]:0].
+        # Do not activate for an unknown reader or merely similar header.
+        if hashlib.sha256(raw).hexdigest()!=EVENT_CSV_SOURCE:return False
+        tables=read_project(schema.read_bytes(),'cp932')
+        return len(tables)>20 and tables[20]==('メッセージ表示用一時テーブル',list(EVENT_CSV_HEADER))
+    except (OSError,ValueError,IndexError,UnicodeError):return False
+
+def event_csv_fields(text):
+    rows=csv_row_spans(text)
+    def header(row):
+        return tuple(v for _,_,v in row) in (EVENT_CSV_HEADER,EVENT_CSV_HEADER+('',))
+    require(rows and header(rows[0]),'EVENTCSV_HEADER')
+    for row in rows[1:]:
+        if header(row) or tuple(v for _,_,v in row[1:]) in (EVENT_CSV_HEADER[1:],EVENT_CSV_HEADER[1:]+('',)):continue  # Repeated/import headers stay intact.
+        require(len(row) in (10,11) and (len(row)==10 or not row[10][2]),'EVENTCSV_COLUMNS')
+        require(all(re.fullmatch(r'[+-]?\d{1,10}',row[i][2]) for i in (1,2,3,4,6,7,8,9)),'EVENTCSV_NUMERIC')
+        a,b,v=row[0]
+        if row[4][2]=='0' and v.strip():
+            # Potential in-band script markers stay untouched.
+            if v.lstrip().startswith(('@','#','$','<','=','/')):continue
+            yield a,b,'dialogue',v
+
 class ExternalCatalog:
     variable_dialogue=False;compressed=False;layout_applied=0;fit_skipped=0
     def __init__(self,raw,kind):
@@ -125,7 +166,7 @@ class ExternalCatalog:
         # catalog schema. The byte-order marker stays exactly as supplied.
         require(not raw.startswith((codecs.BOM_UTF32_LE,codecs.BOM_UTF32_BE)),'CATALOGO_CODEC')
         self.bom=b''
-        self.codec='cp932' if kind=='evtext' else 'utf8'
+        self.codec='cp932' if kind in ('evtext','event_csv') else 'utf8'
         for marker,codec in ((codecs.BOM_UTF8,'utf8'),(codecs.BOM_UTF16_LE,'utf-16-le'),(codecs.BOM_UTF16_BE,'utf-16-be')):
             if raw.startswith(marker):self.bom=marker;self.codec=codec;break
         self.body=raw[len(self.bom):].decode(self.codec)
@@ -138,6 +179,7 @@ class ExternalCatalog:
             require(TAG.search(self.body),'CATALOGO_TAGS')
             self.slots=list(tagged(self.body))
         elif kind=='restaurant':self.slots=list(csv_fields(self.body))
+        elif kind=='event_csv':self.slots=list(event_csv_fields(self.body))
         elif kind=='scene_script':self.slots=list(scene_script(self.body))
         else:raise ValueError('CATALOGO_TIPO')
         self.counts=collections.Counter(r for _,_,r,_ in self.slots)
@@ -174,9 +216,9 @@ class ExternalCatalog:
                 self.encoding_normalized+=normal
                 if visible_payload(src) and not visible_payload(dst):
                     self.misses['invisible_result']+=1;blocked=True;continue
-                if any(unicodedata.category(c)=='Cc' for c in ESCAPE.sub('',dst)):
+                if any(unicodedata.category(c)=='Cc' and not (self.kind=='event_csv' and c in '\r\n\t') for c in ESCAPE.sub('',dst)):
                     self.misses['invalid_display_control']+=1;blocked=True;continue
-                if (self.kind=='scene_script' and SCENE_CONTROL.match(dst.strip())) or ESCAPE.findall(src)!=ESCAPE.findall(dst) or '\0' in dst or re.search(r'<<#|<</#>>',dst) or dst.lstrip().startswith(('/', '@','---')) or not dst.strip() or '\r' in dst or '\n' in dst:
+                if (self.kind=='scene_script' and SCENE_CONTROL.match(dst.strip())) or ESCAPE.findall(src)!=ESCAPE.findall(dst) or '\0' in dst or re.search(r'<<#|<</#>>',dst) or dst.lstrip().startswith(('/', '@','---')) or not dst.strip() or (self.kind!='event_csv' and ('\r' in dst or '\n' in dst)):
                     self.misses['control']+=1;blocked=True;continue
                 # The translated first narration line must never become a
                 # speaker declaration. Retain an introductory punctuation
@@ -185,7 +227,12 @@ class ExternalCatalog:
                     tail=dst[len(dst.rstrip()):]
                     dst=dst.rstrip()[:-1].rstrip()+' -'+tail
                     self.actor_collision_adjusted+=1
-                if self.kind in ('restaurant','native_db_csv') and (self.body[a:b].startswith('"') or any(c in dst for c in ',"')):dst='"'+dst.replace('"','""')+'"'
+                if self.kind=='event_csv':
+                    # Preserve the line structure of existing quoted text
+                    # and never create new logical records or control cells.
+                    if re.findall(r'\r\n|\r|\n',src)!=re.findall(r'\r\n|\r|\n',dst) or dst.lstrip().startswith(('@','#','$','<','=')):
+                        self.misses['event_csv_layout']+=1;blocked=True;continue
+                if self.kind in ('restaurant','native_db_csv','event_csv') and (self.body[a:b].startswith('"') or any(c in dst for c in ',"\r\n')):dst='"'+dst.replace('"','""')+'"'
                 try:dst.encode(self.codec)
                 except UnicodeError:self.misses['encoding']+=1;blocked=True;continue
                 replacements.append((a,b,role,dst))
@@ -391,3 +438,4 @@ def opening_slots(relative,doc):
     if len(p)==2 and p[0].casefold()=='evtext' and p[-1].casefold().startswith(('000_','hev_00_')):
         return {a for a,_,_,_ in doc.slots[:24]}
     return set()
+

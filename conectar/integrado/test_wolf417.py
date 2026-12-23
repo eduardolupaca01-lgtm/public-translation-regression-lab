@@ -77,7 +77,7 @@ def prep_window_smoke():
     assert not window.thread.is_alive()
 
 def catalog_tests(d):
-    import csv,io
+    import csv,io,hashlib
     raw=b'// note\r\n/evcg,1/0\r\nAlex:\r\nOpen the door.\r\n\r\n/fin\r\n'
     doc=ExternalCatalog(raw,'evtext')
     assert len(doc.slots)==1 and doc.slots[0][3]=='Open the door.'
@@ -893,6 +893,54 @@ def regression426(d):
     except ValueError as e:assert str(e)=='ALMACEN_ORIGINAL_DISTINTO'
     assert (copy/RECEIPT).exists() and not (copy/'Data/Picture.wolf').exists()
 
+def regression_v11(d):
+    import hashlib
+    import wolf_text as wt
+    from wolf_catalog import ExternalCatalog,EVENT_CSV_HEADER,event_csv_contract,csv_row_spans
+    header=','.join(EVENT_CSV_HEADER)+',\r\n'
+    raw=(header+'"Open the door.\r\nWait here.",1,2,3,0,KeepTag,4,5,6,7,\r\n'
+         +'"Do not touch",1,2,3,1,CommandFile,4,5,6,7,\r\n'
+         +header+'Hello.,1,2,3,0,,4,5,6,7,\r\n').encode('cp932')
+    doc=ExternalCatalog(raw,'event_csv')
+    assert len(doc.slots)==2
+    mapping={'Open the door.\r\nWait here.':'Abre la puerta.\r\nEspera aqui.','Hello.':'Hola, amigo.'}
+    out,n,c=doc.build(lambda role,t:mapping.get(t,t))
+    assert n==2 and c==0 and doc.same_structure(doc.reopen(out))
+    rr=csv_row_spans(out.decode('cp932'));before=csv_row_spans(raw.decode('cp932'))
+    assert [[v for _,_,v in row[1:]] for row in rr]==[[v for _,_,v in row[1:]] for row in before]
+    assert rr[1][0][2]=='Abre la puerta.\r\nEspera aqui.' and rr[2][0][2]=='Do not touch'
+    no,n,_=doc.build(lambda role,t:'@SCRIPT')
+    assert no==raw and n==0
+    no,n,_=doc.build(lambda role,t:'Unsafe\nNew row')
+    assert no==raw and n==0
+    # Unknown CSV reader cannot be activated by a familiar filename.
+    root=Path(d)/'v11-unverified';(root/'Data/EventCSV').mkdir(parents=True);(root/'Data/BasicData').mkdir()
+    (root/'Data/EventCSV/1.csv').write_bytes(raw)
+    (root/'Data/BasicData/CommonEvent.dat').write_bytes(common(144))
+    assert not event_csv_contract(root,'BasicData')
+    # A similarly shaped named call does not qualify absent the independently
+    # verified reader contract. Mock only its command-name hash in this fixture.
+    from unittest.mock import patch
+    identifier=b'NeutralRenderer';expected=hashlib.sha256(identifier).hexdigest()
+    commands_raw=u(3)+cmd(300,[identifier,b'Open the door.'],[0,4113,0,0])+cmd(300,[b'Other',b'Keep this'],[0,4113,0,0])+cmd(300,[identifier,b'Keep flags'],[0,1,0,0])
+    with patch.object(wt,'DISPLAY_CALL_NAME',expected):
+        for mode in (False,True):
+            slots=Slots();slots.display_call_profile=mode
+            commands(Reader(commands_raw),collections.Counter(),'utf8',False,slots)
+            assert [x[3] for x in slots]==(['Open the door.'] if mode else [])
+    # Independent dashboard lines: preserve values, brackets, control codes,
+    # original multiline structure; reject overly wide label, not all rows.
+    panel='[Name]: Alice\nLevel: '+r'\v[0]'+'\nCurrent Health: '+r'\v[1]'
+    assert len(wt.status_panel_rows(panel))==3
+    assert wt.status_panel_rows('Open the door.\nCome back later.\nHello!') is None
+    rows=[cmd(150,[panel.encode()], [32,1,0,1,1,1,255,0,0,100,0])]
+    e=b'\x8e'+u(0)+bytes(11)+st(b'Neutral')+u(len(rows))+b''.join(rows)+b'\x01'+u(0)+st(b'')+b'\x8f'+u(0)*5+b'\x90'+u(0)+st(b'')*100+b'\x91'+st(b'')+b'\x91'
+    r=Resource(b'\0W\0\0OLUFC\0\x90'+u(1)+e+b'\x90')
+    localized,n,_=r.build(lambda role,t:{'Name':'Nombre','Level':'Nivel','Current Health':'A phrase which is too wide for this panel'}.get(t,t))
+    assert n==1 and r.status_rows_applied==2 and r.status_rows_pending==1 and r.same_structure(r.reopen(localized))
+    assert '[Nombre]: Alice\nNivel: '+r'\v[0]'+'\nCurrent Health: '+r'\v[1]'==r.reopen(localized).slots[0][3]
+    print('WOLF_V11_EVENT_CSV_AND_DISPLAY_OPERAND_AND_STATUS_ROWS_OK',flush=True)
+
 def run():
     with tempfile.TemporaryDirectory() as d:
         # Match lectura.py: its executable directory is already resolved.
@@ -1007,7 +1055,7 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);packed_locale_c3_ca_tests(d);active_locale_page_queue_tests(d);native_route_display_regressions(d);dual_native_locale_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);translation_list_tests(d);translatorpp_tests(d);bound_native_database_tests(d);display_numeric_page_tests(d);native_basic_locale_tests(d);native_basic_scoped_export_tests(d);native_csv_contract_tests(d);evtext_family_tests(d);evtext_page_priority_tests(d);evtext_auto_priority_tests(d);native_bare_e_menu_tests(d);native_startup_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
+        packed_tests(d);packed_locale_c3_ca_tests(d);active_locale_page_queue_tests(d);native_route_display_regressions(d);dual_native_locale_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);regression_v11(d);translation_list_tests(d);translatorpp_tests(d);bound_native_database_tests(d);display_numeric_page_tests(d);native_basic_locale_tests(d);native_basic_scoped_export_tests(d);native_csv_contract_tests(d);evtext_family_tests(d);evtext_page_priority_tests(d);evtext_auto_priority_tests(d);native_bare_e_menu_tests(d);native_startup_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
     print('WOLF432_DETECTION_BUDGET_STORAGE_COVERAGE_OK')
 def regression434(d):
     from wolf_bank import english_residual

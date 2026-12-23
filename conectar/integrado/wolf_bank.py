@@ -36,6 +36,11 @@ def actor_name_is_generic(name):
     return bool(GENERIC_ACTOR.fullmatch(name.strip()))
 BRACKET_LABEL=re.compile(r"\[(Name)\]([ \t]*[:：][ \t]*)(.*)",re.I)
 BREAKS=re.compile(r'(\r\n|\r|\n)')
+# Letter-only vocalizations are sound, not a proper noun or a command.
+# Never ask MT to turn a repeated phonetic noise into a new sentence.
+PHONETIC=re.compile(r'(?:a+h+|o+h+|u+h+|e+h+|h+m+|m{2,}|h+a+h*|h+e+h*|n+g+h+|n+h+|h+n+|h+g+h+)',re.I)
+FUNCTION_FRAGMENTS=frozenset(('it','this','that','these','those','then','and','but','because','from','with','without','the','an','he','she','we','they','you','your','our','their','my','his','her','its','are','was','were','have','has','had','will','would','could','should','not','now','here','there','again','also','only'))
+
 # Standalone numeric labels in multi-line native display pages. The number,
 # operator, sign and spacing are not passed to MT. A variable name is kept.
 DISPLAY_ASSIGNMENT=re.compile(r'(?P<label>値|[A-Za-z])(?P<suffix>[ \t]+=[ \t]+[+-]?[0-9]{1,9})\Z')
@@ -317,7 +322,7 @@ class WolfBank(Bank):
         return self.models[lang]
     def protected(self,key):
         return (key.strip() in LANGUAGE_IDS or key.strip(' \t.!?,:…').casefold() in self.names or
-                bool(re.fullmatch(r'[0-9\W]+',key)) or key in ('HP','MP','SP','EXP','LV','OK'))
+                bool(re.fullmatch(r'[0-9\W]+',key)) or bool(PHONETIC.fullmatch(key.strip(' .!?,…'))) or key in ('HP','MP','SP','EXP','LV','OK'))
     def eligible(self,role,key,contextual=()):
         if self.protected(key):return False
         return (role in ('choice','dialogue') and key.casefold() in LABELS or bool(literal(key,role)) or wolf_plain(key) and
@@ -330,7 +335,14 @@ class WolfBank(Bank):
         # Do not turn a possible leading speaker or standalone name into MT.
         if role!='dialogue':return frozenset()
         contextual=set();seen_prose=False;line_break=False
-        for active,key in parts(text,self.names):
+        parsed=list(parts(text,self.names))
+        # Function words can be short first fragments before a formatting
+        # code. Require an actual adjacent prose fragment or a speaker plus
+        # prose; standalone title-cased names still stay protected.
+        prose=any(active and len(re.findall(r'[A-Za-zÀ-ÿ]+',key))>=2 and wolf_plain(key) for active,key in parsed)
+        if prose:
+            contextual.update(key for active,key in parsed if active and key.casefold() in FUNCTION_FRAGMENTS and not self.protected(key))
+        for active,key in parsed:
             if not active:
                 if BREAKS.fullmatch(key):line_break=True
                 continue
