@@ -207,58 +207,48 @@ jobs:
               [void][WolfLab]::SendMessage($edit,0xC,[IntPtr]::Zero,[string]$value)
               if([WolfLab]::ReadText($edit) -ne [string]$value) { throw 'Edit text mismatch' }
             }
-            # A neutral event exports one UDB record. Use only the official
-            # sample in this temporary lab; never publish the sample CSV.
-            $neutralPath='Data/IaWolfLabBefore.csv'
-            Click-Lab $panel 1350
+            # Save one genuine UDB import command from the editor, using a
+            # unique neutral path and one record. No game/user files involved.
+            $neutralPath='Data/IaWolfLabIn.csv'
             Set-LabText $panel 1641 $neutralPath
-            Set-LabText $panel 1640 '1'
+            Set-LabText $panel 1331 '2'
+            Set-LabText $panel 1333 '3'
+            Set-LabText $panel 1640 '4'
             Click-Lab $panel 1068
             $eventList=[WolfLab]::GetDlgItem($cw,1006)
             $length=[WolfLab]::SendMessage($eventList,0x18b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32()
+            Write-Output "WOLF_LAB_EVENT_COMMAND_COUNT $length"
             $found=$false
             for($i=0;$i -lt $length;$i++){
               $item=[WolfLab]::ListText($eventList,$i)
-              if($item -match 'IaWolfLabBefore\.csv'){$found=$true;Write-Output 'WOLF_LAB_EXPORT_COMMAND_INSERTED'}
+              Write-Output "WOLF_LAB_EVENT_COMMAND $i|$item"
+              if($item -match 'IaWolfLabIn\.csv'){$found=$true}
             }
-            if(-not $found){throw 'CSV output command not inserted'}
-            Set-LabText $cw 1039 'IA neutral CSV probe'
-            # Discover common event trigger options; select only an explicit
-            # always/automatic choice when present.
-            foreach($cid in @(1010,1016,1017)){
-              $combo=[WolfLab]::GetDlgItem($cw,$cid)
-              $n=[WolfLab]::SendMessage($combo,0x146,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32()
-              if($n -gt 0 -and $n -lt 100){
-                for($i=0;$i -lt $n;$i++){
-                  $buf=[Text.StringBuilder]::new(512)
-                  [void][WolfLab]::SendMessage($combo,0x148,[IntPtr]$i,$buf)
-                  Write-Output "WOLF_LAB_TRIGGER $cid|$i|$($buf.ToString())"
-                }
-              }
+            if(-not $found){throw 'CSV input command not inserted'}
+            $dbFile=Join-Path $exe.DirectoryName 'Data\BasicData\CommonEvent.dat'
+            if(-not (Test-Path $dbFile)){throw 'Official sample CommonEvent.dat missing'}
+            $before=(Get-FileHash $dbFile).Hash
+            Click-Lab $cw 1
+            Start-Sleep -Seconds 1
+            $after=(Get-FileHash $dbFile).Hash
+            Write-Output "WOLF_LAB_COMMON_EVENT_CHANGED $($before -ne $after)"
+            $bytes=[IO.File]::ReadAllBytes($dbFile)
+            $needle=[Text.Encoding]::ASCII.GetBytes($neutralPath)
+            $positions=@()
+            for($i=27;$i -lt ($bytes.Length-$needle.Length);$i++){
+              if($bytes[$i] -ne $needle[0]){continue}
+              $ok=$true
+              for($j=1;$j -lt $needle.Length;$j++){if($bytes[$i+$j] -ne $needle[$j]){$ok=$false;break}}
+              if($ok){$positions+=$i}
             }
-            Click-Lab $cw 1486
-            Start-Sleep -Seconds 3
-            $beforeCsv=Join-Path $exe.DirectoryName $neutralPath
-            for($i=0;$i -lt 10;$i++){
-              if(Test-Path $beforeCsv){break}
-              Start-Sleep -Seconds 1
-            }
-            foreach($win in [WolfLab]::Windows([uint32]$p.Id)) {
-              Write-Output ("WOLF_LAB_TEST_DIALOG {0}|{1}" -f [WolfLab]::Class($win),[WolfLab]::Title($win))
-              if($win -ne $handle -and $win -ne $cw -and $win -ne $commandWindow -and [WolfLab]::Class($win) -eq '#32770'){
-                foreach($ch in ([WolfLab]::Children($win) | Select-Object -First 70)){
-                  Write-Output ("WOLF_LAB_TEST_CONTROL {0}|{1}|{2}" -f [WolfLab]::GetDlgCtrlID($ch),[WolfLab]::Class($ch),[WolfLab]::Title($ch))
-                }
-              }
-            }
-            $game=@(Get-Process -Name Game -ErrorAction SilentlyContinue)
-            Write-Output "WOLF_LAB_GAME_PROCESS_COUNT $($game.Count)"
-            if(Test-Path $beforeCsv){
-              Write-Output "WOLF_LAB_NATIVE_EXPORT_BYTES $((Get-Item $beforeCsv).Length)"
-            }else{Write-Output 'WOLF_LAB_NATIVE_EXPORT_NOT_OBSERVED'}
-            foreach($g in $game){
-              try{if($g.Path -and $g.Path.StartsWith($exe.DirectoryName,[StringComparison]::OrdinalIgnoreCase)){Stop-Process -Id $g.Id -Force}}catch{}
-            }
+            if($positions.Count -ne 1){throw "Expected one neutral filename in native resource, found $($positions.Count)"}
+            $pos=$positions[0];$start=$pos-31
+            if($start -lt 0 -or $bytes[$start] -ne 6 -or [BitConverter]::ToUInt32($bytes,$start+1) -ne 251 -or $bytes[$start+26] -ne 4 -or [BitConverter]::ToUInt32($bytes,$start+27) -ne ($needle.Length+1)) { throw 'Command layout mismatch; no operands inferred' }
+            $values=@()
+            for($j=0;$j -lt 5;$j++){$values += [BitConverter]::ToUInt32($bytes,$start+5+4*$j)}
+            Write-Output ("WOLF_LAB_CSV_IMPORT_OPERANDS "+($values -join ','))
+            if(($values -join ',') -ne '2,3,0,512,4') { throw 'Unexpected test operands; inspect actual values' }
+            Write-Output 'WOLF_LAB_DISTINCT_OPERANDS_VERIFIED; runtime is not tested'
           } finally {
             if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
           }
