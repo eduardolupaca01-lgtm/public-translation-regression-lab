@@ -302,7 +302,7 @@ jobs:
           quoted=[i for i,(a,b) in enumerate(spans[1]) if s[a:b].startswith('"')]
           assert len(quoted)>1, 'need an existing non-identity string field'
           index=quoted[1];a,b=spans[1][index]
-          target='Neutral, "quote", cafe.' if encoding=='cp932' else 'Neutral, "quote", café.'
+          target='Neutral, "quote", cafe.' if encoding=='cp932' else 'Neutral, "quote", caf\u00e9.'
           new=s[:a]+'"'+target.replace('"','""')+'"'+s[b:]
           expected=[list(r) for r in rows];expected[1][index]=target
           assert list(csv.reader(io.StringIO(new,newline=''),strict=True))==expected
@@ -329,8 +329,45 @@ jobs:
               if($item -match 'IaWolfLab(Before|In|After)\.csv'){$paths += $Matches[1]}
             }
             if(($paths -join ',') -ne 'Before,In,After'){throw "Unexpected command ordering $($paths -join ',')"}
-            Click-Lab $cw 1486
-            try{Wait-LabFile $afterCsv}finally{Stop-LabGame}
+            # Save the three verified commands, then explicitly start the official
+            # Game.exe instead of relying on the editor's second test button.
+            Click-Lab $cw 1
+            Start-Sleep -Milliseconds 750
+            $core=Join-Path $exe.DirectoryName 'Data\BasicData\CommonEvent.dat'
+            $ascii=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($core))
+            foreach($name in @('Data/IaWolfLabBefore.csv','Data/IaWolfLabIn.csv','Data/IaWolfLabAfter.csv')){
+              if(-not $ascii.Contains($name)){throw "Native saved command not found $name"}
+            }
+            Write-Output 'WOLF_LAB_THREE_NATIVE_COMMANDS_SAVED'
+            Remove-Item $beforeCsv -ErrorAction SilentlyContinue
+            Remove-Item $afterCsv -ErrorAction SilentlyContinue
+            $gameExe=Join-Path $exe.DirectoryName 'Game.exe'
+            $run=Start-Process -FilePath $gameExe -WorkingDirectory $exe.DirectoryName -ArgumentList 'Test_Of_Main' -PassThru
+            try{
+              Wait-LabFile $afterCsv
+            }finally{
+              $run.Refresh()
+              Write-Output "WOLF_LAB_SECOND_RUN exited=$($run.HasExited) before_exists=$(Test-Path $beforeCsv) after_exists=$(Test-Path $afterCsv) title=$($run.MainWindowTitle)"
+              if(-not $run.HasExited){
+                foreach($win in [WolfLab]::Windows([uint32]$run.Id)){
+                  $title=[WolfLab]::Title($win)
+                  Write-Output "WOLF_LAB_GAME_WINDOW $title"
+                  if([WolfLab]::Class($win) -eq '#32770'){
+                    foreach($ch in ([WolfLab]::Children($win) | Select-Object -First 25)){
+                      $msg=[WolfLab]::Title($ch)
+                      if($msg -match 'IaWolfLab|CSV|\u30a8\u30e9\u30fc'){Write-Output ("WOLF_LAB_GAME_DIAGNOSTIC "+$msg)}
+                    }
+                  }
+                }
+              }
+              $log=Join-Path $exe.DirectoryName 'Log.txt'
+              if(Test-Path $log){
+                $hits=@(Get-Content $log -Encoding UTF8 | Where-Object { $_ -match 'IaWolfLab|CSV' })
+                Write-Output "WOLF_LAB_CSV_LOG_MATCHES $($hits.Count)"
+                $hits | Select-Object -Last 12 | ForEach-Object {Write-Output "WOLF_LAB_CSV_LOG $_"}
+              }
+              Stop-LabGame
+            }
             $verify=@'
           import os,json,csv,io,pathlib
           plan=json.loads(pathlib.Path(os.environ['LAB_PLAN']).read_text(encoding='utf-8'))
