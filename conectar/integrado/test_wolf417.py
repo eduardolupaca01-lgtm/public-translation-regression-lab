@@ -764,7 +764,7 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);translation_list_tests(d);translatorpp_tests(d);bound_native_database_tests(d);display_numeric_page_tests(d);native_basic_locale_tests(d);native_basic_scoped_export_tests(d);native_csv_contract_tests(d);evtext_family_tests(d);evtext_page_priority_tests(d);evtext_auto_priority_tests(d);native_startup_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
+        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);translation_list_tests(d);translatorpp_tests(d);bound_native_database_tests(d);display_numeric_page_tests(d);native_basic_locale_tests(d);native_basic_scoped_export_tests(d);native_csv_contract_tests(d);evtext_family_tests(d);evtext_page_priority_tests(d);evtext_auto_priority_tests(d);native_bare_e_menu_tests(d);native_startup_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
     print('WOLF432_DETECTION_BUDGET_STORAGE_COVERAGE_OK')
 def regression434(d):
     from wolf_bank import english_residual
@@ -1765,6 +1765,75 @@ def evtext_auto_priority_tests(d):
         finally:
             child.terminate();child.wait(timeout=5)
     print('WOLF_EVTEXT_AUTOMATIC_PROFILE_OBSERVATION_QUEUE_OK',flush=True)
+
+
+def native_bare_e_menu_tests(d):
+    from wolf_bank import parts,english_residual
+    from wolf_text import MENU_SHAPES,VISUAL_LOCAL_SHAPES,bound_menu_groups
+    import hashlib
+    stats=collections.defaultdict(int);bank=WolfBank(d,d,'neutral-bare-e',stats)
+    # Bare E is a separate native message control, never a language word.
+    assert ESCAPE.findall(r'\ENow, look. \E[1] \Effect[2] \c[0]')==[r'\E',r'\E[1]',r'\Effect[2]',r'\c[0]']
+    assert list(parts(r"\ENow, open the window."))==[(False,r'\E'),(True,'Now, open the window.')]
+    assert english_residual("Now, open the window.","Now, abre la ventana.")
+    assert english_residual("About time to begin.","About es hora de comenzar.")
+    assert not english_residual("Now, open the window.","Ahora, abre la ventana.")
+    old='Now, open the window.'
+    bank.db.execute('INSERT OR REPLACE INTO traduccion VALUES (?,?)',(bank.key('dialogue',old),'Ahora, abre la ventana.'))
+    assert ('dialogue',old) in bank.segments('dialogue',r'\E'+old)
+    assert bank.lookup('dialogue',r'\E'+old)==r'\EAhora, abre la ventana.'
+    assert bank.lookup('choice',r'\f[20]Take a Bath')==r'\f[20]Bañarse'
+    # A color-coded term must be translated between controls, not used as
+    # an unclassified capitalized name.
+    for src,dst in [('You can restore','Puedes recuperar'),('by resting.','descansando.')]:
+        bank.db.execute('INSERT OR REPLACE INTO traduccion VALUES (?,?)',(bank.key('dialogue',src),dst))
+    picture=r'\EYou can restore \c[2]Energy\c[0] by resting.'
+    out=bank.lookup('dialogue',picture)
+    assert out!=picture and 'Energía' in out and ESCAPE.findall(out)==ESCAPE.findall(picture)
+    # Neutral local menu variables, literal assignment, display, comparison.
+    rows=[(122,(1600005,0),[b'Talk']),(122,(1600005,0),[b'Wait']),
+          (122,(1600006,0),[b'Search']),
+          (102,(2,),[br'\cself[5]',br'\cself[6]']),
+          (112,(2,1600005,1600005),[b'Talk',b'Wait',b'',b'']),
+          (103,(),[b'Immutable note'])]
+    shape=[(op,args,0,len(fields),0,0) for op,args,fields in rows]
+    fingerprint=hashlib.sha256(repr(shape).encode('utf8')).hexdigest()
+    def event(n,r):
+        return b'\x8e'+u(n)+bytes(11)+st(b'Neutral')+u(len(r))+b''.join(cmd(op,fields,args) for op,args,fields in r)+b'\x01'+u(0)+st(b'')+b'\x8f'+u(0)*5+b'\x90'+u(0)+st(b'')*100+b'\x91'+st(b'')+b'\x91'
+    raw=b'\0W\0\0OLUFC\0\x90'+u(246)+b''.join(event(i,rows if i==245 else []) for i in range(246))+b'\x90'
+    assert Resource(raw).counts['variable_choice']==0
+    VISUAL_LOCAL_SHAPES.add(fingerprint)
+    try:
+        observed=Resource(raw)
+        assert observed.counts['variable_choice']==1
+        assert any(v=='Search' and r=='choice' for _,_,r,v in observed.slots)
+        assert not any(v=='Talk' and r=='choice' for _,_,r,v in observed.slots)
+    finally:VISUAL_LOCAL_SHAPES.remove(fingerprint)
+    assert database_role('目標テキスト','目標')=='dialogue'
+    assert database_role('目標テキスト','期限')=='dialogue'
+    assert database_role('探索ふきだし','開始')=='dialogue'
+    assert database_role('探索ふきだし','内部ID') is None
+    assert database_role('状態設定','回復時の文章[(人名)～]')=='dialogue'
+    MENU_SHAPES.add(fingerprint)
+    try:
+        doc=Resource(raw);assert doc.counts['variable_choice']==5 and len(doc.slots.menu_groups)==2
+        def loc(mapping):return lambda role,text:mapping.get(text,text)
+        a,n,_=doc.build(loc({'Talk':'Hablar','Search':'Buscar'}))
+        assert n==1 and b'Talk' in a and b'Hablar' not in a and b'Buscar' in a
+        a,n,_=doc.build(loc({'Talk':'Igual','Wait':'Igual','Search':'Buscar'}))
+        assert n==1 and b'Igual' not in a
+        a,n,_=doc.build(loc({'Talk':'Hablar','Wait':'Esperar','Search':'Buscar'}))
+        reread=doc.reopen(a)
+        assert n==5 and doc.same_structure(reread) and b'Immutable note' in a
+        assert a.count(b'Hablar')==2 and a.count(b'Esperar')==2 and a.count(b'Buscar')==1
+        assert doc.menu_groups_applied==2 and doc.menu_groups_pending==0
+        # Unknown use or unmatched comparison must block the variable.
+        z=[(op,args,0,[(i*100+j,i*100+j+1,v) for j,v in enumerate(fields)],0,0) for i,(op,args,fields) in enumerate(rows)]
+        assert len(bound_menu_groups(z,'utf8'))==2
+        z.append((250,(1600005,),0,[],0,0));assert [g for g,_ in bound_menu_groups(z,'utf8')]==[6]
+    finally:MENU_SHAPES.remove(fingerprint)
+    bank.close()
+    print('WOLF_BARE_E_CONTROL_AND_BOUND_MENU_ATOMIC_OK',flush=True)
 
 
 def native_startup_tests(d):

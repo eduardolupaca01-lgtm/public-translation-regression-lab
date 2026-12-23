@@ -506,6 +506,14 @@ class WolfExportAdapter(Adapter):
             evtext_focus_pending=sum(k in pending for k in self.evtext_by_file.get(focus,())),
             evtext_focus_applied=self.ready.get(focus,(0,0))[0])
     def coverage(self, force=False):
+        # Only counts, never original scripts, paths or translated dialogue.
+        if self.bank:
+            native=[d for d in self.docs.values() if hasattr(d,'bare_e_fields')]
+            self.worker.update(wolf_control_revision='bare-e-v1',
+                bare_e_visible_fields=sum(d.bare_e_fields for d in native),
+                bound_menu_groups=sum(len(d.slots.menu_groups) for d in native),
+                bound_menu_groups_applied=sum(getattr(d,'menu_groups_applied',0) for d in native),
+                bound_menu_groups_pending=sum(getattr(d,'menu_groups_pending',len(d.slots.menu_groups)) for d in native))
         super().coverage(force)
         if self.bank:
             if self.wolf_running:self.poll_evtext_observer()

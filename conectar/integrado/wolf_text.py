@@ -1,5 +1,5 @@
 """WOLF. Lectura estructural completa antes de producir una copia con textos localizados."""
-import collections,struct,re,unicodedata
+import collections,struct,re,unicodedata,hashlib
 
 def require(ok,code):
     if not ok:raise ValueError(code)
@@ -50,9 +50,122 @@ def audit_field(review,start,kind,raw,encoding):
         if len(review.audit_fields)<50000:review.audit_fields[start]=kind
         else:review.audit_limited=True
 
+# Two inspected common-event menu renderers. Fingerprints include every
+# numeric operand, opcode, indent, field count and route/extra shape, but no
+# text; thus re-reading a localized copy has the same contract.
+MENU_SHAPES={
+    '19ffa93979fc0dcd505530cd631ca0021537fb3840e2e34df433506452a01ebf',
+    '018e7c5947099797f208425bb58d1dcbdc366559e675de356938ba7fe892040f',
+}
+def bound_menu_groups(rows,encoding):
+    # Literal values flowing only into a local display variable, text-picture
+    # or choice and literal comparison. Any unknown use disables that variable.
+    result=[]
+    for index in range(5,9):
+        variable=1600000+index
+        assign=[];compare=[];display=False;invalid=False
+        for op,args,indent,fields,route,extra in rows:
+            if variable in args:
+                if op==122 and args in ((variable,0),(variable,0,0)) and len(fields)==1 and route==0:
+                    assign+=fields
+                elif op==112 and args in ((17,variable),(2,variable,variable)) and len(fields)==4 and route==0:
+                    if args[0]==17 and any(raw for _,_,raw in fields[1:]) or args[0]==2 and any(raw for _,_,raw in fields[2:]):invalid=True
+                    compare+=fields[:1 if args[0]==17 else 2]
+                else:invalid=True
+            for start,end,raw in fields:
+                try:value=raw.decode(encoding)
+                except UnicodeError:invalid=True;continue
+                token=r'\cself['+str(index)+']'
+                if token not in value:continue
+                if (op==102 and value==token or op==150 and len(args)>=11 and args[0]&255==32 and value==r'\f[20]'+token):
+                    display=True
+                else:invalid=True
+        if invalid or not display or not assign:continue
+        values={raw for _,_,raw in assign}
+        if any(raw not in values for _,_,raw in compare if raw):continue
+        # Empty constants stay invariant, as do all unselected fields.
+        members=sorted({(a,b,raw.decode(encoding)) for a,b,raw in assign+compare if raw})
+        if members:result.append((index,members))
+    return result
+
+VISUAL_LOCAL_SHAPES={
+    '018e7c5947099797f208425bb58d1dcbdc366559e675de356938ba7fe892040f',
+    '06c7b56f4927b8bd20a2cc529244fadfe67325b035a4b4bb5a74d10c9a1c4fa6',
+    '0bdec5c891885defe9de9619f43a9d41da3d18c752f1e78d3c396c3793feb137',
+    '0e1a098e59e8d44a0418f810906678c1f8f5d5ebd6098ead2361921c3c0e2013',
+    '19ffa93979fc0dcd505530cd631ca0021537fb3840e2e34df433506452a01ebf',
+    '309fab4e1e3c1680adbd30109ba1a1ef049af0985bcfca11796e084693f9efde',
+    '37c3eeddf1d0e36c07248312239cdb394b8e397a155692674c3eb7b8defc7b2c',
+    '47f4b906dcade85c96f53dc50307013c9e64154377f080b65800abcb3d4582cd',
+    '51cdd916a68db835cd3b36ea265ab7aff0d3413e4da15e6254fbb9bb602cdca1',
+    '52f9e9972f055fa2409e7cea741aace28d571646bd40e03b71b0f7e1d982a7fb',
+    '564c77fb28330b12158633aa16adeadd715f239e493a2c2e858ea5482da71c94',
+    '66aed0143f87f80a1c55ecbca2ac48bdd63cc35565f4644a2637d08158aead5e',
+    '6997d7127f13d95c40ff90abc26772ae3d2caf65c4e0eda5e10775a6bc722246',
+    '6c02ba77bcddd607582b86c260b37104fbd32727fd28c073c6e702027ac61f02',
+    '773c44fe23a253ec4bea1513d18bbf8549316dced2e557929294403dd2238934',
+    '78b3719232682c4ba870f289de25b6e01b541b9e5a458eaf4ab1a6fcdb53e13a',
+    '8a523e8261e768bd53edea5f75bd84d4cae49732ab6054a1697b596d03f774e0',
+    '900777b3683627573df285758ff994b244eb1c24bba4b7575c614b25092d0be5',
+    '912007b85007b36b18fbf16b0140bf9a087c6a2d7a9c7ce6248694a66f996ebe',
+    '96e3a4b9169e813e0efc9ecd4ea4a00349ae96df339dd9974075c2d869a5a382',
+    '9c5ff787253c9ead381a85aefacd5769b87365dddf4e2149db19f92f242988a5',
+    '9c74e57b446d3c6ec0d68ed1e359d9a06c8e57ebde3a4e77c63286af76c6b999',
+    'b6715a5219ae808d2b9fdaf71b50ae72bafbe446b78b070beb23814e1ef94712',
+    'c14b11615aeb12e3f9d45dcf72970cf079dfd8f88814d45b4ef90c2bfe93a00f',
+    'cb9c7897c48cd9cc12e1edcc2308928c9558c850b6273b43b1896d51e760c43a',
+    'd10839c6d3842674a1545e9813cffced79fc1afad0bc47056f0a982fc84fd52d',
+    'de51206706aa275396a69b7b52fd6f1c793acffa3e2fe18ca32692b706eee323',
+    'dfad73d068fd40904f37e0e9bb57fc76fb7482d36b63cbcd2c75fd9624178486',
+    'efbf4c664ebbca20244461b45913f68dcafd7fc001c3e31db69c331168ba3f72',
+    'f0b217159476d90fd206df692d7901a9c583f2e26ad811e617ccfa78a9b04550',
+    'f736945b46361cea3e5e8b5eda3c5482334c650635d46522646216550d6b414f',
+}
+
+def visible_local_assignments(rows,encoding):
+    """Closed, read-only presentation flow within a single common event.
+    A literal local string is eligible only when all statically observed
+    uses are direct display operands. Unknown use or comparison blocks it.
+    """
+    result=[]
+    candidates={args[0] for op,args,_,fields,route,_ in rows
+                if op==122 and args and 1600000<=args[0]<1600100 and route==0 and len(fields)==1}
+    for variable in candidates:
+        idx=variable-1600000;token=r'\cself['+str(idx)+']'
+        direct=re.compile(r'\\cself\[0*'+str(idx)+r'\]',re.I)
+        assign=[];render=set();invalid=False
+        for op,args,indent,fields,route,extra in rows:
+            if variable in args:
+                if op==122 and args in ((variable,0),(variable,0,0)) and len(fields)==1 and route==0:
+                    assign+=fields
+                else:invalid=True;break
+            for start,end,raw in fields:
+                try:value=raw.decode(encoding)
+                except UnicodeError:invalid=True;break
+                if not direct.search(value):continue
+                tokens=[m.group() for m in ESCAPE.finditer(value) if direct.search(m.group())]
+                if not tokens or any(t.casefold()!=token for t in tokens):invalid=True;break
+                if op==101 and len(fields)==1:render.add('dialogue')
+                elif op==102:render.add('choice')
+                elif op==150 and len(args)>=11 and args[0]&255==32 and len(fields)==1:render.add('picture')
+                else:invalid=True;break
+            if invalid:break
+        if invalid or not render or not assign or 'dialogue' in render and 'choice' in render:continue
+        role='dialogue' if 'dialogue' in render else 'choice' if 'choice' in render else 'picture'
+        # Empty values are intentional. The bank still filters paths/controls;
+        # selection itself is structural and stays the same on readback.
+        for a,b,raw in assign:
+            if not raw:continue
+            try:source=raw.decode(encoding)
+            except UnicodeError:continue
+            result.append((a,b,role,source))
+    return result
+
 def commands(r,counts,encoding,extra=False,review=None):
     pending=None;scene_pending=None
+    menu_rows=[] if isinstance(review,Slots) and getattr(review,'common_event',False) else None
     scene=getattr(review,"scene_profile",False)
+    event_slot_start=len(review) if menu_rows is not None else 0
     for line in range(r.count(200000)):
         argument_at=r.p+5
         n=r.one()
@@ -69,7 +182,9 @@ def commands(r,counts,encoding,extra=False,review=None):
             r.take(6)
             for _ in range(r.count(65536)):
                 r.one();r.take(r.one()*4);r.expect(b'\x01\x00')
-        if extra:r.take(r.one())
+        extra_n=r.one() if extra else 0
+        if extra:r.take(extra_n)
+        if menu_rows is not None:menu_rows.append((op,tuple(args),indent,fields,route,extra_n))
         counts['commands']+=1
         # Metadata only: 251 is CSV I/O, not proof of import direction or execution.
         # Record literal references to existing data paths; never synthesize commands.
@@ -176,6 +291,26 @@ def commands(r,counts,encoding,extra=False,review=None):
                     if getattr(review,'opening_events',()) and getattr(review,'event',-1) in review.opening_events and role=='dialogue':review.priority.add(start)
                     if hasattr(review,'limits') and role=='choice':review.limits[start]=max(group+1,int(group*(1.25 if group<=10 else 1.55)))
                     if hasattr(review,'limits') and role in ('picture','hud'):review.limits[start]=max(width(source),int(width(source)*1.15))
+    if menu_rows is not None:
+        start_idx=event_slot_start
+        shape=[(op,args,indent,len(fields),route,extra_n) for op,args,indent,fields,route,extra_n in menu_rows]
+        fingerprint=hashlib.sha256(repr(shape).encode('utf8')).hexdigest()
+        if review.event in (245,290) and fingerprint in MENU_SHAPES:
+            for index,members in bound_menu_groups(menu_rows,encoding):
+                gid=(review.event,index)
+                review.menu_groups[gid]=tuple(a for a,_,_ in members)
+                for a,b,source in members:
+                    review.append((a,b,'choice',source));review.menu_members[a]=gid
+                    review.events[a]=review.event;counts['choice']+=1;counts['variable_choice']+=1
+        # Generic promotion only when every use is known and no local value
+        # participates in a comparison or script/data operation.
+        already={a for a,_,_,_ in review[start_idx:]}
+        for a,b,role,source in (visible_local_assignments(menu_rows,encoding) if fingerprint in VISUAL_LOCAL_SHAPES else ()):
+            if a in already:continue
+            already.add(a);review.append((a,b,role,source));review.events[a]=review.event
+            counts[role]+=1;counts['variable_choice' if role=='choice' else 'variable_dialogue']+=1
+        if len(review)>start_idx:review[start_idx:]=sorted(review[start_idx:],key=lambda row:row[0])
+
 def map_events(data,review=None):
     r=Reader(data);r.expect(b'\0'*10+b'WOLFM\0')
     fmt=r.u();version=r.u();mode=r.one()
@@ -231,7 +366,7 @@ def common_events(data,review=None):
         require(r.u()==event,'INDICE')
         r.take(11)
         r.string()
-        if isinstance(review,Slots):review.event=event
+        if isinstance(review,Slots):review.event=event;review.common_event=True
         commands(r,counts,encoding,data[10] in (147,204),review)
         r.expect(b'\x01\0\0\0\0')
         r.string();r.expect(b'\x8f')
@@ -250,7 +385,7 @@ def common_events(data,review=None):
 
 
 # Preserve engine escape sequences, variables, format placeholders and line breaks.
-ESCAPE=re.compile(r'\\(?:[A-Za-z]+[0-9]*(?:[+-](?=\[))?|[^\w\s])(?:\[(?:[^\[\]\r\n]|\[[^\[\]\r\n]{0,100}\]){0,100}\])?|%\d*\$?[dsif]|\{[A-Za-z_]\w{0,32}\}|<<[^>\r\n]+>>')
+ESCAPE=re.compile(r'\\E(?![A-Za-z0-9]*\[)|\\(?:[A-Za-z]+[0-9]*(?:[+-](?=\[))?|[^\w\s])(?:\[(?:[^\[\]\r\n]|\[[^\[\]\r\n]{0,100}\]){0,100}\])?|%\d*\$?[dsif]|\{[A-Za-z_]\w{0,32}\}|<<[^>\r\n]+>>')
 def visible_payload(text):
     """Require at least one printable visible character, excluding engine controls."""
     if not isinstance(text,str):return False
@@ -298,7 +433,7 @@ LANGUAGE_IDS=frozenset({'ENG','JPN','KOR','CHS','CHT','ZH-cn','ZH-tw','EN','JA',
 
 class Slots(list):
     def __init__(self,character_message=False,center_choices=False,variable_dialogue=False):
-        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set();self.calls={};self.events={};self.native_dialogue={};self.picture_geometry={};self.audit_fields={};self.audit_limited=False;self.field_inventory={};self.field_count=0;self.inventory_limited=False;self.csv_io_refs=set();self.csv_input_refs={};self.csv_input_count=0;self.csv_input_limited=False
+        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set();self.calls={};self.events={};self.native_dialogue={};self.picture_geometry={};self.audit_fields={};self.audit_limited=False;self.field_inventory={};self.field_count=0;self.inventory_limited=False;self.csv_io_refs=set();self.csv_input_refs={};self.csv_input_count=0;self.csv_input_limited=False;self.menu_groups={};self.menu_members={}
 def dialogue_geometry(slots):
     # Inference from original, plain direct message commands in the same
     # event. A custom renderer or control sequence is not assumed to wrap.
@@ -371,6 +506,15 @@ def database_role(table,field,row=None):
     # Explicit display-message column in event-info databases, including
     # modern WolfTL exports. Do not infer a role from arbitrary value prose.
     table_norm=unicodedata.normalize('NFKC',table).strip()
+    # Explicitly named player-visible goal text, status messages and speech
+    # bubbles. Do not infer meaning from arbitrary strings or table indices.
+    if table_norm=='目標テキスト' and field in ('目標','期限'):return 'dialogue'
+    if table_norm=='探索ふきだし' and field in ('開始','ポジティブ','ネガティブ','取得'):return 'dialogue'
+    if table_norm=='状態設定':
+        if field=='状態名':return 'choice'
+        if field in ('発生時の文章[(人名)~]','発生時の文章[(人名)～]','回復時の文章[(人名)~]','回復時の文章[(人名)～]'):return 'dialogue'
+    if table_norm=='用語設定' and field in ('[セーブ]セーブ時メッセージ','[セーブ]ロード時メッセージ'):return 'dialogue'
+    if table_norm=='┗装備タイプ' and field=='装備タイプ名(剣・鎧など)':return 'choice'
     if field=='表示メッセージ' and re.fullmatch(r'[\w・]{0,40}Ev基本情報',table_norm,re.I):return 'dialogue'
     if re.fullmatch(r'特殊処理設定(?:\([^()]{1,16}\))?',table_norm) and re.fullmatch(r'選択肢[1-9][0-9]?',field):return 'choice'
     # Typed localization columns: English slot 2 is verified by the
@@ -558,6 +702,7 @@ class Resource:
         for offset,kind in tracked.items():
             self.field_inventory['verified_fields' if offset in chosen else 'unclassified_'+kind]+=1
         self.inventory_limited=self.slots.inventory_limited
+        self.bare_e_fields=sum(any(m.group()==r'\E' and m.end()<len(v) and v[m.end()].isalpha() for m in ESCAPE.finditer(v)) for _,_,_,v in self.slots)
         tracked.clear()
         self.audit=collections.Counter(':'.join(map(str,k)) for a,k in self.slots.audit_fields.items() if a not in chosen)
         self.references=collections.Counter()
@@ -580,12 +725,44 @@ class Resource:
             if left[a:p]!=right[b:i] or role!=kind:return False
             a,b=q,j
         return left[a:]==right[b:]
+    def structural_digest(self):
+        # All non-display bytes and slot role/order, independent of old MT.
+        h=hashlib.sha256(self.prefix);pos=0
+        for a,b,role,_ in self.slots:
+            block=self.body[pos:a];h.update(struct.pack('<I',len(block)));h.update(block)
+            h.update(role.encode('ascii')+b'\0');pos=b
+        h.update(self.body[pos:]);return h.hexdigest()
     def build(self,lookup):
         chunks=[];pos=0;changes=[];choices=0;self.fit_skipped=0;self.misses.clear();self.wrapped=0;self.fit_alternatives=0;self.picture_fit_recovered=0;self.encoding_normalized=0
         body=self.normalized_body();self.layout_applied=sum(self.body[p:p+len(v)]!=v for p,v in self.slots.layout.items())
+        # Resolve each display-variable domain atomically. Comparisons and
+        # assignments reuse the same exact translation; no collision, no
+        # missing value, no changed escape, no modified numeric operands.
+        group_values={};self.menu_groups_applied=0;self.menu_groups_pending=0
+        if self.slots.menu_groups:
+            by_offset={a:v for a,_,_,v in self.slots}
+            for gid,members in self.slots.menu_groups.items():
+                values={by_offset[a] for a in members};mapped={};valid=True
+                limit=max(16,max(map(width,values)))
+                for src in values:
+                    dst=lookup('choice',src)
+                    if not dst or dst==src:valid=False;break
+                    try:dst,_=display_encoding(dst,self.codec,self.ascii_compat)
+                    except UnicodeError:valid=False;break
+                    if (not visible_payload(dst) or ESCAPE.findall(src)!=ESCAPE.findall(dst) or width(dst)>limit
+                        or any(unicodedata.category(c)=='Cc' for c in ESCAPE.sub('',dst)) or len(dst.encode(self.codec))>4095):
+                        valid=False;break
+                    mapped[src]=dst
+                if valid and len(set(mapped.values()))==len(values):
+                    group_values.update({a:mapped[by_offset[a]] for a in members});self.menu_groups_applied+=1
+                else:self.menu_groups_pending+=1
         for start,end,role,src in self.slots:
             if src.strip() in LANGUAGE_IDS:continue
-            if role=='hud':
+            if start in self.slots.menu_members:
+                dst=group_values.get(start)
+                if not dst:self.misses['variable_choice_pending']+=1;continue
+
+            elif role=='hud':
                 terms={'Condition:':'Estado:','Affection:':'Afecto:','Interest:':'Interés:'}
                 dst=''.join(part if i%2 else re.sub(r'Condition:|Affection:|Interest:',lambda m:terms[m[0]],part) for i,part in enumerate(re.split('('+ESCAPE.pattern+')',src)))
             else:dst=lookup(translation_role(role,src),src)
@@ -661,6 +838,8 @@ class Resource:
         return out,len(changes),choices
 
 
+OPENING_E_STRUCTURES={'71ab70747311e0296f8f80c9e8b97c79448e129800806c1dec15b927fe86d1b2'}
+
 def opening_priority(docs):
     """Prioritize direct startup maps and only their explicit common-event calls."""
     title=re.compile(r'(?i)(?:title(?:map)?|start(?:map)?|opening|prologue|intro|op)(?:[_ -]?\d+)?')
@@ -691,4 +870,12 @@ def opening_priority(docs):
         for path,doc in maps[:8]:
             selected=[p for p,e,role,t in doc.slots if role in ('dialogue','choice')][:32]
             if selected:doc.slots.priority.update(selected);doc.opening_rank=0;marked+=1
+    # An audited menu binding is high priority; the original assignments
+    # and their comparisons are an atomic unit.
+    if common and common.slots.menu_members:common.slots.priority.update(common.slots.menu_members)
+    for path,doc in docs.items():
+        if isinstance(doc,Resource) and path.suffix.lower()=='.mps' and doc.bare_e_fields and doc.structural_digest() in OPENING_E_STRUCTURES:
+            selected=[p for p,_,role,_ in doc.slots if role in ('dialogue','choice')][:96]
+            doc.slots.priority.update(selected);doc.opening_rank=0
+            marked+=int(bool(selected))
     return marked

@@ -20,6 +20,7 @@ LABELS={
  'escape success chance':'Prob. de huida','go for delivery':'Ir a entrega','stop':'Parar','to destination':'A destino',
  'food:':'Comida:','lord points:':'Puntos:',
  '値':'Valor','info':'Info','renovate':'Renovar','go out':'Salir','view events':'Eventos','sleep':'Dormir',
+ 'physical':'Físico','talk':'Hablar','take a bath':'Bañarse','go to bed':'Dormir','energy':'Energía',
  'bulletin board':'Tablón','reservations':'Reservas','facilities':'Instalaciones','my room':'Mi cuarto','late night':'Madrugada',
 }
 # A standalone speaker line followed by quoted speech is not dialogue.
@@ -121,7 +122,7 @@ def sentence_plan(text,names=()):
 ENGLISH_MARKERS=frozenset(("the","you","your","you're","you've","they","their","this","that","these","those","with","without","don't","doesn't","didn't","would","could","should","have","has","had","there","were","what","when","where","which","from","because","will","won't","can't","cannot","not"))
 # Unambiguous English function words copied from an English source into
 # Spanish. Avoid words with valid Spanish readings (he, no, a, me, etc.).
-ENGLISH_ONLY=frozenset(("the","you","with","what","when","from","were","this","that","who","why","how","there","they","their","your","should","would","could","without","cannot","because","where","which","these","those","you've","you're","don't","doesn't","didn't","please"))
+ENGLISH_ONLY=frozenset(("the","you","with","what","when","from","were","this","that","who","why","how","there","they","their","your","should","would","could","without","cannot","because","where","which","these","those","now","about","through","exactly","anyway","yeah","well","here's","you've","you're","don't","doesn't","didn't","please"))
 def english_residual(source,target,names=()):
     # Revalidate even a cached result. An exact copied English function word
     # is meaningful, but a shared term, a name, or Spanish "he leído" is not.
@@ -351,7 +352,7 @@ class WolfBank(Bank):
         return list(dict.fromkeys(k for k in groups[0]+old if k[1].strip() not in LANGUAGE_IDS))
     def prior(self,role,text):
         if text.strip() in LANGUAGE_IDS:return text
-        if (role=='choice' or role=='dialogue' and text=='値') and text.casefold() in LABELS:
+        if (role=='choice' or role=='dialogue' and text.casefold() in ('値','energy')) and text.casefold() in LABELS:
             k=role,text
             if k not in self.known:
                 value=LABELS[text.casefold()]
