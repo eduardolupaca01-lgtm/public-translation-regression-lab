@@ -449,6 +449,7 @@ class Adapter:
                         variable_dialogue=resource_sha=='a8e06424af3238cf57a3e69b3ac09d2e1dedc449784fa5fea5373f61900b66f6'
                         doc=Resource(data,None,self.wolf_ascii,character_message,center_choices,variable_dialogue)
                     self.worker['variable_dialogues']=self.worker.get('variable_dialogues',0)+doc.counts['variable_dialogue']
+                    self.worker['notification_dialogues']=self.worker.get('notification_dialogues',0)+doc.counts['notification_dialogue']
                     self.worker['variable_choices']=self.worker.get('variable_choices',0)+doc.counts['variable_choice']
                     if doc.compressed:self.worker['compressed_maps']+=1
                     self.worker['database_files']=self.worker.get('database_files',0)+int(is_database)
@@ -505,6 +506,8 @@ class Adapter:
                 from wolf_text import status_panel_rows
                 status=status_panel_rows(text) if self.slug=='WOLF' and role=='picture' else None
                 if status:keys=list(dict.fromkeys(k for _,label,_,_ in status for k in self.bank.segments('choice',label)))
+                elif self.slug=='WOLF' and getattr(doc,'kind',None)=='event_csv':
+                    keys=self.bank.segments(translation_role(role,text),text,preserve_breaks=True)
                 else:keys=[] if role=='hud' else self.bank.segments(translation_role(role,text) if self.slug=='WOLF' else role,text)
                 if not keys:self.worker['filtered']+=1
                 if self.slug=='WOLF':slot_keys[start]=keys
@@ -621,6 +624,8 @@ class Adapter:
             'native_core_unparsed':self.worker.get('native_core_unparsed',0),
             'native_csv_unverified':self.worker.get('native_csv_state','absent')!='absent' and not self.worker.get('native_csv_runtime_verified',False),
             'native_csv_multiline':self.worker.get('native_csv_multiline',0),
+            'event_csv_unverified':self.worker.get('event_csv_state','absent')!='absent' and not self.worker.get('event_csv_runtime_verified',False),
+            'event_csv_layout':self.worker.get('unmodified_candidates',{}).get('event_csv_layout',0)+self.worker.get('lookup_reasons',{}).get('line_layout',0),
             'unresolved_keys':len(missing),
             'not_selected_files':self.worker.get('metadata_inventory',{}).get('not_selected_files',0),
             'unclassified_fields':self.worker['unclassified_text_fields'],
@@ -646,6 +651,8 @@ class Adapter:
                     field_inventory=dict(inventory),inventory_scope='parsed command string arguments and database row string fields; excludes metadata, catalogs, images, runtime-generated text and unparsed resources',
                     inventory_limited_resources=limited_resources,parsed_resource_gap=self.worker['parsed_resource_gap'],
                     skipped_resources=self.worker.get('skipped',0),skip_reasons=self.worker.get('skip_reasons',{}),native_core_files=self.worker.get('native_core_files',{}),native_core_validation=self.worker.get('native_core_validation','unverified'),native_csv_state=self.worker.get('native_csv_state','absent'),native_csv_runtime_verified=False,native_basic_mode=self.worker.get('native_basic_mode','default'),metadata_inventory=self.worker.get('metadata_inventory',{}),coverage_status=self.worker['coverage_status'],coverage_signals=pending_signals,disk_verified_resources=self.worker.get('disk_verified_resources',0))
+        report['event_csv']={k:self.worker.get('event_csv_'+k,False if k=='runtime_verified' else 'absent' if k=='state' else 0) for k in ('state','files','slots','applied','disk_verified','runtime_verified')}
+        report['notification_dialogues']=self.worker.get('notification_dialogues',0)
         try:atom(self.side/'wolf-coverage-v1.json',json.dumps(report,ensure_ascii=True,separators=(',',':')).encode())
         except (OSError,ValueError):self.worker['coverage_report']='unavailable'
 
@@ -695,7 +702,7 @@ class Adapter:
                 partial=0;incomplete=0;lookup_reasons=defaultdict(int)
                 def lookup(role,text):
                     nonlocal partial,incomplete
-                    result=self.bank.lookup(role,text)
+                    result=(self.bank.lookup(role,text,preserve_breaks=True) if self.slug=='WOLF' and getattr(doc,'kind',None)=='event_csv' else self.bank.lookup(role,text))
                     if result==text:lookup_reasons[getattr(self.bank,'last_lookup_reason','unclassified')]+=1
                     if (role,text) in getattr(self.bank,'partial_pairs',()):partial+=1
                     if (role,text) in getattr(self.bank,'incomplete_pairs',()):incomplete+=1
@@ -889,7 +896,7 @@ class Adapter:
             self.issued=set()
             if self.slug=='WOLF':
                 self.docs.clear();self.slots.clear();self.pending.clear();self.dirty.clear();self.wolf_audit_only.clear()
-                self.worker.update(files=0,skipped=0,indexed=0,messages=0,choices=0,filtered=0,compressed_maps=0,database_files=0,picture_texts=0,image_text_assets=0,variable_dialogues=0,variable_choices=0,external_catalog_files=0,external_catalog_slots=0,skip_reasons={})
+                self.worker.update(files=0,skipped=0,indexed=0,messages=0,choices=0,filtered=0,compressed_maps=0,database_files=0,picture_texts=0,image_text_assets=0,variable_dialogues=0,notification_dialogues=0,variable_choices=0,external_catalog_files=0,external_catalog_slots=0,skip_reasons={})
             self.index()
             if self.slug=='WOLF' and not warm:
                 # The warm bank is closed before the game starts. Retain

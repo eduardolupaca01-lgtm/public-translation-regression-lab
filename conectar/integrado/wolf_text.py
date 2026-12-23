@@ -277,6 +277,16 @@ def commands(r,counts,encoding,extra=False,review=None):
             role='choice';selected=fields[2:4];counts['variable_choice']+=2
         elif getattr(review,'display_call_profile',False) and op==300 and len(args)==4 and args[:2]==[0,4113] and len(fields)==2 and route==0 and hashlib.sha256(fields[0][2]).hexdigest()==DISPLAY_CALL_NAME:
             role='dialogue';selected=fields[1:];counts['variable_dialogue']+=1
+        elif (getattr(review,'display_call_profile',False) and op==210 and route==0
+              and len(fields)==2 and not fields[0][2] and fields[1][2]
+              and ((len(args)==4 and args[:2]==[500510,4113])
+                   or (len(args)==3 and args[:2]==[500220,4112]))):
+            # Both exact English cores: notice/log calls carry literal text
+            # in operand 1. Events 510/220 forward that string via event 519
+            # into temporary table 24; event 518 draws it as a text picture.
+            # Numeric parameters, empty identifier, speaker calls (529),
+            # and alternative call signatures are never rewritten.
+            role='dialogue';selected=fields[1:];counts['variable_dialogue']+=1;counts['notification_dialogue']+=1
         elif op==122 and getattr(review,'character_message',False) and getattr(review,'event',-1)==250 and line in (3,7) and args==[1600005,0,0] and len(fields)==1:
             role='hud'
         elif op==122 and getattr(review,'character_message',False) and getattr(review,'event',-1)==245 and line==36 and args==[1600005,0,0] and len(fields)==1:

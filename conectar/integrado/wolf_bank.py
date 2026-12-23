@@ -365,7 +365,7 @@ class WolfBank(Bank):
         return self.plan_keys(role,self.plans(role,text)[0],self.dialogue_context(role,text))
     def needs_translation(self,role,text):
         return any(active and not self.protected(key) and re.search(r'[A-Za-zぁ-ヿ一-鿿]',key) for active,key in parts(text,self.names))
-    def segments(self,role,text):
+    def segments(self,role,text,*,preserve_breaks=False):
         self.last_primary_keys=()
         if not 1<=len(text)<=1200 or text.strip() in LANGUAGE_IDS:return []
         contextual=self.dialogue_context(role,text)
@@ -376,7 +376,7 @@ class WolfBank(Bank):
             # Index every viable plan; a complete cached plan can skip the
             # alternatives only when the exact same assembly validates.
             for group in groups:
-                if group and all(self.prior(*k) for k in group) and self.lookup(role,text)!=text:
+                if group and all(self.prior(*k) for k in group) and self.lookup(role,text,preserve_breaks=preserve_breaks)!=text:
                     self.last_primary_keys=tuple(group)
                     return group
             return list(dict.fromkeys(k for group in groups for k in group))
@@ -419,11 +419,16 @@ class WolfBank(Bank):
                 self.stats['legacy_memory_imported']=self.stats.get('legacy_memory_imported',0)+1
                 return legacy
         return value
-    def lookup(self,role,text):
+    def lookup(self,role,text,*,preserve_breaks=False):
         item=(role,text);self.partial_pairs.discard(item);self.incomplete_pairs.discard(item);self.last_lookup_reason="protected"
         if text.strip() in LANGUAGE_IDS:return text
         actor=speaker(text);found=False;reasons=set()
         def valid(value):
+            # Imported CSV records must retain their exact physical line
+            # separators. Try another indexed assembly if the contextual
+            # translation collapsed a line. Native dialogue can still reflow.
+            if preserve_breaks and value and BREAKS.findall(value)!=BREAKS.findall(text):
+                reasons.add('line_layout');return False
             if not (value and value!=text and ESCAPE.findall(value)==ESCAPE.findall(text) and
                     (not actor or value.startswith(actor)) and
                     (not visible_payload(text[len(actor):]) or visible_payload(value[len(actor):])) and
@@ -454,10 +459,10 @@ class WolfBank(Bank):
                 if value!=text:reasons.add("assembly")
         if role=='dialogue':
             if found:self.incomplete_pairs.add(item)
-            self.last_lookup_reason=next((v for v in ("mixed_language","rejected","pending","ambiguous","filtered","assembly") if v in reasons),"protected")
+            self.last_lookup_reason=next((v for v in ("mixed_language","rejected","pending","ambiguous","filtered","line_layout","assembly") if v in reasons),"protected")
             return text
         old=Bank.lookup(self,role,text)
         if valid(old):self.last_lookup_reason="applied";return old
-        self.last_lookup_reason=next((v for v in ("mixed_language","rejected","pending","ambiguous","filtered","assembly") if v in reasons),"protected")
+        self.last_lookup_reason=next((v for v in ("mixed_language","rejected","pending","ambiguous","filtered","line_layout","assembly") if v in reasons),"protected")
         return text
 

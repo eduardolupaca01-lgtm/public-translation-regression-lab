@@ -71,6 +71,7 @@ class Session:
             f"Antes de abrir {w.get('prelaunch_applied',0)} · Ajuste {l.get('skipped_fit',0)}" if self.slug=='WOLF' else '',
             f"BD {w.get('database_files',0)} · Imágenes de texto {w.get('picture_texts',0)}" if self.slug=='WOLF' else '',
             f"Mensajes por variable {w.get('variable_dialogues',0)}" if w.get('variable_dialogues') else '',
+            f"Avisos indirectos {w.get('notification_dialogues',0)}" if w.get('notification_dialogues') else '',
             f"Opciones por BD {w.get('variable_choices',0)}" if w.get('variable_choices') else '',
             "Paquete · "+w.get('archive_phase','') if w.get('archive_phase') else '',
             f"Idioma preparado: {w['native_basic_folder']}" if self.slug=='WOLF' and w.get('native_basic_folder') else '',
