@@ -133,11 +133,7 @@ jobs:
               if($n -gt 0 -and $n -lt 50000) {
                 for($j=0;$j -lt $n;$j++) {
                   $item=[WolfLab]::ListText($list,$j)
-                  if($item -match '^\s*\d+\s*[:\uFF1A]\s*
-          } finally {
-            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
-          }
-) { $blank += $j }
+                  if($item -match '^\s*\d+\s*[:\uFF1A]\s*$') { $blank += $j }
                 }
                 Write-Output ("WOLF_LAB_BLANK {0}|{1}" -f $id,($blank | Select-Object -First 20))
                 if($n -gt 100 -and $blank.Count -gt 0) {
