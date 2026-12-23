@@ -33,7 +33,7 @@ class SessionActive(Exception):
 
 def startup_mode(config,pending,variable_dialogues,opening_pending=0,static_pending=0):
     """Default: apply cached resources, then translate asynchronously."""
-    if config=='evtext':return 'evtext'
+    if config in ('evtext','event-page'):return config
     if config=='30s':return 'opening'
     if config=='full':return 'full'
     if config=='auto' and pending and ((pending<=250 and static_pending>0) or (pending>=200 and static_pending>=max(120,pending*.6))):return 'static'
@@ -46,7 +46,7 @@ def preparation_budget(mode,startup,warm=False,wolf=True):
     if not wolf:return 30.0 if startup else 3.0
     if startup and mode=='full':return float('inf')
     if startup and mode=='cached':return 0.0
-    if startup and mode=='evtext':return 20.0
+    if startup and mode in ('evtext','event-page'):return 20.0
     if startup or warm:return 15.0
     return 3.0
 
@@ -181,3 +181,41 @@ def verify_native_basic(home, folder, private=None):
             if not doc.same_structure(doc.reopen(current)):
                 raise ValueError("WOLF_BASIC_COPIA_DISTINTA")
     return basic
+
+
+def locale_observation(root,active,worker):
+    """Observe only the private configuration; never force a language."""
+    try:next_folder=native_basic_folder(root)
+    except (OSError,ValueError):
+        worker['native_locale_read']='retry'
+        return False
+    changed=next_folder!=active
+    worker.update(native_basic_folder=active,native_locale_next_boot=next_folder,
+                  native_locale_changed=changed,native_locale_read='ok',
+                  native_locale_restart_required=changed)
+    if changed:worker['presentation_verified']=False
+    return changed
+
+
+def event_page_queue(primary,groups,opening,repair,labels,ordered):
+    """Prioritize complete primary assemblies, then alternatives. Each
+    group's first pages advance before a very large event monopolizes OPUS.
+    Input and output are translation keys, not resource bytes."""
+    from collections import deque
+    primary=set(primary)
+    result={}
+    def add(keys):
+        for key in keys:
+            if key in primary:result.setdefault(key,None)
+    add(opening)
+    add(list(repair)[:128])
+    add(list(labels)[:128])
+    queues=deque(deque(dict.fromkeys(keys)) for keys in groups if keys)
+    while queues:
+        q=queues.popleft()
+        for _ in range(min(12,len(q))):
+            add((q.popleft(),))
+        if q:queues.append(q)
+    add(ordered)
+    result.update((key,None) for key in ordered if key not in result)
+    return list(result)

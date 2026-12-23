@@ -236,6 +236,59 @@ def packed_locale_c3_ca_tests(d):
     except ValueError:pass
     print('WOLF_C3_CA_NATIVE_SPLIT_EN_READBACK_AND_LOCALE_ISOLATION_OK',flush=True)
 
+def active_locale_page_queue_tests(d):
+    from wolf_launch import native_basic_folder,locale_observation,event_page_queue,preparation_budget
+    root=Path(d)/'active-locale';root.mkdir();data=root/'Data';data.mkdir()
+    side=root/'side';side.mkdir();private=side/'game';private.mkdir()
+    game=root/'GamePro.exe';game.write_bytes(b'neutral')
+    (root/'Game.ini').write_bytes(b'[DEFAULT]\n')
+    folder='R18_BasicData_EN'
+    cfg=('[DEFAULT]\nNextBoot_BasicFolder='+folder+'\n').encode()
+    (private/'Game.ini').write_bytes(cfg)
+    for name in ('BasicData','BasicData_EN',folder,'MapData','BasicData_SC'):
+        (data/(name+'.wolf')).write_bytes(b'DX\x08\0'+name.encode())
+    reader=side/'reader.exe';reader.write_bytes(b'neutral')
+    worker={};raw,project=database()
+    def provider(exe,stage,source):
+        assert native_basic_folder(stage)==folder
+        # Representative provider output: exact input archives left intact.
+        base=stage/'Data'/folder;base.mkdir()
+        for name in ('CommonEvent.dat','Game.dat','TileSetData.dat'):
+            (base/name).write_bytes(common(202) if name.startswith('Common') else b'neutral')
+        for name in ('DataBase','CDataBase','SysDatabase'):
+            (base/(name+'.dat')).write_bytes(raw)
+            (base/(name+'.project')).write_bytes(project)
+        maps=stage/'Data'/'MapData';maps.mkdir()
+        (maps/'Map001.mps').write_bytes(bytes(10)+b'WOLFM\0'+u(0)+u(100)+bytes([101])+st(b'Neutral')+u(0)+u(1)+u(1)+u(0)+b'\xa0')
+        assert (stage/'Data'/(folder+'.wolf')).is_file()
+        return 0
+    export=obtain(root,side,game,reader,worker,provider,basic_folder=folder,config_root=private)
+    assert worker['archive_config_source']=='private' and worker['archive_valid_resources']==5
+    assert obtain(root,side,game,reader,worker,provider,basic_folder=folder,config_root=private)==export
+    shutil.copytree(data,private/'Data')
+    bad=export/'Data'/(folder+'.wolf');before=bad.read_bytes()
+    bad.write_bytes(b'wrong file')
+    try:apply_export(root,private,export,folder);raise AssertionError('wrong pack accepted')
+    except ValueError:pass
+    assert (private/'Data'/(folder+'.wolf')).read_bytes()==before
+    bad.write_bytes(before)
+    apply_export(root,private,export,folder)
+    assert not (private/'Data'/(folder+'.wolf')).exists()
+    assert not (private/'Data/MapData.wolf').exists()
+    assert (private/'Data/BasicData.wolf').read_bytes()==(data/'BasicData.wolf').read_bytes()
+    assert (private/'Data/BasicData_SC.wolf').read_bytes()==(data/'BasicData_SC.wolf').read_bytes()
+    assert (private/'Game.ini').read_bytes()==cfg
+    assert locale_observation(private,'BasicData',worker) and worker['native_locale_next_boot']==folder
+    assert not locale_observation(private,folder,worker)
+    opening=('dialogue','Opening page');menu=('choice','Status')
+    groups=[[('dialogue','Map %d'%i) for i in range(100)], [('dialogue','Event %d'%i) for i in range(100)]]
+    alt=('dialogue','Alternate fragment');primary={opening,menu,*groups[0],*groups[1]}
+    order=event_page_queue(primary,groups,[opening,alt],[],[menu],dict.fromkeys([alt,opening,menu,*groups[0],*groups[1]]))
+    assert order[:2]==[opening,menu] and order[14]==groups[1][0] and order[-1]==alt
+    assert len(order)==len(primary)+1 and startup_mode('event-page',5000,0)=='event-page'
+    assert preparation_budget('event-page',True,True)==20
+    print('WOLF_ACTIVE_PRIVATE_LOCALE_EXACT_INPUTS_PAGE_QUEUE_OK',flush=True)
+
 def real_provider_smoke(d):
     provider=Path(__file__).with_name('UberWolfCli.exe').resolve()
     if os.name!='nt' or not provider.is_file():return
@@ -826,7 +879,7 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);packed_locale_c3_ca_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);translation_list_tests(d);translatorpp_tests(d);bound_native_database_tests(d);display_numeric_page_tests(d);native_basic_locale_tests(d);native_basic_scoped_export_tests(d);native_csv_contract_tests(d);evtext_family_tests(d);evtext_page_priority_tests(d);evtext_auto_priority_tests(d);native_bare_e_menu_tests(d);native_startup_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
+        packed_tests(d);packed_locale_c3_ca_tests(d);active_locale_page_queue_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);translation_list_tests(d);translatorpp_tests(d);bound_native_database_tests(d);display_numeric_page_tests(d);native_basic_locale_tests(d);native_basic_scoped_export_tests(d);native_csv_contract_tests(d);evtext_family_tests(d);evtext_page_priority_tests(d);evtext_auto_priority_tests(d);native_bare_e_menu_tests(d);native_startup_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
     print('WOLF432_DETECTION_BUDGET_STORAGE_COVERAGE_OK')
 def regression434(d):
     from wolf_bank import english_residual

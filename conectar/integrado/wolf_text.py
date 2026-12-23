@@ -862,7 +862,7 @@ OPENING_E_STRUCTURES={'71ab70747311e0296f8f80c9e8b97c79448e129800806c1dec15b927f
 # Only hashes/indices are stored here, not the text or assets of any game.
 OPENING_COMMON_RANGES={
     'e2e3555287bfe9f27eda39997e9f2bd577df5eea132d159febfd080387b23c30':{101:48,198:37},
-    '924f2ea8be7faafe5b096e68d6cbc2e6a0ae977ae54d74b0548d817bae3bd173':{267:2,431:24},
+    '924f2ea8be7faafe5b096e68d6cbc2e6a0ae977ae54d74b0548d817bae3bd173':{267:2,431:24,464:8},
 }
 OPENING_MAP_RANGES={
     'ed36afca7093fcb15c10e12f6a4f1771b547fa12118be00a82aeca074e4cec6e':(0,61),

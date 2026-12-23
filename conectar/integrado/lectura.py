@@ -72,7 +72,10 @@ class Session:
             f"BD {w.get('database_files',0)} · Imágenes de texto {w.get('picture_texts',0)}" if self.slug=='WOLF' else '',
             f"Mensajes por variable {w.get('variable_dialogues',0)}" if w.get('variable_dialogues') else '',
             f"Opciones por BD {w.get('variable_choices',0)}" if w.get('variable_choices') else '',
-            "Paquete · "+w.get('archive_phase','') if w.get('archive_phase') else '', 
+            "Paquete · "+w.get('archive_phase','') if w.get('archive_phase') else '',
+            f"Idioma preparado: {w['native_basic_folder']}" if self.slug=='WOLF' and w.get('native_basic_folder') else '',
+            f"Idioma cambió: {w.get('native_locale_next_boot','')} · Reabrir IA" if self.slug=='WOLF' and w.get('native_locale_restart_required') else '',
+            f"Bloques {w.get('page_primary_pending',0)} · Alternativas {w.get('page_alternate_pending',0)}" if self.slug=='WOLF' and w.get('page_queue_enabled') else '', 
             f"Reflujo {w.get('dialogue_wrapped',0)} · Bloques incompletos {w.get('dialogue_incomplete',0)}" if self.slug=='WOLF' else '',
             f"Rutas multimedia {w.get('legacy_asset_aliases',0)} · No resueltas {w.get('legacy_asset_unresolved',0)}" if self.slug=='WOLF' and (w.get('legacy_asset_aliases') or w.get('legacy_asset_unresolved')) else '',
             f"Catálogos {w.get('external_catalog_files',0)} · Textos {w.get('external_catalog_slots',0)}" if w.get('external_catalog_files') else '',
@@ -168,10 +171,14 @@ class Session:
         if self.slug!='WOLF' or background_needed(self.worker):
             task=threading.Thread(target=ad.work,daemon=True);task.start()
         elif self.worker['state']!='unsupported' and self.worker['state']!='error':self.worker['state']='resources'
-        refresh=0;l=self.live;config_restored=False;child_deadline=time.monotonic()+90;wolf_probe_started=False
+        refresh=0;l=self.live;config_restored=False;child_deadline=time.monotonic()+90;wolf_probe_started=False;wolf_locale_next=0;wolf_locale_grace=0
         try:
             while True:
                 win32gui.PumpWaitingMessages()
+                if self.slug=='WOLF' and ad.procgame!=game and time.monotonic()>=wolf_locale_next:
+                    from wolf_launch import locale_observation
+                    locale_observation(ad.copy,ad.wolf_basic_folder,self.worker)
+                    wolf_locale_next=time.monotonic()+2
                 if time.monotonic()>=refresh:
                     refresh=time.monotonic()+.12
                     for q in list(vivos):
@@ -213,6 +220,21 @@ class Session:
                         ad.activation.restore_config();config_restored=True
                         self.worker['activation']='config_restaurada'
                     if not vivos:
+                        if self.slug=='WOLF' and ad.procgame!=game:
+                            from wolf_launch import locale_observation
+                            if locale_observation(ad.copy,ad.wolf_basic_folder,self.worker):
+                                # A native language change can restart the exact
+                                # private executable. Don't finalize loaded files
+                                # while the replacement process is starting.
+                                if not wolf_locale_grace:wolf_locale_grace=time.monotonic()+2
+                                for child in psutil.process_iter(['name']):
+                                    if (child.info['name'] or '').casefold()!=game.name.casefold():continue
+                                    try:
+                                        if Path(child.exe()).resolve()==ad.procgame.resolve() and child.create_time()>=self.common['started_unix']-1:
+                                            vivos.add(child);activos.add(child.pid);break
+                                    except (OSError,psutil.Error):pass
+                                if vivos or time.monotonic()<wolf_locale_grace:
+                                    self.persist();time.sleep(.1);continue
                         if ((ad.activation and not self.session.get('player_ready')) or (ad.java_profile and not self.session.get('java_ready'))) and time.monotonic()<child_deadline:
                             self.persist();time.sleep(.1);continue
                         self.game_exited.set();break
@@ -239,7 +261,17 @@ class Session:
         finally:
             keys.read(None);self.done.set();panel.hide()
             if task is not None:
-                task.join(12 if self.slug=='WOLF' and self.game_exited.is_set() else 5)
+                if self.slug=='WOLF' and self.game_exited.is_set():
+                    # Keep the session lock while verified static resources
+                    # and the local memory checkpoint finish. Never launch a
+                    # second process into a copy that is still being written.
+                    self.worker['postexit_state']='finalizing'
+                    self.persist(True)
+                    while task.is_alive():
+                        task.join(1)
+                        if task.is_alive():self.persist()
+                    self.worker['postexit_state']='pending' if self.worker.get('deferred_static_files') else 'finished'
+                else:task.join(5)
                 if task.is_alive():self.game_exited.clear()
             l['panel_visible']=False;l['badge_visible']=False
             self.session.update(state='exited',exit_code=str(p.poll()))
@@ -330,5 +362,6 @@ if __name__=='__main__':
     try:result=main(sys.argv[1:])
     except Exception:result=1
     sys.exit(result)
+
 
 

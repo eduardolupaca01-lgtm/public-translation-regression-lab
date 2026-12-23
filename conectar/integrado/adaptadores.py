@@ -153,6 +153,7 @@ class Adapter:
                     if not packed_english_locale(self.home,self.wolf_basic_folder):
                         if archives(self.home) or alternate_dx8(self.home):raise ValueError('WOLF_BASIC_PAQUETE_NO_VERIFICADO')
                         verify_native_basic(self.home,self.wolf_basic_folder,private=launch_root if launch_root!=self.home else None)
+                self.worker['native_basic_folder']=self.wolf_basic_folder
                 self.worker['native_basic_mode']='default' if self.wolf_basic_folder=='BasicData' else 'game_selected_packed_en' if packed_english_locale(self.home,self.wolf_basic_folder) else 'game_selected_loose'
             except (ValueError,OSError,IndexError,RecursionError) as exc:
                 reason=str(exc) if isinstance(exc,ValueError) and str(exc).startswith('WOLF_BASIC_') else 'WOLF_BASIC_ESTRUCTURA'
@@ -175,11 +176,16 @@ class Adapter:
                     return
             self.wolf_content_id=content_identity(self.home,self.sha,self.wolf_basic_folder)
             self.worker['content_sha']=self.wolf_content_id[:12]
+            self.wolf_related_content=()
+            if packed_english_locale(self.home,self.wolf_basic_folder):
+                self.wolf_related_content=(content_identity(self.home,self.sha),)
+            elif self.wolf_basic_folder=='BasicData':
+                self.wolf_related_content=tuple(content_identity(self.home,self.sha,folder) for folder in ('BasicData_EN','R18_BasicData_EN') if packed_english_locale(self.home,folder))
             if archives(self.home,self.wolf_basic_folder):
                 try:
                     self.worker.update(state='archive_import',reason='')
                     self.s.persist(True)
-                    self.wolf_source=obtain(self.home,self.side,self.game,Path(__file__).with_name('UberWolfCli.exe'),self.worker,basic_folder=self.wolf_basic_folder)
+                    self.wolf_source=obtain(self.home,self.side,self.game,Path(__file__).with_name('UberWolfCli.exe'),self.worker,basic_folder=self.wolf_basic_folder,config_root=launch_root)
                     clone(self.home,self.copy,self.game.name,self.sha)
                     from wolf_storage import restore_assets
                     try:self.worker["storage_restored_bytes"]=restore_assets(self.home,self.copy)
@@ -425,6 +431,11 @@ class Adapter:
         # Un primer bloque de cada mapa antes de completar los guiones largos.
         heads={};labels={};openers={};opening_all={};completions={};static_keys={};scene_heads={}
         if not self.wolf_running:self.wolf_probe_pairs=[]
+        # Native large-event games need complete dialogue assemblies rather
+        # than all alternate fragmentations mixed into the opening queue.
+        page_mode=(self.slug=='WOLF' and any(p.name.casefold()=='commonevent.dat' and len(d.slots)>=2000 for p,d in self.docs.items())
+                   and not any(isinstance(d,ExternalCatalog) for d in self.docs.values()))
+        page_primary=set();page_groups={}
         for target,doc in sorted(self.docs.items(),key=lambda item: 0 if self.slug=='WOLF' and getattr(item[1],'opening_rank',1)==0 else 1):
             first=0;scene_first=0;slot_keys={}
             static=self.slug=='WOLF' and (not isinstance(doc,ExternalCatalog) or getattr(doc,'native_static',False)) and target.suffix.lower()!='.mps'
@@ -432,8 +443,14 @@ class Adapter:
                 keys=[] if role=='hud' else self.bank.segments(translation_role(role,text) if self.slug=='WOLF' else role,text)
                 if not keys:self.worker['filtered']+=1
                 if self.slug=='WOLF':slot_keys[start]=keys
+                primary=keys
+                if page_mode and keys:
+                    primary=[k for k in getattr(self.bank,'last_primary_keys',()) if k in keys] or keys
+                    page_primary.update(primary)
+                    group=(target,getattr(doc.slots,'events',{}).get(start,-1))
+                    page_groups.setdefault(group,{}).update((k,None) for k in primary)
                 if self.slug=='WOLF' and role=='dialogue' and any(self.bank.prior(*k) for k in keys):
-                    for k in keys:
+                    for k in primary:
                         if not self.bank.prior(*k):completions.setdefault(k,None)
                 for k in keys:
                     if self.slug=='WOLF':
@@ -462,11 +479,20 @@ class Adapter:
                             if not self.bank.prior(*k):completions.setdefault(k,None)
             if not isinstance(doc,Visible):self.dirty.add(target)
         self.worker['indexed']=len(self.bank.known)
-        self.pending.extend(dict.fromkeys((*openers,*list(completions)[:128],*scene_heads,*heads,*static_keys,*labels,*completions,*ordered)))
+        if page_mode:
+            from wolf_launch import event_page_queue
+            primary_pending=page_primary.intersection(ordered)
+            self.pending.extend(event_page_queue(primary_pending,page_groups.values(),openers,completions,labels,ordered))
+            self.worker.update(page_queue_enabled=True,page_primary_pending=len(primary_pending),page_alternate_pending=len(ordered)-len(primary_pending),page_priority_groups=len(page_groups))
+            self.wolf_page_primary=page_primary
+            if self.wolf_policy=='auto':self.wolf_policy='event-page'
+        else:
+            self.pending.extend(dict.fromkeys((*openers,*list(completions)[:128],*scene_heads,*heads,*static_keys,*labels,*completions,*ordered)))
+            if self.slug=='WOLF':self.worker['page_queue_enabled']=False;self.wolf_page_primary=set()
         if self.slug=='WOLF':
             self.wolf_opening=opening_all
             self.wolf_repair=list(completions);self.wolf_static_keys=list(static_keys);self.wolf_keys=all_keys;self.wolf_all_static=all_static
-            self.wolf_start_priority=dict.fromkeys((*opening_all,*list(completions)[:128],*list(scene_heads)[:96],*list(heads)[:48]))
+            self.wolf_start_priority=dict.fromkeys(k for k in (*opening_all,*list(completions)[:128],*list(scene_heads)[:96],*list(heads)[:48]) if not page_mode or k in page_primary)
             self.worker.update(opening_keys=len(opening_all),opening_pending=len(openers),repair_pending=len(completions),static_pending=len(static_keys),startup_pending=sum(not self.bank.prior(*k) for k in self.wolf_start_priority))
         self.flush()
         if self.slug=='WOLF':self.coverage(True)
@@ -483,7 +509,13 @@ class Adapter:
         rejected_now=len(missing&rejected)
         self.worker.update(candidate_keys=len(self.wolf_keys),resolved_keys=len(self.wolf_keys)-len(missing),
                            unresolved_keys=len(missing),rejected_keys=rejected_now,
-                           static_pending=len(self.wolf_all_static & missing))
+                           static_pending=len(self.wolf_all_static & missing),
+                           opening_pending=sum(k in missing for k in getattr(self,'wolf_opening',())),
+                           startup_pending=sum(k in missing for k in getattr(self,'wolf_start_priority',())),
+                           repair_pending=sum(k in missing for k in getattr(self,'wolf_repair',())))
+        if self.worker.get('page_queue_enabled'):
+            self.worker.update(page_primary_pending=len(missing&self.wolf_page_primary),
+                               page_alternate_pending=len(missing-self.wolf_page_primary))
         if not force:return
         audit=Counter();refs=Counter();inventory=Counter();resources=[]
         for target,doc in self.docs.items():
@@ -761,7 +793,7 @@ class Adapter:
     def work(self,warm=False,startup=False):
         try:
             if self.worker['state']=='unsupported':return
-            self.bank=WolfBank(self.side/'engine',self.side,self.sha,self.s.opus,self.wolf_content_id) if self.slug=='WOLF' else (BakinBank if self.slug=='Bakin' else JavaBank if self.java_profile else Bank)(self.side/'engine',self.side,self.sha,self.s.opus)
+            self.bank=WolfBank(self.side/'engine',self.side,self.sha,self.s.opus,self.wolf_content_id,getattr(self,'wolf_related_content',())) if self.slug=='WOLF' else (BakinBank if self.slug=='Bakin' else JavaBank if self.java_profile else Bank)(self.side/'engine',self.side,self.sha,self.s.opus)
             if self.java_profile:self.bank.names.update(self.java_names)
             if self.dictionary:
                 if not warm:
@@ -846,6 +878,7 @@ class Adapter:
                             if not self.bank.prior(*item) and item not in self.bank.rejected:batch.append(item)
                     while self.pending and len(batch)<(1 if self.java_profile and self.live['connected'] else 2 if self.java_profile and not warm else 6):
                         item=self.pending.popleft()
+                        if self.slug=='WOLF' and (self.bank.prior(*item) or item in self.bank.rejected):continue
                         if self.java_profile:
                             self.java_queued.discard(item)
                             if self.bank.prior(*item) or item in self.bank.rejected:continue

@@ -7,13 +7,13 @@ from calidad_ja import JP,reflow_context,context_parts,join_visible,quality_reas
 LABELS={
  'start':'Jugar','continue':'Seguir','game end':'Salir','quit game':'Salir',
  'new game':'Nuevo','load game':'Cargar','save game':'Guardar','item':'Objetos',
- 'equip':'Equipo','save':'Guardar','load':'Cargar','system':'Sistema',
+ 'skills':'Habilidades','job change':'Cambiar clase','fast travel':'Viaje rápido','equip':'Equipo','save':'Guardar','load':'Cargar','system':'Sistema',
  'tutorial':'Tutorial','yes':'Sí','no':'No','title screen':'Título',
  'change settings':'Ajustes','settings':'Ajustes','options':'Opciones',
  'option':'Opción','quit':'Salir','exit':'Salir','back':'Volver','go back':'Volver',
  'confirm':'Aceptar','cancel':'Cancelar','delete':'Borrar','keyboard input':'Teclado',
  'lower':'minús.','upper':'MAYÚS.','case':'Letra','critical':'Crítico',
- 'condition:':'Estado:','affection:':'Afecto:','interest:':'Interés:',
+ 'townsfolk opinion':'Opinión local','condition:':'Estado:','affection:':'Afecto:','interest:':'Interés:',
  'day':'Día','next':'Sig.','wary':'Cauta','change name':'Cambiar nombre',
  'sun':'Dom','mon':'Lun','tue':'Mar','wed':'Mié','thu':'Jue','fri':'Vie','sat':'Sáb',
  'you have nothing.':'No tienes nada.','no label':'Sin etiqueta',
@@ -177,11 +177,16 @@ def display_reflow(src,key,dst):
     return result
 
 class WolfBank(Bank):
-    def __init__(self,root,side,sha,stats,content_id=None):
+    def __init__(self,root,side,sha,stats,content_id=None,related_content=()):
         super().__init__(root,side,content_id or sha,stats)
         from wolf_memory import local_vault,legacy_rows
         self.vault=local_vault(content_id or sha,self.db,stats)
         self.legacy=legacy_rows(side,sha) if content_id and content_id!=sha else {}
+        # Same executable, separately verified locale identities. Reuse only
+        # exact requested source/role hashes; prior() revalidates the value.
+        for identity in related_content:
+            if identity not in (sha,content_id):
+                for key,value in legacy_rows(side,identity).items():self.legacy.setdefault(key,value)
         self.partial_pairs=set();self.incomplete_pairs=set();self.last_lookup_reason="";self.fit_requests={};self.fit_tried=set()
         self.db.execute("CREATE TABLE IF NOT EXISTS wolf_fit(k TEXT,dst TEXT,PRIMARY KEY(k,dst))")
         self.db.execute("CREATE TABLE IF NOT EXISTS wolf_fit_attempt(k TEXT,n INTEGER,PRIMARY KEY(k,n))")
@@ -338,18 +343,24 @@ class WolfBank(Bank):
     def needs_translation(self,role,text):
         return any(active and not self.protected(key) and re.search(r'[A-Za-zぁ-ヿ一-鿿]',key) for active,key in parts(text,self.names))
     def segments(self,role,text):
+        self.last_primary_keys=()
         if not 1<=len(text)<=1200 or text.strip() in LANGUAGE_IDS:return []
         contextual=self.dialogue_context(role,text)
         plans=self.plans(role,text)
         groups=[self.plan_keys(role,plan,contextual) for plan in plans]
+        self.last_primary_keys=tuple(groups[0])
         if role=='dialogue':
             # Index every viable plan; a complete cached plan can skip the
             # alternatives only when the exact same assembly validates.
             for group in groups:
-                if group and all(self.prior(*k) for k in group) and self.lookup(role,text)!=text:return group
+                if group and all(self.prior(*k) for k in group) and self.lookup(role,text)!=text:
+                    self.last_primary_keys=tuple(group)
+                    return group
             return list(dict.fromkeys(k for group in groups for k in group))
         old=Bank.segments(self,role,text)
-        return list(dict.fromkeys(k for k in groups[0]+old if k[1].strip() not in LANGUAGE_IDS))
+        keys=list(dict.fromkeys(k for k in groups[0]+old if k[1].strip() not in LANGUAGE_IDS))
+        self.last_primary_keys=tuple(keys)
+        return keys
     def prior(self,role,text):
         if text.strip() in LANGUAGE_IDS:return text
         if (role=='choice' or role=='dialogue' and text.casefold() in ('値','energy')) and text.casefold() in LABELS:
@@ -426,3 +437,4 @@ class WolfBank(Bank):
         if valid(old):self.last_lookup_reason="applied";return old
         self.last_lookup_reason=next((v for v in ("mixed_language","rejected","pending","ambiguous","filtered","assembly") if v in reasons),"protected")
         return text
+

@@ -99,7 +99,7 @@ def resource_kind(p,raw):
         return {'kind':'database' if raw[7:10]==b'FM\0' else 'common','marker':raw[10] if len(raw)>10 else None,'unicode':raw[6:7]==b'U'}
     return {'kind':'unrecognized_header'}
 
-def verify(data,worker=None,basic_folder='BasicData'):
+def verify(data,worker=None,basic_folder='BasicData',input_packs=None):
     files=walk(data)
     basic=data/basic_folder
     if basic_folder!='BasicData':
@@ -107,7 +107,14 @@ def verify(data,worker=None,basic_folder='BasicData'):
         # default folder or a partial export that masks a missing archive.
         if not all(ordinary(basic/n) and (basic/n).is_file() and (basic/n).stat().st_size>0 for n in ('Game.dat','TileSetData.dat','CommonEvent.dat','DataBase.dat','CDataBase.dat','SysDatabase.dat')):
             raise ValueError('ARCHIVO_LOCALE_INCOMPLETO')
-        if any(p.relative_to(data).parts[0] not in (basic_folder,'MapData') for p in files):raise ValueError('ARCHIVO_LOCALE_DISTINTO')
+        # A provider can leave the split input archives beside its output.
+        # Admit only the exact names AND bytes of the known inputs; never
+        # accept an extra locale, a replacement archive, or a guessed alias.
+        for p in files:
+            rel=p.relative_to(data)
+            if rel.parts[0] in (basic_folder,'MapData'):continue
+            if len(rel.parts)!=1 or not input_packs or input_packs.get(rel.name)!=sha(p):
+                raise ValueError('ARCHIVO_LOCALE_DISTINTO')
     common=basic/'CommonEvent.dat';maps=sorted((data/'MapData').glob('*.mps'))
     if not common.is_file() or not maps:raise ValueError('ARCHIVO_SIN_MAPAS_EVENTOS')
     sources=[common,*maps]
@@ -174,20 +181,25 @@ def provider_run(provider,stage,game):
                      timeout=45 if game.name in ('AddLanguage.wolf','Evtext.wolf') else 300,creationflags=flags)
     return r.returncode
 
-def obtain(home,side,game,provider,worker,runner=provider_run,basic_folder='BasicData'):
+def obtain(home,side,game,provider,worker,runner=provider_run,basic_folder='BasicData',config_root=None):
     packs=archives(home,basic_folder)
     if not packs:return None
     worker.update(archive_formats={p.name:profile(p) for p in packs},archive_phase='inspect',archive_basic_folder=basic_folder,
                   archive_auxiliary=[n for n in ('AddLanguage.wolf','Evtext.wolf') if (home/'Data'/n).is_file()])
     if not ordinary(provider) or not provider.is_file():raise ValueError('ARCHIVO_LECTOR_NO_DISPONIBLE')
     identity={'version':1,'game':sha(game),'archives':{p.relative_to(home).as_posix():sha(p) for p in packs}}
+    input_packs={p.name:identity['archives'][p.relative_to(home).as_posix()] for p in packs if p.parent==home/'Data'}
+    if config_root is not None:
+        from wolf_launch import native_basic_folder
+        if native_basic_folder(config_root)!=basic_folder:raise ValueError('ARCHIVO_LOCALE_CAMBIO')
+    worker['archive_config_source']='private' if config_root is not None and config_root!=home else 'original'
     cached=side/('wolf-export-v1' if basic_folder=='BasicData' else 'wolf-export-v1-'+basic_folder)
     if cached.exists():
         # Never silently adopt an unrelated export or one changed by another tool.
         if not ordinary(cached) or not ordinary(cached/'receipt.json'):raise ValueError('ARCHIVO_EXPORTACION_DISTINTA')
         saved=json.loads((cached/'receipt.json').read_text('utf8'))
         if saved.get('identity')!=identity:raise ValueError('ARCHIVO_EXPORTACION_DISTINTA')
-        files,count,slots=verify(cached/'Data',worker,basic_folder)
+        files,count,slots=verify(cached/'Data',worker,basic_folder,input_packs)
         if saved.get('files')!={p.relative_to(cached/'Data').as_posix():sha(p) for p in files}:raise ValueError('ARCHIVO_EXPORTACION_DISTINTA')
         worker.update(archive_phase='structurally_verified',archive_files=count,archive_slots=slots,archive_reused=True)
         discover_auxiliary(home,side,provider,worker,runner)
@@ -195,7 +207,7 @@ def obtain(home,side,game,provider,worker,runner=provider_run,basic_folder='Basi
     worker['archive_phase']='extract_private'
     with tempfile.TemporaryDirectory(prefix='wolf-import-',dir=side,ignore_cleanup_errors=True) as tmp:
         stage=Path(tmp);shutil.copyfile(game,stage/game.name)
-        ini=home/'Game.ini'
+        ini=(config_root if config_root is not None else home)/'Game.ini'
         if ordinary(ini) and ini.is_file() and ini.stat().st_size<=1<<20:shutil.copyfile(ini,stage/'Game.ini')
         for p in packs:
             dst=stage/p.relative_to(home);dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(p,dst)
@@ -226,8 +238,9 @@ def obtain(home,side,game,provider,worker,runner=provider_run,basic_folder='Basi
                 shutil.copyfile(p,direct/p.name)
                 dc=runner(provider,direct,p) or 0
                 worker.setdefault('archive_locale_direct',{})[p.name]=dc
-                root=direct/p.stem
-                if dc or not root.is_dir():raise ValueError('ARCHIVO_LOCALE_LECTOR')
+                roots=[q for q in (direct/p.stem,direct/'Data'/p.stem) if ordinary(q) and q.is_dir()]
+                if dc or len(roots)!=1:raise ValueError('ARCHIVO_LOCALE_LECTOR')
+                root=roots[0]
                 walk(root);root.rename(result/p.stem)
             shutil.rmtree(stage/'Data',ignore_errors=True);result.rename(stage/'Data');code=0
         if code:raise ValueError('ARCHIVO_LECTOR_FALLO')
@@ -239,7 +252,7 @@ def obtain(home,side,game,provider,worker,runner=provider_run,basic_folder='Basi
                 walk(src);shutil.copytree(src,dst)
         data=stage/'Data'
         worker['archive_phase']='validate_extracted'
-        try:_,count,slots=verify(data,worker,basic_folder)
+        try:_,count,slots=verify(data,worker,basic_folder,input_packs)
         except (ValueError,OSError,IndexError,KeyError) as exc:
             probe_archive(side,data,worker,identity,basic_folder)
             raise
@@ -307,10 +320,18 @@ def discover_auxiliary(home,side,provider,worker,runner):
             finally:tmp.unlink(missing_ok=True)
 
 def apply_export(home,copy,export,basic_folder='BasicData'):
-    data=export/'Data';files,_,_=verify(data,basic_folder=basic_folder)
+    packs=archives(home,basic_folder)
+    input_packs={p.name:sha(p) for p in packs if p.parent==home/'Data'}
+    data=export/'Data';files,_,_=verify(data,basic_folder=basic_folder,input_packs=input_packs)
+    # Check all competing private inputs before any overwrite. A retained
+    # provider input must never be copied back over a differing private file.
+    for p in packs:
+        dst=copy/p.relative_to(home)
+        if dst.exists() and sha(dst)!=sha(p):raise ValueError('ARCHIVO_COPIA_DISTINTA')
     # Every write targets only the private copy. Keep non-text split packs.
     for p in files:
         relative=p.relative_to(data)
+        if len(relative.parts)==1 and relative.name in input_packs:continue
         # Keep existing private save data where games put saves under Data.
         target=copy/'Data'/relative
         if target.exists() and (p.suffix.lower() in ('.sav','.save') or any(part.casefold() in ('save','savedata','saves') for part in relative.parts)):continue
