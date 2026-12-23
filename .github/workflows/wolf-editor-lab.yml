@@ -1,0 +1,68 @@
+name: WOLF 3.396 · laboratorio oficial aislado
+on:
+  push:
+    branches: [feature/engine-18-wolf-editor-lab]
+    paths: ['.github/workflows/wolf-editor-lab.yml']
+permissions:
+  contents: read
+jobs:
+  editor-neutral:
+    runs-on: windows-2022
+    timeout-minutes: 7
+    steps:
+      - name: Abrir editor oficial en laboratorio sin datos del usuario
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          $root = Join-Path $env:RUNNER_TEMP 'wolf3396-official-neutral'
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $zip = Join-Path $root 'official.zip'
+          $url = 'https://www.silversecond.com/WolfRPGEditor/Data/WolfRPGEditor_3.396.zip'
+          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $zip -TimeoutSec 100
+          Write-Output "WOLF_LAB_ARCHIVE_SHA $((Get-FileHash $zip -Algorithm SHA256).Hash)"
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $dest = Join-Path $root 'editor'
+          $arc = [IO.Compression.ZipFile]::OpenRead($zip)
+          try {
+            $total = 0L
+            foreach ($e in $arc.Entries) {
+              $total += $e.Length
+              if ($total -gt 1GB) { throw 'Unexpected archive size' }
+              $p = [IO.Path]::GetFullPath((Join-Path $dest $e.FullName))
+              if (-not $p.StartsWith(($dest + '\'), [StringComparison]::OrdinalIgnoreCase)) { throw 'Unsafe archive entry' }
+            }
+          } finally { $arc.Dispose() }
+          [IO.Compression.ZipFile]::ExtractToDirectory($zip, $dest, [Text.Encoding]::GetEncoding(932))
+          $candidates = @(Get-ChildItem -Path $dest -Recurse -File -Filter 'Editor.exe')
+          if ($candidates.Count -ne 1) { throw "Expected one Editor.exe, found $($candidates.Count)" }
+          $exe = $candidates[0]
+          Write-Output "WOLF_LAB_EDITOR_VERSION $($exe.VersionInfo.FileVersion) $($exe.VersionInfo.ProductVersion)"
+          Write-Output "WOLF_LAB_EDITOR_SHA $((Get-FileHash $exe.FullName -Algorithm SHA256).Hash)"
+          Write-Output "WOLF_LAB_INTERACTIVE $([Environment]::UserInteractive)"
+          Add-Type -AssemblyName UIAutomationClient
+          Add-Type -AssemblyName UIAutomationTypes
+          $p = Start-Process -FilePath $exe.FullName -WorkingDirectory $exe.DirectoryName -PassThru
+          try {
+            $handle = [IntPtr]::Zero
+            for ($i=0; $i -lt 30; $i++) {
+              Start-Sleep -Seconds 1
+              $p.Refresh()
+              if ($p.HasExited) { throw "Editor exited: $($p.ExitCode)" }
+              if ($p.MainWindowHandle -ne [IntPtr]::Zero) { $handle=$p.MainWindowHandle; break }
+            }
+            if ($handle -eq [IntPtr]::Zero) { throw 'Editor did not expose a window' }
+            Write-Output "WOLF_LAB_WINDOW $($p.MainWindowTitle)"
+            $element = [Windows.Automation.AutomationElement]::FromHandle($handle)
+            $all = $element.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
+            Write-Output "WOLF_LAB_UI_CONTROLS $($all.Count)"
+            for ($i=0; $i -lt [Math]::Min(240,$all.Count); $i++) {
+              try {
+                $c = $all.Item($i).Current
+                Write-Output ("WOLF_LAB_UI {0}|{1}|{2}|{3}" -f $c.ControlType.ProgrammaticName,$c.ClassName,$c.AutomationId,$c.Name)
+              } catch { Write-Output 'WOLF_LAB_UI_UNAVAILABLE' }
+            }
+            Write-Output 'WOLF_LAB_WINDOW_VERIFIED_ONLY; CSV runtime not yet tested'
+          } finally {
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          }
