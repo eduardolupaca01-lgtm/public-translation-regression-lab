@@ -1513,6 +1513,75 @@ def v22_ui_queue_tests(d):
     bank.db.close()
     print('WOLF_V22_NEUTRAL_PRICE_AND_REFERENCE_QUEUE_OK',flush=True)
 
+def v22_neutral_nested_resource_tests(d):
+    """Neutral fixture: two common events, nested command indentation,
+    a typed guide and a numeric description. Not a native game execution."""
+    folder=Path(d)/'neutral-nested-resource';folder.mkdir()
+    bank=WolfBank(folder,folder,'neutral-nested-resource',collections.Counter())
+    def at_depth(op,fields,args=(),depth=0):
+        data=bytearray(cmd(op,fields,args))
+        data[1+4*(1+len(args))]=depth
+        return bytes(data)
+    def event(index,rows):
+        return (b'\x8e'+u(index)+bytes(11)+st(('NeutralEvent'+str(index)).encode())+
+            u(len(rows))+b''.join(rows)+b'\x01'+u(0)+st(b'')+b'\x8f'+u(0)*5+
+            b'\x90'+u(0)+st(b'')*100+b'\x91'+st(b'')+b'\x91')
+    # Native visible commands nested at different indentation; identifier,
+    # common call target, numeric operands and file-picture stay exact.
+    first=[
+        at_depth(101,[b'Welcome to the library.']),
+        at_depth(102,[b'Continue',b'Back'],[19],1),
+        at_depth(122,[b'InternalBranchIdentifier'],[3000000,0],2),
+        at_depth(210,[],[500001,0],2),
+        at_depth(150,[b'Picture/Library.png'],[48,0,0,1,1,1,255,0,0,100,0],2),
+        at_depth(101,[br'\c[2]Please open the book.'],depth=3)
+    ]
+    second=[
+        at_depth(101,[b'The reading room is open.'],depth=1),
+        at_depth(101,[b'Please return the book.'],depth=2)
+    ]
+    raw=b'\0W\0\0OLUFC\0\x90'+u(2)+event(0,first)+event(1,second)+b'\x90'
+    translations={
+        'Welcome to the library.':'Bienvenido a la biblioteca.',
+        'Please open the book.':'Abre el libro, por favor.',
+        'The reading room is open.':'La sala de lectura esta abierta.',
+        'Please return the book.':'Devuelve el libro, por favor.',
+    }
+    for src,dst in translations.items():
+        assert bank.acceptable(src,dst),(src,dst)
+        bank.known['dialogue',src]=dst
+    d0=Resource(raw)
+    assert d0.counts['events']==2 and d0.slots.calls=={0:{1}}
+    assert len(d0.slots)==6 and {d0.slots.events[a] for a,_,_,_ in d0.slots}=={0,1}
+    # The source is untouched. Every visible command is indexed, and all
+    # localized bytes reopen with the original command structure.
+    out,n,c=d0.build(bank.lookup)
+    d1=d0.reopen(out)
+    assert n==6 and c==2,(n,c,d0.counts)
+    assert d0.same_structure(d1)
+    assert d1.slots.calls=={0:{1}} and d1.counts['commands']==len(first)+len(second)
+    assert b'InternalBranchIdentifier' in out and b'Picture/Library.png' in out
+    assert b'NeutralEvent0' in out and b'NeutralEvent1' in out
+    assert [ESCAPE.findall(t) for _,_,_,t in d0.slots]==[ESCAPE.findall(t) for _,_,_,t in d1.slots]
+    assert b'Welcome to the library.' in raw and b'Welcome to the library.' not in out
+    # A separate typed database contains a description and a logic string.
+    # This exercises the actual static writer and reopens the resource.
+    table='menu labels';fields=['help text','internal id']
+    project=u(1)+st(table.encode())+u(2)+b''.join(st(f.encode()) for f in fields)+u(0)+st(b'')+u(0)*5
+    src='The shop price is 1/2 of the original price.'
+    dst='El precio de la tienda es 1/2 del precio original.'
+    assert bank.acceptable(src,dst)
+    bank.known['dialogue',src]=dst
+    rawdb=(b'\0W\0\0OLUFM\0\xc2'+u(1)+u(0xfffffffe)+u(0)+u(2)+u(2000)+u(2001)+u(1)+
+           st(src.encode())+st(b'InternalShopIdentifier')+b'\xc2')
+    db=Resource(rawdb,project)
+    assert len(db.slots)==1 and db.slots.ui_priority[db.slots[0][0]]=='help'
+    dbout,applied,choices=db.build(bank.lookup)
+    assert applied==1 and choices==0 and db.same_structure(db.reopen(dbout))
+    assert b'1/2' in dbout and b'InternalShopIdentifier' in dbout and src.encode() not in dbout
+    bank.db.close()
+    print('WOLF_V22_NEUTRAL_NESTED_EVENTS_CALLS_AND_STATIC_READBACK_OK',flush=True)
+
 def run():
     with tempfile.TemporaryDirectory() as d:
         # Match lectura.py: its executable directory is already resolved.
@@ -1526,6 +1595,7 @@ def run():
         v21_structural_audit_tests(d)
         v211_map_registry_tests(d)
         v22_ui_queue_tests(d)
+        v22_neutral_nested_resource_tests(d)
         stats=collections.defaultdict(int);bank=WolfBank(d,d,'neutral',stats)
         assert bank.lookup('choice','Start')=='Jugar'
         assert bank.lookup('choice','Continue')=='Seguir'
