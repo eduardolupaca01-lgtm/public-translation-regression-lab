@@ -95,11 +95,15 @@ def append_neutral_common_reader(raw,relative,visual=False,dialogue=False):
     field=br'\f[28]\E\cself[5]' if visual else br'\cself[5]'
     args=[32,9000,0,1,1,1,255,16,48,100,0] if visual else [32,9000,0,1,1,1,255,0,0,100,0]
     display=cmd(101,[],[br'\cself[5]']) if dialogue else cmd(150,args,[field])
-    script=(native_read_command(relative,1600005),display,cmd(0))
+    read=native_read_command(relative,1600005)
+    # For the dialogue test, two explicit sequential reads/messages in the
+    # same event distinguish a native reader problem from a trigger-repeat
+    # or parallel event scheduling problem.
+    script=(read,display,read,display,cmd(0)) if dialogue else (read,display,cmd(0))
     event=b'\x8e'+U(n)+bytes(11)+S(b'IA WOLF Neutral Local Reader')+U(len(script))+b''.join(script)+b'\x01'+U(0)+S(b'')+b'\x8f'+U(0)*5+b'\x90'+U(0)+S(b'')*100+b'\x91'+S(b'')+b'\x91'
     out=raw[:11]+U(n+1)+raw[15:-1]+event+raw[-1:]
     verified=Resource(out)
-    require(verified.counts['events']==doc.counts['events']+1 and verified.counts['commands']==doc.counts['commands']+3,'LEGACY_LAB_COMMON_READBACK')
+    require(verified.counts['events']==doc.counts['events']+1 and verified.counts['commands']==doc.counts['commands']+len(script),'LEGACY_LAB_COMMON_READBACK')
     require(out[:11]+U(n)+out[15:-(len(event)+1)]+out[-1:]==raw,'LEGACY_LAB_COMMON_ORIGINAL')
     return out,n
 
@@ -221,10 +225,14 @@ def run(archive,visual=False):
                     if mode=='local_dialogue':
                         # Advance the neutral message, not the whole game;
                         # verify the new native message at its next appearance.
-                        for _ in range(4):
-                            visual_lab.advance(process)
+                        for attempt,key in enumerate((0x5a,0x0d,0x20,0x5a,0x0d,0x20),1):
+                            advanced=visual_lab.advance(process,key)
+                            print('WOLF_LEGACY_LAB_ADVANCE',attempt,hex(key),advanced,flush=True)
                             if visual_lab.visible(process,target_text,source,timeout=4):break
-                        else:raise ValueError('LEGACY_VISUAL_DIALOGUE_TARGET')
+                        else:
+                            consumed=marker_seen(process,game,profile,source,target_text,'target',3)
+                            print('WOLF_LEGACY_DIALOGUE_TARGET_RESIDENCY',consumed,flush=True)
+                            raise ValueError('LEGACY_VISUAL_DIALOGUE_TARGET')
                     else:
                         require(visual_lab.visible(process,target_text,source),'LEGACY_VISUAL_TARGET_'+mode.upper())
                     print('WOLF_LEGACY_NATIVE_PRESENTATION_OK',mode,'same_pid',process.pid,flush=True)

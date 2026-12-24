@@ -56,7 +56,7 @@ class NativeWindowLab:
         except (OSError,ValueError, self.gui.error):pass
 
     def visible(self,process,wanted,unwanted='',timeout=25):
-        deadline=time.monotonic()+timeout;attempts=0;matches=0;nonblank=0;seen_window=False
+        deadline=time.monotonic()+timeout;attempts=0;matches=0;nonblank=0;old_visible=0;seen_window=False
         while process.poll() is None and time.monotonic()<deadline:
             try:hwnd=self.window(process)
             except (OSError,self.gui.error):hwnd=0
@@ -70,7 +70,9 @@ class NativeWindowLab:
                     if im.width<1000:im=im.resize((im.width*2,im.height*2),self.Image.Resampling.LANCZOS)
                     arr=self.np.ascontiguousarray(self.np.asarray(im)[:,:,::-1])
                     rows,_=self.ocr(arr)
-                    if text_present(rows,wanted) and (not unwanted or not text_present(rows,unwanted)):
+                    old=bool(unwanted and text_present(rows,unwanted))
+                    if old:old_visible+=1
+                    if text_present(rows,wanted) and not old:
                         matches+=1
                         print('WOLF_LEGACY_VISUAL_MATCH',method,normalized(wanted),
                               'frame_sha256',hashlib.sha256(im.tobytes()).hexdigest(),flush=True)
@@ -78,15 +80,21 @@ class NativeWindowLab:
                         break
             time.sleep(.3)
         print('WOLF_LEGACY_VISUAL_UNCONFIRMED',normalized(wanted),'window',seen_window,
-              'frames',attempts,'nonblank',nonblank,'matches',matches,flush=True)
+              'frames',attempts,'nonblank',nonblank,'matches',matches,'old_visible',old_visible,flush=True)
         return False
 
-    def advance(self,process):
+    def advance(self,process,key):
         # Input solely to the foreground window of the authored sandbox
         # process, never to the desktop or any other process.
         hwnd=self.window(process)
-        if not hwnd or self.gui.GetForegroundWindow()!=hwnd:return False
-        self.api.keybd_event(self.con.VK_RETURN,0,0,0)
-        time.sleep(.09)
-        self.api.keybd_event(self.con.VK_RETURN,0,self.con.KEYEVENTF_KEYUP,0)
-        return True
+        if not hwnd or key not in (0x5a,0x0d,0x20):return False
+        try:
+            if self.gui.GetForegroundWindow()!=hwnd:self.gui.SetForegroundWindow(hwnd)
+            if self.gui.GetForegroundWindow()!=hwnd:return False
+            scan=self.api.MapVirtualKey(key,0)
+            self.api.keybd_event(key,scan,0,0)
+            time.sleep(.25)
+            self.api.keybd_event(key,scan,self.con.KEYEVENTF_KEYUP,0)
+            time.sleep(.15)
+            return True
+        except (OSError,self.gui.error):return False

@@ -50,3 +50,11 @@ not a dependency, overlay, or translation mechanism of the installer. No
 images leave the lab. The official archive is checked against the hash observed
 in the earlier successful run. A blank graphics surface or missing native
 message is a failed presentation gate, regardless of memory readback.
+
+Run 157 established native source and target presentation in the same process
+for both map and common-event text pictures; two independent frame observations
+per phrase. Native dialogue displayed the source but the target was not
+confirmed after Return. The following dialogue test therefore uses two
+explicit sequential native read/show pairs and tests WOLF's neutral decision
+keys with a foreground-window check. It separately reports whether the old
+message persists and whether the target reaches process memory.
