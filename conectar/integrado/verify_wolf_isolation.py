@@ -18,7 +18,7 @@ SHARED = {
     "verificar_test.go": "6328e10fedcbff8a36eaa4c7704c35a9e311477a",
 }
 # A limited, explicitly owned set for this release. New modules need review.
-OWNED = {"wolf_diagnostics.py", "wolf_legacy_native_lab.py", "wolf_legacy_runtime_plan.py", "WOLF_2X_V34_NATIVE_LAB.md", "wolf_fast_start.py", "wolf_storage.py", "wolf_runtime.py", "wolf_preparation.py", "wolf_memory.py", "wolf_export_runtime.py", "wolf_native_startup.py", "WOLF_3396_NATIVE_CSV_LAB.md", "wolf_translatorpp.py", "wolf_translation_list.py", "wolf_text.py", "wolf_bank.py", "wolf_launch.py", "wolf_inventory.py", "wolf_catalog.py", "wolf_archive.py", "wolf_dx8.py", "test_wolf_dx8.py", "test_wolf417.py", "verify_wolf_isolation.py"}
+OWNED = {"wolf_diagnostics.py", "wolf_legacy_native_lab.py", "wolf_legacy_visual_lab.py", "wolf_legacy_runtime_plan.py", "WOLF_2X_V34_NATIVE_LAB.md", "wolf_fast_start.py", "wolf_storage.py", "wolf_runtime.py", "wolf_preparation.py", "wolf_memory.py", "wolf_export_runtime.py", "wolf_native_startup.py", "WOLF_3396_NATIVE_CSV_LAB.md", "wolf_translatorpp.py", "wolf_translation_list.py", "wolf_text.py", "wolf_bank.py", "wolf_launch.py", "wolf_inventory.py", "wolf_catalog.py", "wolf_archive.py", "wolf_dx8.py", "test_wolf_dx8.py", "test_wolf417.py", "verify_wolf_isolation.py"}
 WORKFLOW = ".github/workflows/conectar-piloto.yml"
 
 
