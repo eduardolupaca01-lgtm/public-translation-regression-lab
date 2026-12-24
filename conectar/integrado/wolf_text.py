@@ -697,7 +697,7 @@ LANGUAGE_IDS=frozenset({'ENG','JPN','KOR','CHS','CHT','ZH-cn','ZH-tw','EN','JA',
 
 class Slots(list):
     def __init__(self,character_message=False,center_choices=False,variable_dialogue=False):
-        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set();self.calls={};self.events={};self.slot_pages={};self.native_dialogue={};self.picture_geometry={};self.audit_fields={};self.audit_limited=False;self.field_inventory={};self.field_count=0;self.metadata_fields=collections.Counter();self.inventory_limited=False;self.csv_io_refs=set();self.csv_input_refs={};self.csv_input_count=0;self.csv_input_limited=False;self.menu_groups={};self.menu_members={};self.npc_scripts=set();self.preserve_breaks=set()
+        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set();self.calls={};self.events={};self.slot_pages={};self.native_dialogue={};self.picture_geometry={};self.audit_fields={};self.audit_limited=False;self.field_inventory={};self.field_count=0;self.metadata_fields=collections.Counter();self.map_registry_ids=set();self.map_registry_counts=collections.Counter();self.inventory_limited=False;self.csv_io_refs=set();self.csv_input_refs={};self.csv_input_count=0;self.csv_input_limited=False;self.menu_groups={};self.menu_members={};self.npc_scripts=set();self.preserve_breaks=set()
 def dialogue_geometry(slots):
     # Inference from original, plain direct message commands in the same
     # event. A custom renderer or control sequence is not assumed to wrap.
@@ -766,6 +766,26 @@ def read_project(data,codec,review=None):
         for _ in range(r.count(500)):r.take(r.count(10000)*4)
         r.take(r.count(500)*4);types.append((name,fields))
     require(r.p==len(data),'PROJECT_COLA');return types
+def registered_map_id(value):
+    """Hash an ordinary WOLF MapData-relative filename, never a raw path.
+    No path is followed, resolved, or created by this audit.
+    """
+    if not isinstance(value,str) or not value or value!=value.strip():return None
+    name=value.replace('\\','/').casefold()
+    for prefix in ('data/mapdata/','mapdata/'):
+        if name.startswith(prefix):
+            name=name[len(prefix):];break
+    if not name.endswith('.mps') or any(c in name for c in (':','\0','*','?','"','<','>','|')):return None
+    if any(part in ('','.','..') for part in name.split('/')):return None
+    return hashlib.sha256(name.encode('utf8',errors='surrogatepass')).hexdigest()
+
+def system_map_schema(table,fields):
+    # Engine documentation identifies System DB type 0 as the map registry.
+    # Match its actual typed title and file column before looking at any cell.
+    t=unicodedata.normalize('NFKC',table).strip().casefold()
+    f=unicodedata.normalize('NFKC',fields[0]).strip().casefold() if fields else ''
+    return (t,f) in (('マップ設定','マップファイル名'),('map settings','map file name'))
+
 def database_role(table,field,row=None):
     field=unicodedata.normalize('NFKC',field).strip()
     # Explicit display-message column in event-info databases, including
@@ -947,6 +967,8 @@ def database(body,project,codec,fmt,review,evidence=None):
         require(len(ss)+len(ii)==len(ids) and all([ids[i]%1000 for i in slots]==list(range(len(slots))) for slots in (ss,ii)),'DB_INDICES')
         rows=r.count(200000)
         duplicate_fields={v for v,n in collections.Counter(fields).items() if n>1} if isinstance(project,_BoundDatabaseSchema) else set()
+        map_registry=(table_idx==0 and 0 in ss and system_map_schema(table,fields) and not isinstance(project,_BoundDatabaseSchema))
+        if map_registry and isinstance(review,Slots):review.map_registry_counts['schema_verified']=1
         if evidence is not None:
             exported=evidence[table_idx]
             require(len(exported)==rows,'DB_EXPORT_FILAS')
@@ -968,6 +990,14 @@ def database(body,project,codec,fmt,review,evidence=None):
                     value=cells[i]['value']
                     require(isinstance(value,str) and source==value,'DB_EXPORT_TEXTO')
                 if review is None:continue
+                if map_registry and i==0 and isinstance(review,Slots):
+                    review.map_registry_counts['rows']+=1
+                    ident=registered_map_id(source)
+                    if not source:review.map_registry_counts['empty']+=1
+                    elif ident:
+                        review.map_registry_counts['valid_rows']+=1
+                        review.map_registry_ids.add(ident)
+                    else:review.map_registry_counts['unrecognized_rows']+=1
                 field=fields[i]
                 role=database_role(table,field,row)
                 if getattr(review,'my_db_profile',False):
@@ -1081,6 +1111,7 @@ class Resource:
         tracked.clear()
         self.audit=collections.Counter(':'.join(map(str,k)) for a,k in self.slots.audit_fields.items() if a not in chosen)
         self.metadata_fields=dict(self.slots.metadata_fields)
+        self.map_registry_ids=frozenset(self.slots.map_registry_ids);self.map_registry_counts=dict(self.slots.map_registry_counts)
         self.references=collections.Counter();self.reference_routes=collections.Counter()
         for _,_,role,value in self.slots:
             if role in ('dialogue','choice','picture'):

@@ -1449,6 +1449,29 @@ def v21_structural_audit_tests(d):
     bank.close()
     print('WOLF_V21_PREFIX_INVENTORY_METADATA_REFERENCE_AND_NEUTRAL_UI_OK',flush=True)
 
+
+def v211_map_registry_tests(d):
+    import wolf_text as wt
+    from wolf_inventory import summarize_map_registry
+    fields=['マップファイル名','内部ID']
+    project=u(1)+st('マップ設定'.encode())+u(2)+b''.join(st(x.encode()) for x in fields)+u(0)+st(b'')+u(0)*5
+    rows=[b'Area/Neutral.mps',b'MapData/Main.mps',b'Area/Neutral.mps',b'../outside.mps',b'']
+    raw=b'\0W\0\0OLUFM\0\xc2'+u(1)+u(0xfffffffe)+u(0)+u(2)+u(2000)+u(2001)+u(len(rows))+b''.join(st(v)+st(b'Internal') for v in rows)+b'\xc2'
+    doc=Resource(raw,project)
+    assert not doc.slots
+    assert doc.map_registry_counts=={'schema_verified':1,'rows':5,'valid_rows':3,'unrecognized_rows':1,'empty':1}
+    a=wt.registered_map_id('Data/MapData/Area\\Neutral.mps');b=wt.registered_map_id('Main.mps')
+    assert doc.map_registry_ids=={a,b};assert wt.registered_map_id('../outside.mps') is None
+    assert wt.registered_map_id('C:\\Other\\map.mps') is None
+    unregistered=wt.registered_map_id('Backup.mps')
+    info=summarize_map_registry(doc.map_registry_counts,doc.map_registry_ids,{b,unregistered},
+          {'unselected_header_records':[{'map_id':a,'map_audit_state':'parsed_audit_only'}]})
+    assert info['registered_unique']==2 and info['registered_parsed']==1 and info['registered_not_parsed']==1
+    assert info['parsed_unregistered']==1 and info['audit_only_registered']==1 and not info['runtime_verified']
+    assert 'Neutral.mps' not in json.dumps(info)
+    assert doc.build(lambda role,text:text)[0]==raw
+    print('WOLF_V211_TYPED_MAP_REGISTRY_NO_WRITE_OK',flush=True)
+
 def run():
     with tempfile.TemporaryDirectory() as d:
         # Match lectura.py: its executable directory is already resolved.
@@ -1460,6 +1483,7 @@ def run():
         v19_queue_coverage_tests(d)
         v20_ui_audit_tests(d)
         v21_structural_audit_tests(d)
+        v211_map_registry_tests(d)
         stats=collections.defaultdict(int);bank=WolfBank(d,d,'neutral',stats)
         assert bank.lookup('choice','Start')=='Jugar'
         assert bank.lookup('choice','Continue')=='Seguir'

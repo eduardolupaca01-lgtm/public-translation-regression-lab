@@ -366,6 +366,7 @@ class Adapter:
             return
         source=self.wolf_source if self.slug=='WOLF' else self.home
         if self.slug=='WOLF':
+            registry_ids=set();registry_counts={};parsed_map_ids=set()
             basic_folder=getattr(self,'wolf_basic_folder','BasicData')
             paths=[(source,p,None) for p in candidates(source,self.slug,basic_folder)]
             basic=source/'Data'/basic_folder
@@ -495,6 +496,15 @@ class Adapter:
                         if map_call_profile:
                             self.worker['map_display_call_resources']+=1
                             self.worker['map_display_call_slots']+=doc.counts['display_call_dialogue']
+                    # Registry is authoritative only for the active, validated
+                    # System DB type 0. No filename or game text is disclosed.
+                    if root==source and path==source/'Data'/basic_folder/'SysDatabase.dat':
+                        registry_ids=set(getattr(doc,'map_registry_ids',()))
+                        registry_counts=dict(getattr(doc,'map_registry_counts',{}))
+                    if root==source and path.suffix.lower()=='.mps' and path.is_relative_to(source/'Data'/'MapData'):
+                        from wolf_text import registered_map_id
+                        ident=registered_map_id(path.relative_to(source/'Data'/'MapData').as_posix())
+                        if ident:parsed_map_ids.add(ident)
                     self.worker['indirect_display_dialogues']+=doc.counts['indirect_display_dialogue']
                     self.worker['my_verified_ui_fields']=self.worker.get('my_verified_ui_fields',0)+doc.counts['my_verified_ui_fields']
                     self.worker['npc_script_fields']+=doc.counts['npc_script_fields']
@@ -536,6 +546,8 @@ class Adapter:
                     reasons=self.worker.setdefault('skip_reasons',{});reasons[code]=reasons.get(code,0)+1
                     if path.parent in cores and path.name in cores[path.parent]:cores[path.parent][path.name]='unsupported'
         if self.slug=='WOLF':
+            from wolf_inventory import summarize_map_registry
+            self.worker['map_registry']=summarize_map_registry(registry_counts,registry_ids,parsed_map_ids,self.worker.get('metadata_inventory',{}))
             self.worker['native_core_unparsed']=sum(v in ('not_parsed','unsupported') for c in cores.values() for v in c.values())
             self.worker['native_core_validation']='all_parsed' if all(v=='parsed' for c in cores.values() for v in c.values()) else 'incomplete'
             if getattr(self,'wolf_locale_sources',{}):
@@ -748,6 +760,7 @@ class Adapter:
             'event_csv_layout':self.worker.get('unmodified_candidates',{}).get('event_csv_layout',0)+self.worker.get('lookup_reasons',{}).get('line_layout',0),
             'unresolved_keys':len(missing),
             'not_selected_files':self.worker.get('metadata_inventory',{}).get('not_selected_files',0),
+            'registered_maps_not_parsed':self.worker.get('map_registry',{}).get('registered_not_parsed',0),
             'unclassified_fields':self.worker['unclassified_text_fields'],
             'incomplete_dialogue':self.worker.get('dialogue_incomplete',0),
             'mixed_language':self.worker.get('lookup_reasons',{}).get('mixed_language',0),
@@ -771,7 +784,7 @@ class Adapter:
                     display_references=dict(refs),metadata_fields=dict(metadata),reference_routes=dict(routes.most_common(100)),reference_route_patterns=len(routes),resources=resources,presentation_verified=False,resources_audited=len(resources),resources_without_verified_slots=len(getattr(self,'wolf_audit_only',{})),
                     field_inventory=dict(inventory),inventory_scope='parsed command string arguments and database row string fields; metadata counted separately; excludes catalogs, images, runtime-generated text and unparsed resources',
                     inventory_limited_resources=limited_resources,audit_limited_resources=audit_limited_resources,parsed_resource_gap=self.worker['parsed_resource_gap'],
-                    skipped_resources=self.worker.get('skipped',0),skip_reasons=self.worker.get('skip_reasons',{}),native_core_files=self.worker.get('native_core_files',{}),native_core_validation=self.worker.get('native_core_validation','unverified'),native_csv_state=self.worker.get('native_csv_state','absent'),native_csv_runtime_verified=False,native_basic_mode=self.worker.get('native_basic_mode','default'),metadata_inventory=self.worker.get('metadata_inventory',{}),coverage_status=self.worker['coverage_status'],coverage_signals=pending_signals,disk_verified_resources=self.worker.get('disk_verified_resources',0))
+                    skipped_resources=self.worker.get('skipped',0),skip_reasons=self.worker.get('skip_reasons',{}),native_core_files=self.worker.get('native_core_files',{}),native_core_validation=self.worker.get('native_core_validation','unverified'),native_csv_state=self.worker.get('native_csv_state','absent'),native_csv_runtime_verified=False,native_basic_mode=self.worker.get('native_basic_mode','default'),metadata_inventory=self.worker.get('metadata_inventory',{}),map_registry=self.worker.get('map_registry',{}),coverage_status=self.worker['coverage_status'],coverage_signals=pending_signals,disk_verified_resources=self.worker.get('disk_verified_resources',0))
         report['event_csv']={k:self.worker.get('event_csv_'+k,False if k=='runtime_verified' else 'absent' if k=='state' else 0) for k in ('state','files','slots','applied','disk_verified','runtime_verified')}
         report['redundant_alternatives_skipped']=self.worker.get('redundant_alternatives_skipped',0)
         report['notification_dialogues']=self.worker.get('notification_dialogues',0)

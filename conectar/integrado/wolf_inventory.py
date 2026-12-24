@@ -131,6 +131,10 @@ def metadata_inventory(root, selected, max_entries=50000, max_seconds=2.0, probe
                 'extension':ext,'hint':hint}
         if ext=='.mps':
             location=map_location(rel);record['location']=location
+            if location!='outside_map_folder':
+                from wolf_text import registered_map_id
+                ident=registered_map_id('/'.join(Path(rel).parts[2:]))
+                if ident:record['map_id']=ident
             if audit_maps and hint=='wolf_map_family' and location!='outside_map_folder':
                 if map_totals['maps']>=32 or time.monotonic()-start>max_seconds:
                     report['map_audit_limited']=True;record['map_audit_state']='bounded'
@@ -152,3 +156,21 @@ def metadata_inventory(root, selected, max_entries=50000, max_seconds=2.0, probe
     if report['enumeration_errors']:report['limited']=True
     return report
 
+
+
+def summarize_map_registry(counts,registered,parsed,metadata):
+    """Compare only hashed MapData-relative identities. Registration and
+    successful static parsing are not evidence that a map ran on screen.
+    """
+    if not counts.get('schema_verified'):return {'state':'schema_unverified','runtime_verified':False}
+    registered=set(registered);parsed=set(parsed)
+    audited={row.get('map_id') for row in metadata.get('unselected_header_records',())
+             if row.get('map_audit_state')=='parsed_audit_only' and row.get('map_id')}
+    return {'state':'typed_sysdb_type0','runtime_verified':False,
+            'rows':counts.get('rows',0),'empty_rows':counts.get('empty',0),
+            'unrecognized_rows':counts.get('unrecognized_rows',0),
+            'registered_unique':len(registered),'registered_parsed':len(registered&parsed),
+            'registered_not_parsed':len(registered-parsed),
+            'parsed_unregistered':len(parsed-registered),
+            'audit_only_registered':len((registered&audited)-parsed),
+            'audit_only_unregistered':len(audited-registered-parsed)}
