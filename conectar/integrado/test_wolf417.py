@@ -1582,6 +1582,51 @@ def v22_neutral_nested_resource_tests(d):
     bank.db.close()
     print('WOLF_V22_NEUTRAL_NESTED_EVENTS_CALLS_AND_STATIC_READBACK_OK',flush=True)
 
+def v23_neutral_menu_and_json_inventory(d):
+    """Only ordinary menu labels and read-only JSON metadata, no game assets."""
+    from wolf_inventory import metadata_inventory,header_hint,audit_unselected_json
+    root=Path(d)/'neutral-menu-audit';root.mkdir()
+    bank=WolfBank(root,root,'neutral-v23',collections.Counter())
+    expected={'Items':'Objetos','Techniques':'Técnicas','Status':'Estado','Equipment':'Equipo',
+              'Config':'Ajustes','Return to Office':'Volver a oficina','Title':'Título',
+              'Objectives':'Objetivos'}
+    for source,dst in expected.items():
+        assert bank.lookup('choice',source)==dst,(source,bank.lookup('choice',source))
+    assert bank.lookup('choice',r'\f[20]Status')==r'\f[20]Estado'
+    bank.names.add('alex')
+    assert bank.lookup('choice','Alex')=='Alex'
+    # Verified menu columns only: internal identifier "Status" must remain.
+    fields=['button text','internal id']
+    project=u(1)+st(b'Menu Labels')+u(2)+b''.join(st(x.encode()) for x in fields)+u(0)+st(b'')+u(0)*5
+    raw=b'\0W\0\0OLUFM\0\xc2'+u(1)+u(0xfffffffe)+u(0)+u(2)+u(2000)+u(2001)+u(1)+st(b'Status')+st(b'Status')+b'\xc2'
+    doc=Resource(raw,project)
+    out,n,c=doc.build(bank.lookup)
+    assert n==c==1 and out.count(st(b'Status'))==1 and doc.same_structure(doc.reopen(out))
+    bank.db.close()
+    folder=root/'Data'/'Other';folder.mkdir(parents=True)
+    # Exercise inventory beyond the old 128-prefix limit. The JSON audit has
+    # no translation lookup, no values in reports, and no write path.
+    payload=json.dumps({'NeutralPrivateKey':'Do not expose this text','numbers':[0,1,2],'flag':True}).encode()
+    for i in range(377):(folder/('%04d.json'%i)).write_bytes(payload)
+    bad=folder/'other.json';bad.write_bytes(b'{"duplicate":1,"duplicate":2}')
+    skipped=folder/'big.json';skipped.write_bytes(b' '*((128<<10)+1))
+    report=metadata_inventory(root,set(),probe_unselected=True,audit_json=True,max_seconds=15)
+    counts=report['json_audit_totals']
+    assert report['not_selected_extensions']['.json']==379
+    assert counts['files']==377 and counts['string_values']==377 and counts['shape_object']==377
+    assert counts['probed_bytes']>=377*len(payload) and not report['header_probe_limited']
+    assert report['json_audit_failures']==1 and report['json_audit_limited']
+    dump=json.dumps(report)
+    assert 'NeutralPrivateKey' not in dump and 'Do not expose this text' not in dump and 'other.json' not in dump
+    assert (folder/'0000.json').read_bytes()==payload
+    assert header_hint(b'  [1,2,3]', '.json')=='json_array_prefix'
+    assert header_hint(b'  {"x":1}', '.json')=='json_object_prefix'
+    limited=metadata_inventory(root,set(),probe_unselected=True,audit_json=True,max_headers=2,max_seconds=15)
+    assert limited['header_probe_limited'] and limited['json_audit_limited']
+    limited=metadata_inventory(root,set(),probe_unselected=True,audit_json=True,max_json_bytes=1,max_seconds=15)
+    assert limited['json_audit_limited'] and not limited['json_audit_totals'].get('files')
+    print('WOLF_V23_NEUTRAL_MENU_AND_READONLY_JSON_COVERAGE_OK',flush=True)
+
 def run():
     with tempfile.TemporaryDirectory() as d:
         # Match lectura.py: its executable directory is already resolved.
@@ -1596,6 +1641,7 @@ def run():
         v211_map_registry_tests(d)
         v22_ui_queue_tests(d)
         v22_neutral_nested_resource_tests(d)
+        v23_neutral_menu_and_json_inventory(d)
         stats=collections.defaultdict(int);bank=WolfBank(d,d,'neutral',stats)
         assert bank.lookup('choice','Start')=='Jugar'
         assert bank.lookup('choice','Continue')=='Seguir'

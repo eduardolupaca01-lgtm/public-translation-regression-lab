@@ -1,5 +1,5 @@
 """Bounded WOLF metadata inventory; optional signature-only read of unselected files."""
-import os, stat, time, hashlib
+import os, stat, time, hashlib, json
 from collections import Counter
 from pathlib import Path
 
@@ -31,6 +31,10 @@ def header_hint(header,ext,has_schema=False):
     if header.startswith(b'\xef\xbb\xbf'):return 'utf8_bom'
     if header.startswith((b'\xff\xfe',b'\xfe\xff')):return 'utf16_bom'
     if not header:return 'empty'
+    if ext=='.json':
+        prefix=header.lstrip()
+        if prefix.startswith(b'{'):return 'json_object_prefix'
+        if prefix.startswith(b'['):return 'json_array_prefix'
     if ext in ('.txt','.csv','.tsv','.json','.xml','.ini','.cfg'):
         return 'text_family_unknown_encoding'
     return 'unrecognized_header'
@@ -75,7 +79,47 @@ def audit_unselected_map(path, byte_limit):
             'metadata_fields':doc.metadata_fields.get('empty',0)+doc.metadata_fields.get('nonempty',0),
             'audit_only':True,'presentation_verified':False}
 
-def metadata_inventory(root, selected, max_entries=50000, max_seconds=2.0, probe_unselected=False, max_headers=128, audit_maps=False, max_map_bytes=8<<20):
+def audit_unselected_json(path, byte_limit, node_limit=8192):
+    """Read-only JSON shape audit. Never return keys, values or text.
+    JSON presence alone does not establish a WOLF display contract."""
+    if byte_limit<=0 or not ordinary(path):raise ValueError('LIMITE')
+    before=path.stat()
+    if not stat.S_ISREG(before.st_mode) or not 0<before.st_size<=byte_limit:raise ValueError('LIMITE')
+    with path.open('rb') as f:
+        info=os.fstat(f.fileno())
+        if (before.st_dev,before.st_ino,before.st_size)!=(info.st_dev,info.st_ino,info.st_size):
+            raise OSError('changed')
+        data=f.read(byte_limit+1)
+    if len(data)!=before.st_size:raise OSError('changed')
+    try:
+        def unique(pairs):
+            out={}
+            for k,v in pairs:
+                if k in out:raise ValueError('duplicate')
+                out[k]=v
+            return out
+        def invalid(value):raise ValueError('nonstandard')
+        obj=json.loads(data,object_pairs_hook=unique,parse_constant=invalid)
+    except (ValueError,UnicodeError,RecursionError):raise ValueError('JSON_FORMAT') from None
+    shape='object' if isinstance(obj,dict) else 'array' if isinstance(obj,list) else 'scalar'
+    stack=[(obj,0)];counts=Counter();max_depth=0
+    while stack:
+        value,depth=stack.pop();counts['nodes']+=1;max_depth=max(max_depth,depth)
+        if counts['nodes']>node_limit or depth>32:raise ValueError('LIMITE')
+        if isinstance(value,dict):
+            counts['objects']+=1;counts['keys']+=len(value)
+            if len(value)+len(stack)+counts['nodes']>node_limit:raise ValueError('LIMITE')
+            stack.extend((v,depth+1) for v in value.values())
+        elif isinstance(value,list):
+            counts['arrays']+=1
+            if len(value)+len(stack)+counts['nodes']>node_limit:raise ValueError('LIMITE')
+            stack.extend((v,depth+1) for v in value)
+        elif isinstance(value,str):counts['string_values']+=1
+        else:counts['scalar_values']+=1
+    return {'shape':shape,'bytes':len(data),**dict(counts),'max_depth':max_depth,
+            'audit_only':True,'presentation_verified':False}
+
+def metadata_inventory(root, selected, max_entries=50000, max_seconds=2.0, probe_unselected=False, max_headers=512, audit_maps=False, max_map_bytes=8<<20, audit_json=False, max_json_bytes=4<<20):
     """Counts only existing filename types and selection by the structural reader.
     Files not selected may be config, documentation, data, archives, or text;
     never infer that they are dialogue. Opt-in 64-byte signature probes use
@@ -87,9 +131,9 @@ def metadata_inventory(root, selected, max_entries=50000, max_seconds=2.0, probe
             'ancillary_extensions':{},'media_extensions':{},'unselected_header_hints':{},'unselected_header_records':[],
             'header_probe_enabled':bool(probe_unselected),'header_probe_limited':False,'header_probe_errors':0,
             'map_audit_enabled':bool(audit_maps),'map_audit_limited':False,'map_audit_failures':0,
-            'map_audit_totals':{}}
+            'map_audit_totals':{},'json_audit_enabled':bool(audit_json),'json_audit_limited':False,'json_audit_failures':0,'json_audit_totals':{}}
     if not ordinary(root) or not root.is_dir():report['limited']=True;return report
-    counts=Counter();media=Counter();ancillary=Counter();hints=Counter();map_totals=Counter();unselected=[];start=time.monotonic();limit=max(0,int(max_entries))
+    counts=Counter();media=Counter();ancillary=Counter();hints=Counter();map_totals=Counter();json_totals=Counter();unselected=[];start=time.monotonic();limit=max(0,int(max_entries))
     def onerror(error):
         report['enumeration_errors']+=1
     for base, dirs, files in os.walk(root,followlinks=False,onerror=onerror):
@@ -120,6 +164,7 @@ def metadata_inventory(root, selected, max_entries=50000, max_seconds=2.0, probe
         if time.monotonic()-start>max_seconds:
             report['header_probe_limited']=True
             if audit_maps:report['map_audit_limited']=True
+            if audit_json:report['json_audit_limited']=True
             break
         try:
             has_schema=ext=='.dat' and ordinary(p.with_suffix('.project')) and p.with_suffix('.project').is_file()
@@ -150,8 +195,32 @@ def metadata_inventory(root, selected, max_entries=50000, max_seconds=2.0, probe
                         record['map_audit_state']='parsed_audit_only';record['map_audit']=result
                         map_totals['maps']+=1
                         for k in ('bytes','presentation_slots','parsed_string_fields','metadata_fields'):map_totals[k]+=result[k]
+        if ext=='.json' and audit_json:
+            limit=min(128<<10,max(0,int(max_json_bytes)-json_totals['probed_bytes']))
+            if limit<=0 or time.monotonic()-start>max_seconds:
+                report['json_audit_limited']=True;record['json_audit_state']='bounded'
+            else:
+                try:
+                    length=p.stat().st_size
+                    if not 0<length<=limit:raise ValueError('LIMITE')
+                    json_totals['probed_bytes']+=length
+                    result=audit_unselected_json(p,min(limit,length))
+                except (OSError,ValueError) as exc:
+                    if isinstance(exc,ValueError) and str(exc)=='LIMITE':
+                        report['json_audit_limited']=True;record['json_audit_state']='bounded'
+                    else:
+                        report['json_audit_failures']+=1;record['json_audit_state']='unparsed'
+                else:
+                    record['json_audit_state']='parsed_audit_only';record['json_audit']=result
+                    json_totals['files']+=1
+                    json_totals['shape_'+result['shape']]+=1
+                    for k in ('bytes','nodes','objects','arrays','keys','string_values','scalar_values'):
+                        json_totals[k]+=result.get(k,0)
         report['unselected_header_records'].append(record)
     report['map_audit_totals']=dict(map_totals)
+    report['json_audit_totals']=dict(json_totals)
+    if audit_json and report['header_probe_limited'] and counts['.json']>json_totals['files']+report['json_audit_failures']:
+        report['json_audit_limited']=True
     report['unselected_header_hints']=dict(hints)
     if report['enumeration_errors']:report['limited']=True
     return report

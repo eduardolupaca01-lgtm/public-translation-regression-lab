@@ -9,6 +9,10 @@ LABELS={
  'new game':'Nuevo','load game':'Cargar','save game':'Guardar','item':'Objetos',
  'skills':'Habilidades','job change':'Cambiar clase','fast travel':'Viaje rápido','equip':'Equipo','save':'Guardar','load':'Cargar','system':'Sistema',
  'tutorial':'Tutorial','yes':'Sí','no':'No','title screen':'Título',
+ # Ordinary native menu labels, selected only after structural UI parsing.
+ 'items':'Objetos','techniques':'Técnicas','status':'Estado','equipment':'Equipo',
+ 'config':'Ajustes','return to office':'Volver a oficina','title':'Título',
+ 'objective':'Objetivo','objectives':'Objetivos',
  'change settings':'Ajustes','settings':'Ajustes','options':'Opciones',
  'option':'Opción','quit':'Salir','exit':'Salir','back':'Volver','go back':'Volver',
  'confirm':'Aceptar','cancel':'Cancelar','delete':'Borrar','keyboard input':'Teclado',

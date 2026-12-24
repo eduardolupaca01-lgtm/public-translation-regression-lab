@@ -443,7 +443,7 @@ class Adapter:
             from wolf_inventory import metadata_inventory
             selected={p.relative_to(root).as_posix() for root,p,_ in paths}
             selected.update(p.relative_to(root).with_suffix('.project').as_posix() for root,p,kind in paths if kind is None and p.suffix.lower()=='.dat' and p.with_suffix('.project').is_file())
-            self.worker['metadata_inventory']=metadata_inventory(self.home,selected,probe_unselected=True,audit_maps=True)
+            self.worker['metadata_inventory']=metadata_inventory(self.home,selected,probe_unselected=True,audit_maps=True,audit_json=True)
         for root,path,kind in paths:
             if self.s.done.is_set():return
             try:
@@ -778,7 +778,7 @@ class Adapter:
             'disk_readback_failures':self.worker.get('disk_readback_failures',0),
             'resource_write_errors':self.worker.get('resource_write_errors',0),
             'parsed_resource_gap':self.worker['parsed_resource_gap'],
-            'limited_inventory':bool(limited_resources or audit_limited_resources or self.worker.get('metadata_inventory',{}).get('limited',False) or self.worker.get('metadata_inventory',{}).get('header_probe_limited',False) or self.worker.get('metadata_inventory',{}).get('map_audit_limited',False) or self.worker.get('reference_routes_capped',0)),
+            'limited_inventory':bool(limited_resources or audit_limited_resources or self.worker.get('metadata_inventory',{}).get('limited',False) or self.worker.get('metadata_inventory',{}).get('header_probe_limited',False) or self.worker.get('metadata_inventory',{}).get('map_audit_limited',False) or self.worker.get('metadata_inventory',{}).get('json_audit_limited',False) or self.worker.get('reference_routes_capped',0)),
         }
         # Signals use different units; do not sum them into a fake percentage.
         self.worker['coverage_status']='incomplete_or_unclassified' if any(pending_signals.values()) else 'selected_scope_only'
