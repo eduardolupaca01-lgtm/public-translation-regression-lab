@@ -1,6 +1,7 @@
 """Neutral structural, safety and layout regressions; no commercial game assets."""
 import collections,struct,tempfile,errno,shutil,subprocess,os,zipfile,json
 from pathlib import Path
+from contextlib import closing
 from wolf_text import Resource,compatible,ESCAPE,Reader,Slots,commands,database_role,translation_role
 from wolf_archive import obtain,apply_export,verify,legacy_aliases,install_catalogs,sha
 from wolf_catalog import ExternalCatalog,RESTAURANT,opening_slots
@@ -972,22 +973,22 @@ def regression_v12(d):
         assert counts['notification_dialogue']==(2 if enabled else 0)
     # A valid contextual translation may collapse a visual line. CSV cannot
     # accept that. Queue alternatives and choose a line-preserving assembly.
-    bank=WolfBank(d,d,'neutral-v12',collections.defaultdict(int))
-    source='Be quiet\r\nright now.'
-    bank.known['dialogue','Be quiet right now.']='Silencio.'
-    assert bank.lookup('dialogue',source)=='Silencio.'
-    assert bank.lookup('dialogue',source,preserve_breaks=True)==source
-    keys=bank.segments('dialogue',source,preserve_breaks=True)
-    assert ('dialogue','Be quiet') in keys and ('dialogue','right now.') in keys
-    header=','.join(EVENT_CSV_HEADER)+',\r\n'
-    raw=(header+'"'+source+'",1,2,3,0,KeepTag,4,5,6,7,\r\n').encode('cp932')
-    doc=ExternalCatalog(raw,'event_csv')
-    bank.known['dialogue','Be quiet']='Silencio'
-    bank.known['dialogue','right now.']='Ahora mismo.'
-    out,n,c=doc.build(lambda role,text:bank.lookup(role,text,preserve_breaks=True))
-    assert n==1 and c==0 and doc.same_structure(doc.reopen(out))
-    assert csv_row_spans(out.decode('cp932'))[1][0][2]=='Silencio\r\nAhora mismo.'
-    assert bank.lookup('dialogue',source)=='Silencio.'
+    with closing(WolfBank(d,d,'neutral-v12',collections.defaultdict(int))) as bank:
+        source='Be quiet\r\nright now.'
+        bank.known['dialogue','Be quiet right now.']='Silencio.'
+        assert bank.lookup('dialogue',source)=='Silencio.'
+        assert bank.lookup('dialogue',source,preserve_breaks=True)==source
+        keys=bank.segments('dialogue',source,preserve_breaks=True)
+        assert ('dialogue','Be quiet') in keys and ('dialogue','right now.') in keys
+        header=','.join(EVENT_CSV_HEADER)+',\r\n'
+        raw=(header+'"'+source+'",1,2,3,0,KeepTag,4,5,6,7,\r\n').encode('cp932')
+        doc=ExternalCatalog(raw,'event_csv')
+        bank.known['dialogue','Be quiet']='Silencio'
+        bank.known['dialogue','right now.']='Ahora mismo.'
+        out,n,c=doc.build(lambda role,text:bank.lookup(role,text,preserve_breaks=True))
+        assert n==1 and c==0 and doc.same_structure(doc.reopen(out))
+        assert csv_row_spans(out.decode('cp932'))[1][0][2]=='Silencio\r\nAhora mismo.'
+        assert bank.lookup('dialogue',source)=='Silencio.'
     print('WOLF_V12_EXACT_NOTICE_AND_CSV_LINE_FALLBACK_OK',flush=True)
 
 def regression_v13(d):
@@ -1281,11 +1282,15 @@ def v18_my_tests(d):
         assert b'Unverified' in changed and b'Yes\nNo' in changed
         bad,n,c=doc.build(lambda r,t:'Sí / No' if t=='Yes\nNo' else t)
         assert bad==raw and n==0 and doc.misses['choice_layout']==1
-    bank=WolfBank(root,side,'neutral-v18',collections.defaultdict(int));bank.my_ui=True
-    assert bank.lookup('choice','Yes\nNo',preserve_breaks=True)=='Sí\nNo'
-    assert bank.lookup('choice','Easy')=='Fácil'
-    assert bank.lookup('choice','Hard')=='Difícil'
-    assert bank.lookup('choice','Normal')=='Normal'
+    with closing(WolfBank(root,side,'neutral-v18',collections.defaultdict(int))) as bank:
+        bank.my_ui=True
+        assert bank.lookup('choice','Yes\nNo',preserve_breaks=True)=='Sí\nNo'
+        assert bank.lookup('choice','Easy')=='Fácil'
+        assert bank.lookup('choice','Hard')=='Difícil'
+        assert bank.lookup('choice','Normal')=='Normal'
+    # Windows refuses to unlink an SQLite database with an open handle.
+    fixture_db=side/'memoria-3-neutral-v18.sqlite'
+    assert fixture_db.is_file();fixture_db.unlink();assert not fixture_db.exists()
     # The alias is private, owned and validated. Refuse collisions.
     original=home/'Data/MapData/map.mps';original.write_bytes(b'original')
     canonical=copy/'Data/MapData/map.mps';canonical.write_bytes(b'old')
@@ -1391,10 +1396,11 @@ def v20_ui_audit_tests(d):
     assert wt.audit_candidate_kind('This is visible prose.')=='prose'
     assert wt.database_role('Unrelated','┣ レベル1 説明文') is None
     root=Path(d)/'v20-bank';root.mkdir()
-    bank=WolfBank(root,root,'neutral-v20',collections.defaultdict(int));bank.my_ui=True
-    bank.names.update(('self-care','skill point'))
-    assert bank.lookup('choice','Self-Care')=='Autocuidado'
-    assert bank.lookup('choice','Skill Point')=='Puntos hab.'
+    with closing(WolfBank(root,root,'neutral-v20',collections.defaultdict(int))) as bank:
+        bank.my_ui=True
+        bank.names.update(('self-care','skill point'))
+        assert bank.lookup('choice','Self-Care')=='Autocuidado'
+        assert bank.lookup('choice','Skill Point')=='Puntos hab.'
     print('WOLF_V20_SKILL_UI_TYPED_COLUMNS_AND_HIDDEN_AUDIT_OK',flush=True)
 
 
@@ -1697,83 +1703,83 @@ def v26_plain_drawn_menu_tests(d):
     assert not plain_menu_rows('Save\nLoad\nConfig\nItems\n\\v[1]')
     assert not plain_menu_rows('Save\nLoad\nConfig\nItems\nPath/abc')
     assert plain_menu_rows(source+'\n') and not plain_menu_rows(source+'\n\n')
-    bank=WolfBank(d,d,'neutral-v26',collections.defaultdict(int))
-    keys=list(dict.fromkeys(k for _,label,_,_ in drawn_label_rows(source) if label for k in bank.segments('choice',label)))
-    assert all(role=='choice' for role,_ in keys) and ('choice','Guild') not in keys and len(keys)==6
-    rows=[cmd(150,[source.encode()],[32,0,0,1,1,1,255,0,0,100,0]),
-          cmd(150,[source.encode()],[48,0,0,1,1,1,255,0,0,100,0]),
-          cmd(122,[source.encode()],[1,0,0])]
-    e=b'\x8e'+u(0)+bytes(11)+st(b'Neutral')+u(len(rows))+b''.join(rows)+b'\x01'+u(0)+st(b'')+b'\x8f'+u(0)*5+b'\x90'+u(0)+st(b'')*100+b'\x91'+st(b'')+b'\x91'
-    r=Resource(b'\0W\0\0OLUFC\0\x90'+u(1)+e+b'\x90')
-    assert len(r.slots)==1 and r.slots[0][2]=='picture'
-    localized,n,c=r.build(bank.lookup)
-    target=r.reopen(localized)
-    assert n==1 and c==0 and r.same_structure(target)
-    assert target.slots[0][3]=='Guardar\r\n Equipo \nGuild\nAjustes\r\nObjetos\nTítulo\nVolver a oficina'
-    assert width(target.slots[0][3])<=r.slots.limits[r.slots[0][0]]
-    assert r.status_rows_applied==6 and r.status_rows_pending==0
-    # Non-rendered same literal fields must remain unchanged.
-    assert localized.count(source.encode())==2
+    with closing(WolfBank(d,d,'neutral-v26',collections.defaultdict(int))) as bank:
+        keys=list(dict.fromkeys(k for _,label,_,_ in drawn_label_rows(source) if label for k in bank.segments('choice',label)))
+        assert all(role=='choice' for role,_ in keys) and ('choice','Guild') not in keys and len(keys)==6
+        rows=[cmd(150,[source.encode()],[32,0,0,1,1,1,255,0,0,100,0]),
+              cmd(150,[source.encode()],[48,0,0,1,1,1,255,0,0,100,0]),
+              cmd(122,[source.encode()],[1,0,0])]
+        e=b'\x8e'+u(0)+bytes(11)+st(b'Neutral')+u(len(rows))+b''.join(rows)+b'\x01'+u(0)+st(b'')+b'\x8f'+u(0)*5+b'\x90'+u(0)+st(b'')*100+b'\x91'+st(b'')+b'\x91'
+        r=Resource(b'\0W\0\0OLUFC\0\x90'+u(1)+e+b'\x90')
+        assert len(r.slots)==1 and r.slots[0][2]=='picture'
+        localized,n,c=r.build(bank.lookup)
+        target=r.reopen(localized)
+        assert n==1 and c==0 and r.same_structure(target)
+        assert target.slots[0][3]=='Guardar\r\n Equipo \nGuild\nAjustes\r\nObjetos\nTítulo\nVolver a oficina'
+        assert width(target.slots[0][3])<=r.slots.limits[r.slots[0][0]]
+        assert r.status_rows_applied==6 and r.status_rows_pending==0
+        # Non-rendered same literal fields must remain unchanged.
+        assert localized.count(source.encode())==2
     print('WOLF_V26_PICTURE_MENU_ROWS_OK',flush=True)
 
 def v27_neutral_interface_catalog_audit_tests(d):
     from wolf_inventory import summarize_catalog_families,compact_worker_report
     from wolf_bank import WolfBank
-    bank=WolfBank(d,d,'neutral-v27',collections.defaultdict(int))
-    expected={'Use the arrow keys to move.':'Usa las flechas para moverte.',
-              'Select an item from the list.':'Selecciona un objeto de la lista.',
-              'Your progress has been saved.':'Se ha guardado tu progreso.'}
-    for src,dst in expected.items():
-        assert bank.lookup('dialogue',src)==dst
-    assert bank.lookup('choice','Map')=='Mapa' and bank.lookup('choice','Help')=='Ayuda'
-    # Never change a command; synthetic catalog, no game content or model.
-    raw=b'/wait\r\nUse the arrow keys to move.\r\n/wait\r\nSelect an item from the list.\r\n'
-    doc=ExternalCatalog(raw,'legacy_evtext')
-    out,n,c=doc.build(bank.lookup)
-    assert n==2 and doc.same_structure(doc.reopen(out)) and out.count(b'/wait\r\n')==2
-    assert b'Usa las flechas para moverte.' in out and b'Selecciona un objeto de la lista.' in out
-    rows=[dict(kind='catalog',catalog_family='evtext',slots=10,applied=4,disk_verified=True,lookup_reasons={'pending':5,'rejected':1},unmodified={'incomplete_page':2}),
-          dict(kind='catalog',catalog_family='evtext',slots=3,applied=0,disk_verified=True),
-          dict(kind='catalog',catalog_family='evtext2',slots=8,applied=8,disk_verified=True),
-          dict(kind='catalog',catalog_family='evtext2',slots=9,applied=0,disk_verified=False),
-          dict(kind='catalog',catalog_family='private arbitrary name',slots=3,applied=0,disk_verified=False),
-          dict(kind='map',slots=99,applied=99)]
-    a=summarize_catalog_families(rows)
-    assert a['evtext']['files']==2 and a['evtext']['applied']==4 and a['evtext']['zero_applied_files']==1
-    assert a['evtext']['lookup_pending']==5 and a['evtext']['lookup_rejected']==1 and a['evtext']['unmodified_incomplete_page']==2
-    assert a['evtext2']['all_slots_changed_files']==1 and a['evtext2']['unverified_files']==1 and a['evtext2']['zero_applied_files']==0
-    assert a['other']['files']==1 and 'private arbitrary name' not in json.dumps(a)
-    assert compact_worker_report({'motor':18,'coverage_by_catalog_family':a})['coverage_by_catalog_family']==a
+    with closing(WolfBank(d,d,'neutral-v27',collections.defaultdict(int))) as bank:
+        expected={'Use the arrow keys to move.':'Usa las flechas para moverte.',
+                  'Select an item from the list.':'Selecciona un objeto de la lista.',
+                  'Your progress has been saved.':'Se ha guardado tu progreso.'}
+        for src,dst in expected.items():
+            assert bank.lookup('dialogue',src)==dst
+        assert bank.lookup('choice','Map')=='Mapa' and bank.lookup('choice','Help')=='Ayuda'
+        # Never change a command; synthetic catalog, no game content or model.
+        raw=b'/wait\r\nUse the arrow keys to move.\r\n/wait\r\nSelect an item from the list.\r\n'
+        doc=ExternalCatalog(raw,'legacy_evtext')
+        out,n,c=doc.build(bank.lookup)
+        assert n==2 and doc.same_structure(doc.reopen(out)) and out.count(b'/wait\r\n')==2
+        assert b'Usa las flechas para moverte.' in out and b'Selecciona un objeto de la lista.' in out
+        rows=[dict(kind='catalog',catalog_family='evtext',slots=10,applied=4,disk_verified=True,lookup_reasons={'pending':5,'rejected':1},unmodified={'incomplete_page':2}),
+              dict(kind='catalog',catalog_family='evtext',slots=3,applied=0,disk_verified=True),
+              dict(kind='catalog',catalog_family='evtext2',slots=8,applied=8,disk_verified=True),
+              dict(kind='catalog',catalog_family='evtext2',slots=9,applied=0,disk_verified=False),
+              dict(kind='catalog',catalog_family='private arbitrary name',slots=3,applied=0,disk_verified=False),
+              dict(kind='map',slots=99,applied=99)]
+        a=summarize_catalog_families(rows)
+        assert a['evtext']['files']==2 and a['evtext']['applied']==4 and a['evtext']['zero_applied_files']==1
+        assert a['evtext']['lookup_pending']==5 and a['evtext']['lookup_rejected']==1 and a['evtext']['unmodified_incomplete_page']==2
+        assert a['evtext2']['all_slots_changed_files']==1 and a['evtext2']['unverified_files']==1 and a['evtext2']['zero_applied_files']==0
+        assert a['other']['files']==1 and 'private arbitrary name' not in json.dumps(a)
+        assert compact_worker_report({'motor':18,'coverage_by_catalog_family':a})['coverage_by_catalog_family']==a
     print('WOLF_V27_NEUTRAL_INTERFACE_CATALOG_AUDIT_OK',flush=True)
 
 def v28_neutral_short_notice_tests(d):
     from wolf_bank import WolfBank
     # Exact ordinary phrases, including punctuation and case. Retain control
     # and physical page delimiters; never assemble an incomplete mixed page.
-    bank=WolfBank(d,d,'neutral-v28',collections.defaultdict(int))
-    expected={'Okay!':'¡De acuerdo!','OF COURSE!':'¡POR SUPUESTO!',
-              'Thank you very much.':'Muchas gracias.','Excuse me...':'Disculpa...',
-              'See you tomorrow!':'¡Hasta mañana!','Good luck…':'Buena suerte…'}
-    for src,dst in expected.items():
-        assert bank.lookup('dialogue',src)==dst,(src,bank.last_lookup_reason)
-        assert bank.segments('dialogue',src) and bank.prior('dialogue',src)==dst
-    for source in ('Hmm...','Ah...','Ah...!!','Alice'):
-        assert bank.lookup('dialogue',source)==source
-    raw=b'/wait\r\nOkay!\r\n/wait\r\nOf course!\r\n/wait\r\nThank you very much.\r\n/wait\r\nUnknown ordinary test phrase.\r\n'
-    doc=ExternalCatalog(raw,'legacy_evtext');out,n,_=doc.build(bank.lookup)
-    assert n==3 and doc.same_structure(doc.reopen(out))
-    assert b'De acuerdo!\r\n' in out and b'Por supuesto!\r\n' in out and b'Muchas gracias.\r\n' in out
-    assert b'Unknown ordinary test phrase.\r\n' in out and out.count(b'/wait\r\n')==4
-    # A valid cached version wins over the neutral fallback.
-    bank.known['dialogue','Okay!']='¡Está bien!'
-    assert bank.lookup('dialogue','Okay!')=='¡Está bien!'
-    # Unresolved adjacent line retains the whole original page.
-    raw=b'/wait\r\nOkay!\r\nUnknown ordinary test phrase.\r\n'
-    doc=ExternalCatalog(raw,'legacy_evtext')
-    class Lookup:
-        def __call__(self,role,text):return bank.lookup(role,text)
-        def needs_translation(self,role,text):return bank.needs_translation(role,text)
-    out,n,_=doc.build(Lookup());assert n==0 and out==raw
+    with closing(WolfBank(d,d,'neutral-v28',collections.defaultdict(int))) as bank:
+        expected={'Okay!':'¡De acuerdo!','OF COURSE!':'¡POR SUPUESTO!',
+                  'Thank you very much.':'Muchas gracias.','Excuse me...':'Disculpa...',
+                  'See you tomorrow!':'¡Hasta mañana!','Good luck…':'Buena suerte…'}
+        for src,dst in expected.items():
+            assert bank.lookup('dialogue',src)==dst,(src,bank.last_lookup_reason)
+            assert bank.segments('dialogue',src) and bank.prior('dialogue',src)==dst
+        for source in ('Hmm...','Ah...','Ah...!!','Alice'):
+            assert bank.lookup('dialogue',source)==source
+        raw=b'/wait\r\nOkay!\r\n/wait\r\nOf course!\r\n/wait\r\nThank you very much.\r\n/wait\r\nUnknown ordinary test phrase.\r\n'
+        doc=ExternalCatalog(raw,'legacy_evtext');out,n,_=doc.build(bank.lookup)
+        assert n==3 and doc.same_structure(doc.reopen(out))
+        assert b'De acuerdo!\r\n' in out and b'Por supuesto!\r\n' in out and b'Muchas gracias.\r\n' in out
+        assert b'Unknown ordinary test phrase.\r\n' in out and out.count(b'/wait\r\n')==4
+        # A valid cached version wins over the neutral fallback.
+        bank.known['dialogue','Okay!']='¡Está bien!'
+        assert bank.lookup('dialogue','Okay!')=='¡Está bien!'
+        # Unresolved adjacent line retains the whole original page.
+        raw=b'/wait\r\nOkay!\r\nUnknown ordinary test phrase.\r\n'
+        doc=ExternalCatalog(raw,'legacy_evtext')
+        class Lookup:
+            def __call__(self,role,text):return bank.lookup(role,text)
+            def needs_translation(self,role,text):return bank.needs_translation(role,text)
+        out,n,_=doc.build(Lookup());assert n==0 and out==raw
     print('WOLF_V28_NEUTRAL_SHORT_NOTICES_PUNCTUATION_AND_PAGE_GUARD_OK',flush=True)
 
 def v29_neutral_question_punctuation_tests(d):
