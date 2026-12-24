@@ -2265,6 +2265,23 @@ def v35_mixed_reader_tests(d):
     merged,offsets=merge_mixed_coverage(catalog,old,proposal,prior)
     assert len(offsets)==2 and merged==old.replace(b'Read the book.',b'Lee el libro.')
     assert not merge_mixed_coverage(catalog,old,proposal.replace(b'/wait',b'/fin'),prior)
+    bank=WolfBank(folder,folder,'3'*64,collections.defaultdict(int))
+    marked=b'/wait\r\nVisitor:\r\n*Knock* *Slam*!\r\n*label\r\n'
+    try:
+        assert not ExternalCatalog(marked,'verified_evtext').slots
+        bank.mixed_display=True
+        annotated=ExternalCatalog(marked,'verified_evtext',mixed=True)
+        assert len(annotated.slots)==1
+        assert annotated.build(bank.lookup)==(marked.replace(b'*Knock* *Slam*!',b'*Toc* *Pum*!'),1,0)
+        assert not annotated.build(lambda *args:'*ok* /pause')[1]
+        assert not annotated.build(lambda *args:'*ok*')[1]
+        assert bank.lookup('dialogue','[Endings] hint')=='[Finales] pista'
+        bank.known['dialogue','Old gate']='Puerta vieja'
+        assert bank.lookup('dialogue','[S04: Old gate] hint')=='[S04: Puerta vieja] pista'
+        assert bank.lookup('dialogue',r'Obtained \c[1]\cself[5]\c[0]!')==r'Obtenido \c[1]\cself[5]\c[0]!'
+        assert not bank.segments('dialogue','[Private_ID] hint')
+    finally:bank.close()
+    print('WOLF_V35_1_MIXED_HINT_AND_PAIRED_MARKS_OK',flush=True)
     print('WOLF_V35_MIXED_READER_NPC_CONTROLS_AND_READBACK_OK',flush=True)
 
 def v34_legacy_native_read_path_tests(d):

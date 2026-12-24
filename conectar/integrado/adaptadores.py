@@ -396,6 +396,7 @@ class Adapter:
                     indirect_map='cos-en'
             except (OSError,ValueError):pass
             self.bank.my_ui=indirect_map=='my-v210'
+            self.bank.mixed_display=indirect_map=='mixed-v35'
             self.worker.update(indirect_display_contract=indirect_map or 'absent',indirect_display_dialogues=0,my_verified_ui_fields=0,map_display_call_resources=0,map_display_call_slots=0,npc_script_fields=0,npc_script_pages=0)
             cores={root/'Data'/folder:{name:('not_parsed' if (root/'Data'/folder/name).is_file() else 'absent') for name in NATIVE_CORE} for folder,root in locales.items()}
             for folder,root in locales.items():
@@ -473,7 +474,7 @@ class Adapter:
                         self.worker['native_csv_cells']+=len(doc.slots)
                         self.worker['native_csv_multiline']+=doc.unsupported_multiline
                     else:
-                        doc=ExternalCatalog(data,kind)
+                        doc=ExternalCatalog(data,kind,mixed=(kind=='verified_evtext' and self.bank.mixed_display))
                         doc.opening_priority=opening_slots(path.relative_to(root/'Data'),doc)
                         if kind=='event_csv' and path.stem in ('0','1','10','100'):
                             doc.opening_priority={a for a,_,_,_ in doc.slots[:24]}

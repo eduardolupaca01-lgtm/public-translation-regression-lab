@@ -257,6 +257,52 @@ def display_reflow(src,key,dst):
         return dst
     return result
 
+
+# Literal words that appear between paired emphasis marks in display text.
+# Keep punctuation and embedded WOLF controls out of individual model keys.
+MIXED_CUES={
+    'knock':'Toc','cough':'Tos','sigh':'Suspiro','slam':'Pum','bam':'Pum','smack':'Zas',
+    'gulp':'Glup','glug':'Glu','drip':'Gota','swish':'Fiu','slosh':'Chapoteo',
+    'pant':'Jadeo','twitch':'Espasmo','shudder':'Escalofrío','spasm':'Espasmo',
+    'shake':'Sacudida','jerk':'Tirón','spray':'Rocío','splash':'Chapoteo',
+    'spurt':'Chorro','squirt':'Chorro','squelch':'Chof','squish':'Chof',
+    'splat':'Plaf','sploosh':'Chof','splut':'Chof','splort':'Chof','splurt':'Chof',
+    'schplort':'Chof','schplurt':'Chof','squorch':'Chof','glop':'Glup',
+    'schlorp':'Glup','schlurp':'Glup','slurp':'Sorbido','suck':'Succión',
+    'kiss':'Beso','smooch':'Muac','lick':'Lamido','thrust':'Empuje',
+    'rub':'Roce','grind':'Fricción','flick':'Golpecito','squeeze':'Apretón',
+}
+MIXED_NOTICES={'hint':'pista','obtained':'Obtenido','endings':'Finales'}
+MIXED_HINT=re.compile(r"\[((?:[A-Z][0-9]{2,4}: )?)([A-Za-z][A-Za-zÀ-ÿ0-9 :.'’!?-]{1,140})\]([ \t]+)(hint)",re.I)
+MIXED_STAR=re.compile(r"\*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .,'!?-]{0,45})\*")
+def mixed_cue(text):
+    if len(text)>48 or not text.startswith('*') or not MIXED_STAR.fullmatch(text):return None
+    key=re.sub(r'([a-z])\1{2,}',r'\1',text[1:-1].casefold())
+    return '*'+MIXED_CUES[key]+'*' if key in MIXED_CUES else None
+
+def mixed_plan(text,names):
+    hint=MIXED_HINT.fullmatch(text)
+    if hint:
+        return [(False,'['+hint[1],'['+hint[1]),(True,hint[2],hint[2]),
+                (False,']'+hint[3],']'+hint[3]),(True,hint[4],hint[4])]
+    if '*' not in text or not MIXED_STAR.search(text):return None
+    result=[]
+    for active,part in parts(text,names):
+        if not active:
+            result.append((False,part,part));continue
+        pos=0
+        def tail(src):
+            if src:
+                for a,k in parts(src,names):
+                    result.append((a and bool(re.search('[A-Za-zÀ-ÿぁ-ヿ一-鿿]',k)),k,k))
+        for m in MIXED_STAR.finditer(part):
+            tail(part[pos:m.start()])
+            if mixed_cue(m[0]):result.append((True,m[0],m[0]))
+            else:result.extend(((False,'*','*'),(True,m[1],m[1].lower()),(False,'*','*')))
+            pos=m.end()
+        tail(part[pos:])
+    return result
+
 class WolfBank(Bank):
     def __init__(self,root,side,sha,stats,content_id=None,related_content=()):
         super().__init__(root,side,content_id or sha,stats)
@@ -460,6 +506,7 @@ class WolfBank(Bank):
         return (key.strip() in LANGUAGE_IDS or key.strip(' \t.!?,:…').casefold() in self.names or
                 bool(re.fullmatch(r'[0-9\W]+',key)) or bool(PHONETIC.fullmatch(key.strip(' .!?,…'))) or key in ('HP','MP','SP','EXP','LV','OK'))
     def eligible(self,role,key,contextual=()):
+        if role=='dialogue' and getattr(self,'mixed_display',False) and (key.casefold() in MIXED_NOTICES or mixed_cue(key)):return True
         notice=role=='dialogue' and key.casefold() in SYSTEM_NOTICES
         if self.protected(key) and not (notice or getattr(self,'my_ui',False) and role=='choice' and key.casefold() in self.choice_labels() and key not in LANGUAGE_IDS):return False
         if notice:return True
@@ -492,6 +539,9 @@ class WolfBank(Bank):
             line_break=False
         return frozenset(contextual)
     def plans(self,role,text):
+        if role=='dialogue' and getattr(self,'mixed_display',False):
+            mixed=mixed_plan(text,self.names)
+            if mixed:return [mixed]
         plans=[list(units(text,role,self.names))]
         if role=='dialogue':
             plans.append([(active,k,k) for active,k in parts(text,self.names)])
@@ -524,6 +574,12 @@ class WolfBank(Bank):
         return keys
     def prior(self,role,text):
         if text.strip() in LANGUAGE_IDS:return text
+        if role=='dialogue' and getattr(self,'mixed_display',False):
+            mapped=MIXED_NOTICES.get(text.casefold()) or mixed_cue(text)
+            if mapped:
+                if self.known.get((role,text))!=mapped:
+                    self.known[role,text]=mapped;self.stats['dictionary']+=1
+                return mapped
         if role=='dialogue' and text.casefold() in SYSTEM_NOTICES:
             k=role,text
             value=SYSTEM_NOTICES[text.casefold()]

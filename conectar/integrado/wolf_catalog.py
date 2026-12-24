@@ -42,7 +42,14 @@ EVTEXT_KINDS=('evtext','legacy_evtext','verified_evtext')
 EVTEXT_STRICT=('legacy_evtext','verified_evtext')
 EVTEXT_ACTOR=re.compile(r"[A-Za-zÀ-ÿぁ-ヿ一-鿿0-9 ・.'’!?()（）-]{1,35}[:：]")
 
-def event_lines(text,narration_starts=None,legacy=False):
+def marked_prose(s):
+    # Paired emphasis/onomatopoeia only. A bare *label may be a directive.
+    s=s.strip()
+    if not re.match(r"^\*[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .,'!?-]{0,45}\*",s):return False
+    plain=ESCAPE.sub('',s)
+    return not any(c in plain for c in '/\\<>{}[]#=$%_@|') and plain.count('*')%2==0
+
+def event_lines(text,narration_starts=None,legacy=False,mixed=False):
     """Slash commands/comments and the initial actor line of each page are immutable."""
     actor=True
     for p,q,v in lines(text):
@@ -53,6 +60,10 @@ def event_lines(text,narration_starts=None,legacy=False):
             actor=True;continue
         if not s:
             actor=True;continue
+        if mixed and marked_prose(s):
+            actor=False
+            yield p,q,'dialogue',v
+            continue
         if s.startswith('/') or legacy and s.startswith(('*','@','#','$','<','[','【','※','◆','■','●','＞','>','＝','=')):continue
         if legacy and EVTEXT_ACTOR.fullmatch(s):
             actor=False;continue
@@ -166,8 +177,10 @@ def event_csv_fields(text):
             yield a,b,'dialogue',v
 
 class ExternalCatalog:
+    mixed=False
     variable_dialogue=False;compressed=False;layout_applied=0;fit_skipped=0
-    def __init__(self,raw,kind):
+    def __init__(self,raw,kind,*,mixed=False):
+        self.mixed=mixed and kind=='verified_evtext'
         self.source=raw;self.kind=kind;self.misses=collections.Counter();self.layout={}
         # Respect explicit encoding signatures before checking the known
         # catalog grammar. Never guess an ambiguous encoding or a new
@@ -197,7 +210,7 @@ class ExternalCatalog:
             require(re.search(grammar,self.body),'CATALOGO_EVENTO')
             self.evtext_narration_starts=set()
             self.actor_names={v.strip()[:-1] for _,_,v in lines(self.body) if EVTEXT_ACTOR.fullmatch(v.strip())} if kind in EVTEXT_STRICT else set()
-            self.slots=list(event_lines(self.body,self.evtext_narration_starts,kind in EVTEXT_STRICT))
+            self.slots=list(event_lines(self.body,self.evtext_narration_starts,kind in EVTEXT_STRICT,self.mixed))
         elif kind=='tags':
             require(TAG.search(self.body),'CATALOGO_TAGS')
             self.slots=list(tagged(self.body))
@@ -206,12 +219,14 @@ class ExternalCatalog:
         elif kind=='scene_script':self.slots=list(scene_script(self.body))
         else:raise ValueError('CATALOGO_TIPO')
         self.counts=collections.Counter(r for _,_,r,_ in self.slots)
-    def reopen(self,raw):return ExternalCatalog(raw,self.kind)
+    def reopen(self,raw):return ExternalCatalog(raw,self.kind,mixed=self.mixed)
     def same_structure(self,other):
         if self.bom!=other.bom or self.codec!=other.codec or self.kind!=other.kind or self.bad_lines!=other.bad_lines or len(self.slots)!=len(other.slots):return False
         a=b=0
         for (p,q,r,_),(i,j,k,_) in zip(self.slots,other.slots):
             if r!=k or self.body[a:p]!=other.body[b:i]:return False
+            if self.mixed and self.body[p:q].lstrip().startswith('*') and (
+                not marked_prose(other.body[i:j]) or self.body[p:q].count('*')!=other.body[i:j].count('*')):return False
             a,b=q,j
         return self.body[a:]==other.body[b:]
     def groups(self):
@@ -219,6 +234,7 @@ class ExternalCatalog:
         for slot in self.slots:
             a,b,role,src=slot
             if (self.kind in (*EVTEXT_KINDS,'tags','scene_script') and role=='dialogue' and groups and
+                    not (self.mixed and (src.lstrip().startswith('*') or groups[-1][-1][3].lstrip().startswith('*'))) and
                     groups[-1][-1][2]=='dialogue' and self.body[groups[-1][-1][1]:a] in ('\r\n','\n','\r')):
                 groups[-1].append(slot)
             else:groups.append([slot])
@@ -241,7 +257,10 @@ class ExternalCatalog:
                     self.misses['invisible_result']+=1;blocked=True;continue
                 if any(unicodedata.category(c)=='Cc' and not (self.kind=='event_csv' and c in '\r\n\t') for c in ESCAPE.sub('',dst)):
                     self.misses['invalid_display_control']+=1;blocked=True;continue
-                if (self.kind in EVTEXT_STRICT and (dst.lstrip().startswith(('*','@','#','$','<','[','【','※','◆','■','●','＞','>','＝','=')) or EVTEXT_ACTOR.fullmatch(dst.strip()))) or (self.kind=='scene_script' and SCENE_CONTROL.match(dst.strip())) or ESCAPE.findall(src)!=ESCAPE.findall(dst) or '\0' in dst or re.search(r'<<#|<</#>>',dst) or dst.lstrip().startswith(('/', '@','---')) or not dst.strip() or (self.kind!='event_csv' and ('\r' in dst or '\n' in dst)):
+                marked=self.mixed and marked_prose(src)
+                if marked and (not marked_prose(dst) or src.count('*')!=dst.count('*')):
+                    self.misses['control']+=1;blocked=True;continue
+                if (self.kind in EVTEXT_STRICT and ((dst.lstrip().startswith('*') and not marked) or dst.lstrip().startswith(('@','#','$','<','[','【','※','◆','■','●','＞','>','＝','=')) or EVTEXT_ACTOR.fullmatch(dst.strip()))) or (self.kind=='scene_script' and SCENE_CONTROL.match(dst.strip())) or ESCAPE.findall(src)!=ESCAPE.findall(dst) or '\0' in dst or re.search(r'<<#|<</#>>',dst) or dst.lstrip().startswith(('/', '@','---')) or not dst.strip() or (self.kind!='event_csv' and ('\r' in dst or '\n' in dst)):
                     self.misses['control']+=1;blocked=True;continue
                 # The translated first narration line must never become a
                 # speaker declaration. Retain an introductory punctuation
