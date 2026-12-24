@@ -1253,6 +1253,66 @@ def v17_indirect_and_storage_tests(d):
         assert set(z.namelist())=={'audit-original/Data/Unknown.txt','audit-private/Data/Unknown.txt','manifest.json'}
     print('WOLF_V17_INDIRECT_DISPLAY_ACTIVE_PAGES_AND_LITE_MEDIA_OK',flush=True)
 
+def v18_my_tests(d):
+    import hashlib
+    from unittest.mock import patch
+    import wolf_text as wt
+    from wolf_archive import prepare_map_alias_update,legacy_media_aliases
+    root=Path(d)/'v18-my';home=root/'home';copy=root/'copy';side=root/'side'
+    for path in (home,copy):
+        (path/'Data/MapData').mkdir(parents=True)
+        (path/'Data/Picture').mkdir()
+    side.mkdir()
+    name=b'NeutralConfirm';hint=b'NeutralHint'
+    args=[0,16789539,10,0,1,0,0,1600031]
+    rows=[cmd(300,[name,b'Are you sure?',b'Yes\nNo'],args),
+          cmd(300,[hint,b'Welcome to town.'],[0,4112,0]),
+          cmd(300,[b'Unverified',b'Are you sure?',b'Yes\nNo'],args)]
+    e=b'\x8e'+u(0)+bytes(11)+st(b'Neutral')+u(len(rows))+b''.join(rows)+b'\x01'+u(0)+st(b'')+b'\x8f'+u(0)*5+b'\x90'+u(0)+st(b'')*100+b'\x91'+st(b'')+b'\x91'
+    raw=b'\0W\0\0OLUFC\0\x90'+u(1)+e+b'\x90'
+    digest=lambda b:hashlib.sha256(b).hexdigest()
+    with patch.object(wt,'MY_CONFIRM_NAME',digest(name)),patch.object(wt,'MY_HINT_NAME',digest(hint)):
+        assert not Resource(raw).slots
+        doc=Resource(raw,indirect_display_profile='my-v210')
+        assert [(r,t) for _,_,r,t in doc.slots]==[('dialogue','Are you sure?'),('choice','Yes\nNo'),('dialogue','Welcome to town.')]
+        values={'Are you sure?':'¿Confirmas?','Yes\nNo':'Sí\nNo','Welcome to town.':'Bienvenido.'}
+        changed,n,c=doc.build(lambda r,t:values.get(t,t))
+        assert n==3 and c==1 and doc.same_structure(doc.reopen(changed))
+        assert b'Unverified' in changed and b'Yes\nNo' in changed
+        bad,n,c=doc.build(lambda r,t:'Sí / No' if t=='Yes\nNo' else t)
+        assert bad==raw and n==0 and doc.misses['choice_layout']==1
+    bank=WolfBank(root,side,'neutral-v18',collections.defaultdict(int));bank.my_ui=True
+    assert bank.lookup('choice','Yes\nNo',preserve_breaks=True)=='Sí\nNo'
+    assert bank.lookup('choice','Easy')=='Fácil'
+    assert bank.lookup('choice','Hard')=='Difícil'
+    assert bank.lookup('choice','Normal')=='Normal'
+    # The alias is private, owned and validated. Refuse collisions.
+    original=home/'Data/MapData/map.mps';original.write_bytes(b'original')
+    canonical=copy/'Data/MapData/map.mps';canonical.write_bytes(b'old')
+    alias=copy/'Data/MapData/map-alias.mps';alias.write_bytes(b'old')
+    receipt=side/'wolf-path-aliases-v1.json'
+    receipt.write_text(json.dumps({'files':{alias.name:digest(b'old')},'sources':{alias.name:canonical.name},'acp':1252}))
+    sync=prepare_map_alias_update(copy,side,canonical,b'new')
+    canonical.write_bytes(b'new');assert sync() and alias.read_bytes()==b'new' and original.read_bytes()==b'original'
+    assert json.loads(receipt.read_text())['files'][alias.name]==digest(b'new')
+    assert not prepare_map_alias_update(copy,side,canonical,b'new')()
+    alias.write_bytes(b'unowned')
+    try:prepare_map_alias_update(copy,side,canonical,b'next')
+    except PermissionError:pass
+    else:raise AssertionError('Unowned alias accepted')
+    assert alias.read_bytes()==b'unowned' and canonical.read_bytes()==b'new'
+    # Internal hardlink deduplication never shares an inode with the original.
+    src=home/'Data/Picture/画像.png';src.write_bytes(b'X'*8192)
+    private=copy/'Data/Picture/画像.png';shutil.copyfile(src,private)
+    alternate=copy/'Data/Picture/alias.png';shutil.copyfile(src,alternate)
+    report={};convert=lambda b:'alias.png' if b==src.name.encode('cp932') else b.decode('ascii')
+    legacy_media_aliases(home,copy,side,report,convert,private_links=True)
+    assert not os.path.samefile(src,private)
+    if report['legacy_asset_link_files']:
+        assert os.path.samefile(private,alternate) and report['legacy_asset_link_bytes']==8192
+        private.write_bytes(b'changed');assert alternate.read_bytes()==b'changed' and src.read_bytes()==b'X'*8192
+    print('WOLF_V18_VERIFIED_UI_CHOICE_LAYOUT_PRIVATE_ALIAS_OK',flush=True)
+
 def run():
     with tempfile.TemporaryDirectory() as d:
         # Match lectura.py: its executable directory is already resolved.
@@ -1260,6 +1320,7 @@ def run():
         # Canonicalize the fixture root, without weakening any path check.
         d=str(Path(d).resolve())
         v17_indirect_and_storage_tests(d)
+        v18_my_tests(d)
         stats=collections.defaultdict(int);bank=WolfBank(d,d,'neutral',stats)
         assert bank.lookup('choice','Start')=='Jugar'
         assert bank.lookup('choice','Continue')=='Seguir'

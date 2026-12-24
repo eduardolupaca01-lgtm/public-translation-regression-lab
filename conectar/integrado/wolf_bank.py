@@ -23,6 +23,10 @@ LABELS={
  'physical':'Físico','talk':'Hablar','take a bath':'Bañarse','go to bed':'Dormir','energy':'Energía',
  'bulletin board':'Tablón','reservations':'Reservas','facilities':'Instalaciones','my room':'Mi cuarto','late night':'Madrugada',
 }
+MY_UI_LABELS={**LABELS,'easy':'Fácil','normal':'Normal','hard':'Difícil',
+              'profile':'Perfil','full name':'Nombre','occupation':'Ocupación',
+              'student':'Estudiante','follow':'Seguidos','follower':'Seguidores',
+              'followers':'Seguidores','hobbies':'Aficiones','money':'Dinero'}
 # A standalone speaker line followed by quoted speech is not dialogue.
 ACTOR=re.compile(r"^((?:[A-ZÀ-Ü][A-Za-zÀ-ÿ'-]{1,23}(?: [A-ZÀ-Ü][A-Za-zÀ-ÿ'-]{1,23}){0,2}|[ぁ-ヿ一-鿿]{1,12}))(\r?\n)(?=[\t ]*[“\"「『])")
 COLON_ACTOR=re.compile(r"^([A-ZÀ-Üぁ-ヿ一-鿿][A-Za-zÀ-ÿぁ-ヿ一-鿿 ・.'’-]{0,34})[:：][ \t]*(?:\r\n|\n|\r)")
@@ -320,12 +324,14 @@ class WolfBank(Bank):
         self.models[lang]=(translator,src,dst,eos)
         self.stats.update(ready=True,state='ready',phase='ready')
         return self.models[lang]
+    def choice_labels(self):
+        return MY_UI_LABELS if getattr(self,'my_ui',False) else LABELS
     def protected(self,key):
         return (key.strip() in LANGUAGE_IDS or key.strip(' \t.!?,:…').casefold() in self.names or
                 bool(re.fullmatch(r'[0-9\W]+',key)) or bool(PHONETIC.fullmatch(key.strip(' .!?,…'))) or key in ('HP','MP','SP','EXP','LV','OK'))
     def eligible(self,role,key,contextual=()):
-        if self.protected(key):return False
-        return (role in ('choice','dialogue') and key.casefold() in LABELS or bool(literal(key,role)) or wolf_plain(key) and
+        if self.protected(key) and not (getattr(self,'my_ui',False) and role=='choice' and key.casefold() in self.choice_labels() and key not in LANGUAGE_IDS):return False
+        return (role in ('choice','dialogue') and key.casefold() in self.choice_labels() or bool(literal(key,role)) or wolf_plain(key) and
             (role=='choice' or JP.search(key) or ' ' in key or not re.fullmatch(r'[A-Z][a-z]+',key)
              or role=='dialogue' and key in contextual
              or key.casefold() in ('hello','hi','hey','thanks','sorry','wait','stop','welcome','goodbye','yes','no','please','okay','really','what','why','when','where','who','fine','good','great','enough','help','hmm','well','sure','right','wrong','listen','look','careful')))
@@ -386,10 +392,10 @@ class WolfBank(Bank):
         return keys
     def prior(self,role,text):
         if text.strip() in LANGUAGE_IDS:return text
-        if (role=='choice' or role=='dialogue' and text.casefold() in ('値','energy','name','townsfolk opinion')) and text.casefold() in LABELS:
+        if (role=='choice' or role=='dialogue' and text.casefold() in ('値','energy','name','townsfolk opinion')) and text.casefold() in self.choice_labels():
             k=role,text
-            if k not in self.known:
-                value=LABELS[text.casefold()]
+            if k not in self.known or getattr(self,'my_ui',False) and self.known[k].casefold()!=self.choice_labels()[text.casefold()].casefold():
+                value=self.choice_labels()[text.casefold()]
                 if text.isupper():value=value.upper()
                 self.known[k]=value;self.stats['dictionary']+=1
             return self.known[k]
@@ -432,7 +438,7 @@ class WolfBank(Bank):
             if not (value and value!=text and ESCAPE.findall(value)==ESCAPE.findall(text) and
                     (not actor or value.startswith(actor)) and
                     (not visible_payload(text[len(actor):]) or visible_payload(value[len(actor):])) and
-                    (not lost_names(text,value,self.names) or text.casefold() in LABELS and value.casefold()==LABELS[text.casefold()].casefold()) and
+                    (not lost_names(text,value,self.names) or text.casefold() in self.choice_labels() and value.casefold()==self.choice_labels()[text.casefold()].casefold()) and
                     len(value)<=max(35,int(len(text)*(4 if JP.search(text) else 2))+5)):return False
             if english_residual(ESCAPE.sub('',text[len(actor):]),ESCAPE.sub('',value[len(actor):]),self.names):
                 reasons.add('mixed_language');return False
@@ -442,9 +448,11 @@ class WolfBank(Bank):
         for plan in plans:
             out=[];complete=True
             for active,src,key in plan:
-                if not active or self.protected(key):out.append(src);continue
+                if not active or (self.protected(key) and not (getattr(self,'my_ui',False) and role=='choice' and key.casefold() in self.choice_labels() and key not in LANGUAGE_IDS)):out.append(src);continue
                 if self.eligible(role,key,contextual):
                     value=self.prior(role,key)
+                    if getattr(self,'my_ui',False) and role=='choice' and value==key and key.casefold() in MY_UI_LABELS:
+                        out.append(src);continue
                     localized=display_reflow(src,key,value) if value and value!=key else None
                     if localized is not None:found=True;out.append(localized);continue
                     reasons.add('rejected' if (role,key) in self.rejected else 'assembly' if value else 'pending')

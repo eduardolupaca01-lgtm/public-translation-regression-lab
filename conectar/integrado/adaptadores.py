@@ -389,7 +389,8 @@ class Adapter:
                 elif map_call_cores and set(map_call_cores.values())==set(DISPLAY_CALL_CORES):
                     indirect_map='cos-en'
             except (OSError,ValueError):pass
-            self.worker.update(indirect_display_contract=indirect_map or 'absent',indirect_display_dialogues=0,map_display_call_resources=0,map_display_call_slots=0,npc_script_fields=0,npc_script_pages=0)
+            self.bank.my_ui=indirect_map=='my-v210'
+            self.worker.update(indirect_display_contract=indirect_map or 'absent',indirect_display_dialogues=0,my_verified_ui_fields=0,map_display_call_resources=0,map_display_call_slots=0,npc_script_fields=0,npc_script_pages=0)
             cores={root/'Data'/folder:{name:('not_parsed' if (root/'Data'/folder/name).is_file() else 'absent') for name in NATIVE_CORE} for folder,root in locales.items()}
             for folder,root in locales.items():
                 if folder==basic_folder:continue
@@ -495,6 +496,7 @@ class Adapter:
                             self.worker['map_display_call_resources']+=1
                             self.worker['map_display_call_slots']+=doc.counts['display_call_dialogue']
                     self.worker['indirect_display_dialogues']+=doc.counts['indirect_display_dialogue']
+                    self.worker['my_verified_ui_fields']=self.worker.get('my_verified_ui_fields',0)+doc.counts['my_verified_ui_fields']
                     self.worker['npc_script_fields']+=doc.counts['npc_script_fields']
                     self.worker['npc_script_pages']+=sum(sum(active for active,_ in npc_script_parts(text)) for start,_,_,text in doc.slots if start in getattr(doc.slots,'npc_scripts',()))
                     self.worker['variable_dialogues']=self.worker.get('variable_dialogues',0)+doc.counts['variable_dialogue']
@@ -568,7 +570,7 @@ class Adapter:
                         script_primary.extend(self.bank.last_primary_keys)
                     keys=list(dict.fromkeys(keys));script_primary=list(dict.fromkeys(script_primary))
                 elif status:keys=list(dict.fromkeys(k for _,label,_,_ in status for k in self.bank.segments('choice',label)))
-                elif self.slug=='WOLF' and getattr(doc,'kind',None)=='event_csv':
+                elif self.slug=='WOLF' and (getattr(doc,'kind',None)=='event_csv' or start in getattr(doc.slots,'preserve_breaks',())):
                     keys=self.bank.segments(translation_role(role,text),text,preserve_breaks=True)
                 else:keys=[] if role=='hud' else self.bank.segments(translation_role(role,text) if self.slug=='WOLF' else role,text)
                 if not keys:self.worker['filtered']+=1
@@ -778,7 +780,7 @@ class Adapter:
             # scripts and non-aliased maps can be atomically replaced for
             # subsequent reads during the session.
             deferred={p for p in self.dirty if ((not isinstance(self.docs[p],ExternalCatalog) or getattr(self.docs[p],'native_static',False)) and
-                      (p.suffix.lower()!='.mps' or (self.worker.get('legacy_path_aliases',0) and (getattr(self,'wolf_alias_sources',None) is None or p.name.casefold() in self.wolf_alias_sources))))
+                      (p.suffix.lower()!='.mps' or (self.worker.get('legacy_path_aliases',0) and (getattr(self,'wolf_alias_sources',None) is None or (p.name.casefold() in self.wolf_alias_sources and self.worker.get('indirect_display_contract')!='my-v210')))))
                       or p.relative_to(self.copy).as_posix().casefold() in getattr(self,'wolf_script_alias_sources',())}
             self.worker['deferred_static_files']=len(set(getattr(self,'wolf_deferred',set()))|deferred)
             self.wolf_deferred=set(getattr(self,'wolf_deferred',set()))|deferred
@@ -798,11 +800,17 @@ class Adapter:
                     return result
                 if self.slug=='WOLF':
                     lookup.npc_page=lambda text:lookup('dialogue',text,preserve_breaks=True)
+                    lookup.with_breaks=lambda role,text:lookup(role,text,preserve_breaks=True)
                     lookup.needs_translation=getattr(self.bank,'needs_translation',None)
                     lookup.fit_alternative=getattr(self.bank,'fit_alternative',None)
                 raw,count,options=doc.build(lookup if self.slug=='WOLF' else self.bank.lookup)
                 if self.slug=='WOLF':
                     if not target.resolve().is_relative_to(self.copy) or not safe(target):raise ValueError('COPIA')
+                    sync_alias=None
+                    if (self.worker.get('indirect_display_contract')=='my-v210' and self.wolf_running
+                        and target.suffix.lower()=='.mps' and target.name.casefold() in getattr(self,'wolf_alias_sources',())):
+                        from wolf_archive import prepare_map_alias_update
+                        sync_alias=prepare_map_alias_update(self.copy,self.side,target,raw)
                     current=target.read_bytes()
                     if current!=raw:
                         if current!=doc.source and not doc.same_structure(doc.reopen(current)):raise ValueError('COPIA_DISTINTA')
@@ -813,6 +821,12 @@ class Adapter:
                         if not safe(target) or target.read_bytes()!=raw:
                             self.worker['disk_readback_failures']=self.worker.get('disk_readback_failures',0)+1
                             raise ValueError('COPIA_LECTURA_POSTERIOR')
+                    if sync_alias:
+                        try:
+                            if sync_alias():self.worker['my_live_alias_updates']=self.worker.get('my_live_alias_updates',0)+1
+                        except (OSError,ValueError):
+                            self.worker['my_live_alias_errors']=self.worker.get('my_live_alias_errors',0)+1
+                            raise PermissionError('ALIAS_EN_USO')
                     self.wolf_disk_verified.add(target)
                     self.ready[target]=(count,options)
                     if hasattr(self,'wolf_doc_partial'):self.wolf_doc_partial[target]=min(partial,count)

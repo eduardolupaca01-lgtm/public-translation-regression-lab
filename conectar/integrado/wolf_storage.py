@@ -143,6 +143,7 @@ def compact_assets(home,copy):
             try:src=checked(home,rel);checked(copy,rel)
             except ValueError:continue
             if not src.is_file() or dst.stat().st_size!=src.stat().st_size:continue
+            if dst.stat().st_nlink>1:continue # private alias still owns these blocks
             if dst.stat().st_size<32768:continue # avoid thousands of tiny I/O operations
             h=sha(dst)
             if sha(src)==h:entries[rel.as_posix()]=h;sizes[rel.as_posix()]=dst.stat().st_size

@@ -437,7 +437,7 @@ def windows_component(name):
         not any(c in name for c in '/\\:*?"<>|') and not any(ord(c)<32 for c in name) and
         name.split('.')[0].upper() not in ('CON','PRN','AUX','NUL',*(f'COM{i}' for i in range(1,10)),*(f'LPT{i}' for i in range(1,10))))
 
-def legacy_media_aliases(source,copy,side,worker,convert,acp=1252):
+def legacy_media_aliases(source,copy,side,worker,convert,acp=1252,private_links=False):
     """Only media files with a reversible, unique alias under the private Data tree."""
     worker.update(legacy_asset_aliases=0,legacy_asset_unresolved=0,legacy_asset_bytes=0)
     data=source/'Data';private=copy/'Data'
@@ -496,7 +496,7 @@ def legacy_media_aliases(source,copy,side,worker,convert,acp=1252):
                 if targets[key] and targets[key][0]==rel:continue
                 targets[key]=None;fail('alias_collision')
             else:targets[key]=(rel,alias,direction)
-    size=0;count=0;inverse=0
+    size=0;count=0;inverse=0;linked=0;link_bytes=0
     for pair in targets.values():
         if pair is None:continue
         rel,alias,direction=pair;src=private/rel;dst=private/alias
@@ -511,21 +511,40 @@ def legacy_media_aliases(source,copy,side,worker,convert,acp=1252):
                     if not ordinary(cursor) or not cursor.is_dir():raise ValueError('MEDIA_RUTA')
                 else:cursor.mkdir()
             if not dst.parent.resolve().is_relative_to(private.resolve()):raise ValueError('MEDIA_RUTA')
-            if dst.exists():
+            n=src.stat().st_size
+            # Only internal aliases of an independently copied private asset.
+            # Never link an original asset, an unverified destination, or a
+            # symlink/reparse point. Existing equal aliases can be deduplicated.
+            independent=(private_links and ordinary(data/rel) and (data/rel).is_file()
+                         and not os.path.samefile(src,data/rel))
+            if dst.exists() or dst.is_symlink():
                 if not ordinary(dst) or not dst.is_file() or sha(dst)!=sha(src):raise ValueError('MEDIA_COLISION')
+                if independent and not os.path.samefile(src,dst):
+                    temp=None
+                    try:
+                        with tempfile.TemporaryDirectory(dir=dst.parent) as d:
+                            temp=Path(d)/'alias';os.link(src,temp)
+                            if not os.path.samefile(src,temp) or os.path.samefile(temp,data/rel):raise ValueError('MEDIA_LINK')
+                            os.replace(temp,dst)
+                    except (OSError,ValueError):pass # Keep verified independent copy.
             else:
-                n=src.stat().st_size
-                if size+n>256<<20:raise ValueError('MEDIA_LIMITE')
-                # Exclusive create: do not overwrite any existing unrelated file.
-                with src.open('rb') as a,dst.open('xb') as b:
-                    try:shutil.copyfileobj(a,b)
-                    except OSError:
-                        b.close();dst.unlink(missing_ok=True);raise
-                size+=n
+                if independent:
+                    try:os.link(src,dst)
+                    except OSError:pass
+                if not dst.exists():
+                    if size+n>256<<20:raise ValueError('MEDIA_LIMITE')
+                    with src.open('rb') as a,dst.open('xb') as b:
+                        try:shutil.copyfileobj(a,b)
+                        except OSError:
+                            b.close();dst.unlink(missing_ok=True);raise
+                    size+=n
+            if independent and os.path.samefile(src,dst):
+                linked+=1;link_bytes+=n
             count+=1;inverse+=int(direction=='reverse')
         except (OSError,ValueError) as exc:fail(str(exc) if isinstance(exc,ValueError) and str(exc).startswith('MEDIA_') else 'io')
     worker.update(legacy_asset_aliases=count,legacy_asset_unresolved=sum(reasons.values()),legacy_asset_bytes=size,
-                  legacy_asset_inverse=inverse,legacy_asset_examined=len(files),legacy_asset_reasons=reasons)
+                  legacy_asset_inverse=inverse,legacy_asset_examined=len(files),legacy_asset_reasons=reasons,
+                  legacy_asset_link_files=linked,legacy_asset_link_bytes=link_bytes)
 
 def legacy_aliases(source,copy,side,worker,decoder=None,basic_folder=None):
     """Legacy map/media paths, preserving canonical names and private contents."""
@@ -537,7 +556,8 @@ def legacy_aliases(source,copy,side,worker,decoder=None,basic_folder=None):
     if not ordinary(common) or not common.is_file():return
     with common.open('rb') as f:
         if f.read(11)[:10]!=b'\0W\0\0OL\0FC\0':return
-    legacy_media_aliases(source,copy,side,worker,convert,acp)
+    from wolf_text import MY_DISPLAY_CORE
+    legacy_media_aliases(source,copy,side,worker,convert,acp,private_links=common.stat().st_size<=32<<20 and sha(common)==MY_DISPLAY_CORE)
     original=source/'Data/MapData';private=copy/'Data/MapData'
     if not ordinary(original) or not ordinary(private):return
     receipt=side/'wolf-path-aliases-v1.json';owned={}
@@ -577,6 +597,46 @@ def legacy_aliases(source,copy,side,worker,decoder=None,basic_folder=None):
     finally:tmp.unlink(missing_ok=True)
     worker.update(legacy_path_aliases=len(current),legacy_path_unresolved=failures)
     return {n.casefold() for n in sources.values()}
+
+def prepare_map_alias_update(copy,side,canonical,raw):
+    """Validate every alias before writing either name. Only translator-owned
+    aliases with exact recorded contents can change; game originals are never
+    linked or touched. On sharing violation the caller retries later."""
+    private=copy/'Data'/'MapData';receipt=side/'wolf-path-aliases-v1.json'
+    if (canonical.parent!=private or any(not ordinary(p) or not p.is_dir() for p in (copy,copy/'Data',private,side))
+        or not ordinary(receipt) or not receipt.is_file() or receipt.stat().st_size>2<<20):
+        raise PermissionError('ALIAS_RECIBO')
+    try:
+        rec=json.loads(receipt.read_text('utf8'));files=rec['files'];sources=rec['sources']
+        if not isinstance(files,dict) or not isinstance(sources,dict) or set(files)!=set(sources):raise ValueError('ALIAS_RECIBO')
+        desired=hashlib.sha256(raw).hexdigest();aliases=[]
+        for name,source in sources.items():
+            if not isinstance(source,str) or source.casefold()!=canonical.name.casefold():continue
+            if (not windows_component(name) or name.casefold()==canonical.name.casefold()
+                or Path(name).suffix.lower()!='.mps'):raise ValueError('ALIAS_RUTA')
+            dest=private/name
+            if not ordinary(dest) or not dest.is_file() or sha(dest) not in (files[name],desired):raise ValueError('ALIAS_COLISION')
+            aliases.append((name,dest))
+        if not aliases:raise ValueError('ALIAS_AUSENTE')
+    except (OSError,ValueError,KeyError,TypeError) as exc:raise PermissionError('ALIAS_RECIBO') from exc
+    def apply():
+        changed=False
+        for name,dest in aliases:
+            if sha(dest) not in (files[name],desired):raise ValueError('ALIAS_COLISION')
+            if sha(dest)!=desired:
+                with tempfile.NamedTemporaryFile(dir=private,delete=False) as f:
+                    tmp=Path(f.name);f.write(raw)
+                try:tmp.replace(dest)
+                finally:tmp.unlink(missing_ok=True)
+                if sha(dest)!=desired:raise ValueError('ALIAS_LECTURA')
+                changed=True
+            files[name]=desired
+        # Persist ownership even if a prior interrupted write already matched.
+        with tempfile.NamedTemporaryFile(dir=side,delete=False) as f:tmp=Path(f.name)
+        try:tmp.write_text(json.dumps(rec,ensure_ascii=False),'utf8');tmp.replace(receipt)
+        finally:tmp.unlink(missing_ok=True)
+        return changed
+    return apply
 
 def install_catalogs(home,copy,side,worker):
     """Materialize complete auxiliary archives as loose, verified local files."""

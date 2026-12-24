@@ -271,6 +271,36 @@ MY_NOTICE_NAMES={
 MY_NOTICE_SENTINEL='17afdd23d8fb4aa399ac232b5314be15ada66fda084587c9dc5861df95b6cd53'
 COS_PICTURE_CALLS={500246:(4116,7),500367:(4116,7),500654:(16781330,6),500505:(4113,4)}
 
+# Exact call contracts observed in the local diagnostic, with no game text
+# embedded. 238 splits argument 2 into a list of choices, 365 forwards a
+# notification, and 1270/1271 draw profile headings (other operands are
+# identifiers, image paths or values, not text slots).
+MY_CONFIRM_NAME='198e989b21c67195f79d5b862baca9a0c941e5d7796a42b64f8fecb012cdf180'
+MY_HINT_NAME='cb3dc539ae7c51a3420f6775a175e92c93c2ecfd9e12cb164336e465b91dd626'
+MY_HEADING_NAMES={
+    'daf66694794761b02793f3c304cbfd1e169ff523841bab298b6665e47110fc16':((28723,8,4),),
+    'cf168a26d5b182868fb36056832845011a069fa7f37f5e34d8b14971a6348685':((20548,10,5),(53316,10,5),(28740,10,5)),
+}
+MY_DB_PROOF=('95a92e8dcce336cc4e5873bd3ac48051b3053c509ad8a91d2aebe328d4a86f29','0bc9c3cce98b3c1fad5449323138e18be6600343af4e6cc764127ddf253dd5ad')
+# Typed presentation columns only. Name/ID/asset fields stay untouched.
+MY_DB_VISIBLE={(26,1):'choice',(26,2):'dialogue',(28,2):'dialogue',
+    (29,6):'dialogue',(43,0):'choice',(45,0):'choice',(47,0):'choice',
+    (76,1):'dialogue',(77,0):'choice',(79,0):'choice',(85,1):'dialogue'}
+MY_DB_PRIORITY={(29,6),(45,0)}
+def my_display_fields(profile,event,line,op,args,fields,route):
+    if profile!='my-v210' or route:return {}
+    if op==122 and event==558 and line==104 and tuple(args)==(1600009,0) and len(fields)==1:
+        return {0:'dialogue'}
+    if op!=300 or len(args)<2 or args[0]!=0 or len(fields)<2 or not fields[1][2]:return {}
+    name=hashlib.sha256(fields[0][2]).hexdigest()
+    shape=(args[1],len(args),len(fields))
+    if name==MY_CONFIRM_NAME and shape in ((16789539,8,3),(12323,7,3),(16781347,8,3)):
+        # Shape must remain stable even if the optional choice list is empty.
+        return {1:'dialogue',2:'choice'}
+    if name==MY_HINT_NAME and shape==(4112,3,2):return {1:'dialogue'}
+    if event==1267 and shape in MY_HEADING_NAMES.get(name,()):return {1:'choice'}
+    return {}
+
 def verified_indirect_display(profile,op,args,fields,route):
     if route or len(fields)<2 or not fields[1][2]:return None
     if profile=='my-v210' and op==300 and len(args)>=2 and args[0]==0:
@@ -361,7 +391,22 @@ def commands(r,counts,encoding,extra=False,review=None):
             require(op==121 and args in ([9000003,16,1600088,8192],[9000003,0xffffffff,0,0]) and not fields,'LAYOUT_CONTRATO')
             review.layout[argument_at+4]=struct.pack('<III',0xffffffff,0,0)
         role=None;selected=fields
-        if op==101 and len(fields)==1:role='dialogue'
+        my_fields=my_display_fields(getattr(review,'indirect_display_profile',None),getattr(review,'event',-1),line,op,args,fields,route)
+        if my_fields and isinstance(review,Slots):
+            for index,kind in sorted(my_fields.items()):
+                start,end,raw=fields[index]
+                try:source=raw.decode(encoding)
+                except UnicodeError:continue
+                review.append((start,end,kind,source));review.events[start]=getattr(review,'event',-1)
+                if getattr(review,'map_page',None) is not None:review.slot_pages[start]=review.map_page
+                if kind=='choice':
+                    review.limits[start]=max(width(source)+1,int(width(source)*1.55))
+                    if len(source.splitlines())>1:review.preserve_breaks.add(start)
+                    counts['variable_choice']+=1
+                else:counts['variable_dialogue']+=1
+                counts[kind]+=1;counts['indirect_display_dialogue']+=int(kind=='dialogue')
+                counts['my_verified_ui_fields']+=1
+        elif op==101 and len(fields)==1:role='dialogue'
         elif op==102 and 1<=len(fields)<=20:role='choice'
         # WOLF text-picture display (low byte 0x20); not file images (0x30),
         # movement/deletion or script strings. All numeric layout operands stay intact.
@@ -407,7 +452,7 @@ def commands(r,counts,encoding,extra=False,review=None):
             role='dialogue';selected=fields[1:]
         # Count unclassified strings by opcode and field index, never expose
         # their content or auto-promote assignments / identifiers.
-        marked={a for a,_,_ in selected} if role else set()
+        marked={a for a,_,_ in selected} if role else {fields[i][0] for i in my_fields}
         for idx,(start,_,raw) in enumerate(fields):
             inventory_field(review,start,raw,encoding)
             if start not in marked:audit_field(review,start,('command',op,len(args),idx),raw,encoding)
@@ -605,7 +650,7 @@ LANGUAGE_IDS=frozenset({'ENG','JPN','KOR','CHS','CHT','ZH-cn','ZH-tw','EN','JA',
 
 class Slots(list):
     def __init__(self,character_message=False,center_choices=False,variable_dialogue=False):
-        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set();self.calls={};self.events={};self.slot_pages={};self.native_dialogue={};self.picture_geometry={};self.audit_fields={};self.audit_limited=False;self.field_inventory={};self.field_count=0;self.inventory_limited=False;self.csv_io_refs=set();self.csv_input_refs={};self.csv_input_count=0;self.csv_input_limited=False;self.menu_groups={};self.menu_members={};self.npc_scripts=set()
+        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set();self.calls={};self.events={};self.slot_pages={};self.native_dialogue={};self.picture_geometry={};self.audit_fields={};self.audit_limited=False;self.field_inventory={};self.field_count=0;self.inventory_limited=False;self.csv_io_refs=set();self.csv_input_refs={};self.csv_input_count=0;self.csv_input_limited=False;self.menu_groups={};self.menu_members={};self.npc_scripts=set();self.preserve_breaks=set()
 def dialogue_geometry(slots):
     # Inference from original, plain direct message commands in the same
     # event. A custom renderer or control sequence is not assumed to wrap.
@@ -865,6 +910,9 @@ def database(body,project,codec,fmt,review,evidence=None):
                 if review is None:continue
                 field=fields[i]
                 role=database_role(table,field,row)
+                if getattr(review,'my_db_profile',False):
+                    role=MY_DB_VISIBLE.get((table_idx,i),role)
+                    if (table_idx,i) in MY_DB_PRIORITY or table_idx==63 and role=='dialogue':review.priority.add(start)
                 if (getattr(review,'npc_script_profile',False) and table_idx==28 and i==6
                     and len(fields)==7 and unicodedata.normalize('NFKC',table)=='マップキャラ配置マスタ' and field=='テキスト'
                     and any(active for active,_ in npc_script_parts(source))):
@@ -932,6 +980,10 @@ class Resource:
         resource_hash=hashlib.sha256(data).hexdigest()
         self.indirect_display_profile=indirect_display_profile or ('my-v210' if resource_hash==MY_DISPLAY_CORE else 'cos-en' if resource_hash in DISPLAY_CALL_CORES else None)
         self.slots.indirect_display_profile=self.indirect_display_profile
+        # Reopen inherits the proven profile, but only a matching schema enables it.
+        if isinstance(project,bytes) and hashlib.sha256(project).hexdigest()==MY_DB_PROOF[1] and (resource_hash==MY_DB_PROOF[0] or indirect_display_profile=='my-v210-db'):
+            self.indirect_display_profile='my-v210-db'
+        self.slots.my_db_profile=self.indirect_display_profile=='my-v210-db'
         self.npc_script_profile=(isinstance(project,bytes) and
             (hashlib.sha256(data).hexdigest(),hashlib.sha256(project).hexdigest())==NPC_SCRIPT_PROOFS) if npc_script_profile is None else npc_script_profile
         self.slots.npc_script_profile=self.npc_script_profile
@@ -1057,6 +1109,12 @@ class Resource:
                     else:self.status_rows_pending+=1
                     result.append(prefix+translated+suffix+ending)
                 dst=''.join(result)
+            elif start in self.slots.preserve_breaks:
+                # Choice list is split by the game's interpreter; never join
+                # physical lines or change their count/order.
+                dst=getattr(lookup,'with_breaks',lookup)(role,src)
+                if re.findall(r'\r\n|\r|\n',src)!=re.findall(r'\r\n|\r|\n',dst or ''):
+                    self.misses['choice_layout']+=1;continue
             else:dst=lookup(translation_role(role,src),src)
             if not dst or src==dst:
                 if ESCAPE.sub('',src).strip():self.misses[role]+=1
@@ -1154,6 +1212,12 @@ OPENING_MAP_RANGES={
     'ed36afca7093fcb15c10e12f6a4f1771b547fa12118be00a82aeca074e4cec6e':(0,61),
     '955333008169d3ba25d454440ce1301455a94955f192aa36fde550b0878e781b':(219,239),
 }
+MY_OPENING_MAPS=frozenset((
+    '03b19440068eef2289011c900acc9452840cbe697d8c60d491ef19aa9a111051',
+    'ba365813fe9cc7a122061295c45c91b0893bcd7a9c46fe64e709e1d2d8b38ce5',
+    'c8b74c79486bd657054ea99944b8b98256e1141825a232760433bc56a33f3681',
+    '51ed04e756c6166f63700fb58fba9d6371b26f113375f47b524097fdbe3fd9ec',
+))
 def opening_priority(docs):
     """Prioritize direct startup maps and only their explicit common-event calls."""
     title=re.compile(r'(?i)(?:title(?:map)?|start(?:map)?|opening|prologue|intro|op)(?:[_ -]?\d+)?')
@@ -1164,6 +1228,7 @@ def opening_priority(docs):
         if path.name.casefold()=='commonevent.dat':
             commons.append(doc)
             limits=OPENING_COMMON_RANGES.get(hashlib.sha256(doc.source).hexdigest(),{})
+            if doc.indirect_display_profile=='my-v210':limits={211:100,238:64,558:80,606:80,1267:100,1270:48,1271:48}
             seen=collections.Counter()
             for p,_,role,_ in doc.slots:
                 event=doc.slots.events.get(p)
@@ -1174,6 +1239,10 @@ def opening_priority(docs):
         # Some shipped maps have numerical or localized filenames. Only the
         # inspected exact resource may activate a known opening range.
         span=OPENING_MAP_RANGES.get(hashlib.sha256(doc.source).hexdigest()) if path.suffix.lower()=='.mps' else None
+        if doc.indirect_display_profile=='my-v210' and path.suffix.lower()=='.mps' and hashlib.sha256(doc.source).hexdigest() in MY_OPENING_MAPS:
+            span=(0,len(doc.slots))
+        if doc.indirect_display_profile=='my-v210-db' and doc.slots.priority:
+            doc.opening_rank=0;marked+=1
         if span:
             selected=[p for p,_,role,_ in doc.slots[span[0]:span[1]] if role in ('dialogue','choice','picture')]
             if selected:doc.slots.priority.update(selected);doc.opening_rank=0;marked+=1
