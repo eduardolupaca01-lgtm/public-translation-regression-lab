@@ -56,7 +56,7 @@ def native_read_command(relative,variable=3000000):
     require(re.fullmatch(r'Data/IaWolfLegacyLab/[a-f0-9]{32}\.txt',relative),'LEGACY_LAB_PATH')
     return cmd(122,[variable,1280],[relative.encode('ascii')])
 
-def append_neutral_reader(raw,relative,trigger=3,common_id=None):
+def append_neutral_reader(raw,relative,trigger=3,common_id=None,visual=False):
     """Create one new, visible-only test event in a laboratory map.
     Never use this for a commercial or user-supplied game. Validate the
     original event bytes by exact reversal before returning.
@@ -67,9 +67,9 @@ def append_neutral_reader(raw,relative,trigger=3,common_id=None):
     x,y=next(((x,y) for y in range(h) for x in range(w) if (x,y)!=(0,0) and (x,y) not in used),(-1,-1))
     require(x>=0,'LEGACY_LAB_POSITION')
     if common_id is None:
-        script=(native_read_command(relative),
-                cmd(150,[32,9000,0,1,1,1,255,0,0,100,0],[br'\s[0]']),
-                cmd(0))
+        field=br'\f[28]\E\s[0]' if visual else br'\s[0]'
+        args=[32,9000,0,1,1,1,255,16,48,100,0] if visual else [32,9000,0,1,1,1,255,0,0,100,0]
+        script=(native_read_command(relative),cmd(150,args,[field]),cmd(0))
     else:
         require(0<=common_id<10000,'LEGACY_LAB_COMMON_ID')
         script=(cmd(210,[500000+common_id,0]),cmd(0))
@@ -83,7 +83,7 @@ def append_neutral_reader(raw,relative,trigger=3,common_id=None):
     require(out[:at]+U(n)+out[at+4:-(len(event_raw)+1)]+b'f'==raw,'LEGACY_LAB_ORIGINAL_CHANGED')
     return out
 
-def append_neutral_common_reader(raw,relative):
+def append_neutral_common_reader(raw,relative,visual=False,dialogue=False):
     """A dedicated neutral common event has its own string variable. This
     tests local scope separately from the global-string map reader. No
     existing event or metadata field is modified.
@@ -91,9 +91,11 @@ def append_neutral_common_reader(raw,relative):
     doc=Resource(raw)
     require(raw[:6]==b'\0W\0\0OL' and not doc.compressed and raw[10] in (143,144,145,201,202),'LEGACY_LAB_COMMON_FORMAT')
     n=struct.unpack_from('<I',raw,11)[0];require(n<10000,'LEGACY_LAB_COMMON_COUNT')
-    script=(native_read_command(relative,1600005),
-            cmd(150,[32,9000,0,1,1,1,255,0,0,100,0],[br'\cself[5]']),
-            cmd(0))
+    require(not dialogue or visual,'LEGACY_LAB_DIALOGUE_MODE')
+    field=br'\f[28]\E\cself[5]' if visual else br'\cself[5]'
+    args=[32,9000,0,1,1,1,255,16,48,100,0] if visual else [32,9000,0,1,1,1,255,0,0,100,0]
+    display=cmd(101,[],[br'\cself[5]']) if dialogue else cmd(150,args,[field])
+    script=(native_read_command(relative,1600005),display,cmd(0))
     event=b'\x8e'+U(n)+bytes(11)+S(b'IA WOLF Neutral Local Reader')+U(len(script))+b''.join(script)+b'\x01'+U(0)+S(b'')+b'\x8f'+U(0)*5+b'\x90'+U(0)+S(b'')*100+b'\x91'+S(b'')+b'\x91'
     out=raw[:11]+U(n+1)+raw[15:-1]+event+raw[-1:]
     verified=Resource(out)
@@ -122,7 +124,7 @@ def marker_seen(process,game,profile,first,second,want,timeout):
         time.sleep(.2)
     return False
 
-def run(archive):
+def run(archive,visual=False):
     require(os.name=='nt','LEGACY_LAB_WINDOWS_REQUIRED')
     with tempfile.TemporaryDirectory(prefix='ia-wolf-legacy-neutral-') as tmp:
         root=Path(tmp).resolve();safe_unzip(archive,root)
@@ -166,7 +168,8 @@ def run(archive):
         # Completely new local-context experiment; distinct markers and
         # process. The map only calls the appended event by its numeric ID.
         common=game.parent/'Data/BasicData/CommonEvent.dat'
-        changed,id_=append_neutral_common_reader(common.read_bytes(),rel)
+        common_raw=common.read_bytes()
+        changed,id_=append_neutral_common_reader(common_raw,rel)
         common.write_bytes(changed)
         patched=0
         for path,raw in previous.items():
@@ -183,13 +186,54 @@ def run(archive):
             write_marker(target,second)
             require(marker_seen(process,game,profile,first,second,'target',18),'LEGACY_LAB_LOCAL_TARGET_UNCONFIRMED')
             print('WOLF_LEGACY_NATIVE_LOCAL_COMMON_SAME_PROCESS_READBACK_OK',flush=True)
-            print('WOLF_LEGACY_PRESENTATION_NOT_VERIFIED',flush=True)
+            if not visual:print('WOLF_LEGACY_PRESENTATION_NOT_VERIFIED',flush=True)
         finally:
             if process.poll() is None:
                 process.terminate()
                 try:process.wait(5)
                 except subprocess.TimeoutExpired:process.kill();process.wait(5)
 
+        if visual:
+            from wolf_legacy_visual_lab import NativeWindowLab
+            visual_lab=NativeWindowLab()
+            # First marker and its target are intentionally different readable
+            # neutral phrases. OCR must observe each inside the same native
+            # window. The test never feeds the target to Game.exe except by
+            # replacing the text file after the initial visual confirmation.
+            for mode in ('map_picture','local_picture','local_dialogue'):
+                common.write_bytes(common_raw)
+                cid=None
+                if mode.startswith('local'):
+                    changed,cid=append_neutral_common_reader(common_raw,rel,visual=True,dialogue=mode=='local_dialogue')
+                    common.write_bytes(changed)
+                patched=0
+                for path,raw in previous.items():
+                    try:out=append_neutral_reader(raw,rel,2,common_id=cid,visual=True)
+                    except (OSError,ValueError,IndexError,struct.error):path.write_bytes(raw);continue
+                    path.write_bytes(out);patched+=1
+                require(patched>0,'LEGACY_VISUAL_MAP_MISSING')
+                source='GREEN GARDEN OPEN';target_text='JARDIN AZUL LISTO'
+                write_marker(target,source)
+                process=subprocess.Popen([str(game)],cwd=game.parent)
+                try:
+                    require(visual_lab.visible(process,source),'LEGACY_VISUAL_SOURCE_'+mode.upper())
+                    write_marker(target,target_text)
+                    if mode=='local_dialogue':
+                        # Advance the neutral message, not the whole game;
+                        # verify the new native message at its next appearance.
+                        for _ in range(4):
+                            visual_lab.advance(process)
+                            if visual_lab.visible(process,target_text,source,timeout=4):break
+                        else:raise ValueError('LEGACY_VISUAL_DIALOGUE_TARGET')
+                    else:
+                        require(visual_lab.visible(process,target_text,source),'LEGACY_VISUAL_TARGET_'+mode.upper())
+                    print('WOLF_LEGACY_NATIVE_PRESENTATION_OK',mode,'same_pid',process.pid,flush=True)
+                finally:
+                    if process.poll() is None:
+                        process.terminate()
+                        try:process.wait(5)
+                        except subprocess.TimeoutExpired:process.kill();process.wait(5)
+
 if __name__=='__main__':
-    if len(sys.argv)!=2:raise SystemExit('Usage: wolf_legacy_native_lab.py official-sample.zip')
-    run(Path(sys.argv[1]).resolve())
+    if len(sys.argv) not in (2,3) or len(sys.argv)==3 and sys.argv[2]!='--visual':raise SystemExit('Usage: wolf_legacy_native_lab.py official-sample.zip [--visual]')
+    run(Path(sys.argv[1]).resolve(),visual=len(sys.argv)==3)

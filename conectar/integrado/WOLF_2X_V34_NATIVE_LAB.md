@@ -37,3 +37,16 @@ Release gate: verify actual native presentation and layout on a supported
 WOLF 2.x profile, including choices, text pictures and database-backed
 notifications. No production late binding or success metric until proven.
 Original game resources, other engines, and NEXUS are out of scope.
+
+## Visual validation stage
+
+Run 155 also confirmed the isolated common-event local string reader. The
+next Windows experiment requires two OCR observations of each neutral phrase
+inside the native process window before and after atomically replacing a file.
+The picture tests cover a map-level string and a separate local common-event
+string; the standard-dialogue experiment requires the next message to be
+visible after advancing the neutral dialogue. OCR is an isolated QA oracle,
+not a dependency, overlay, or translation mechanism of the installer. No
+images leave the lab. The official archive is checked against the hash observed
+in the earlier successful run. A blank graphics surface or missing native
+message is a failed presentation gate, regardless of memory readback.

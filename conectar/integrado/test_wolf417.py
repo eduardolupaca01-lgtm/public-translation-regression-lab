@@ -2273,6 +2273,13 @@ def v34_legacy_native_read_path_tests(d):
     new_common,new_id=append_neutral_common_reader(resource(rows),relative)
     assert new_id==1 and Resource(new_common).counts['events']==2
     assert br'\cself[5]' in new_common
+    from wolf_legacy_visual_lab import text_present
+    assert text_present([[[], "JARDIN AZUL LISTO", .93]],"Jardin azul listo")
+    assert not text_present([[[], "JARDIN AZUL LISTO", .10]],"Jardin azul listo")
+    assert not text_present([[[], "GREEN GARDEN OPEN", .99]],"Jardin azul listo")
+    assert br"\f[28]\E\s[0]" in append_neutral_reader(raw,relative,2,visual=True)
+    new_dialogue,_=append_neutral_common_reader(resource(rows),relative,visual=True,dialogue=True)
+    assert Resource(new_dialogue).counts["commands"]==6
     call_map=append_neutral_reader(raw,relative,2,common_id=new_id)
     assert Resource(call_map).counts['commands']==2 and u(500001) in call_map
     try:native_read_command('../outside.txt');raise AssertionError('path allowed')

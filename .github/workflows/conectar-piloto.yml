@@ -49,7 +49,7 @@ jobs:
     if: github.ref == 'refs/heads/feature/engine-18-wolf-rpg' && contains(github.event.head_commit.message, '[wolf-legacy-lab]')
     needs: base
     runs-on: windows-2022
-    timeout-minutes: 8
+    timeout-minutes: 12
     permissions:
       contents: read
     steps:
@@ -63,14 +63,14 @@ jobs:
         working-directory: conectar/integrado
         run: |
           $ErrorActionPreference = "Stop"
-          python -m pip install --disable-pip-version-check lz4==4.4.5 psutil==6.1.1
+          python -m pip install --disable-pip-version-check lz4==4.4.5 psutil==6.1.1 pillow==11.3.0 pywin32==311 numpy==1.26.4 rapidocr-onnxruntime==1.4.4
           if ($LASTEXITCODE -ne 0) { throw "LEGACY_LAB_DEPENDENCIES" }
           $archive = Join-Path $env:RUNNER_TEMP "wolf-official-22961.zip"
           Invoke-WebRequest -Uri "https://www.silversecond.com/WolfRPGEditor/Data/WolfRPGEditor_22961.zip" -OutFile $archive
           if ((Get-Item $archive).Length -gt 128MB) { throw "LEGACY_LAB_ARCHIVE_LIMIT" }
-          Get-FileHash $archive -Algorithm SHA256
-          python -B wolf_legacy_native_lab.py $archive
-          if ($LASTEXITCODE -ne 0) { throw "LEGACY_NATIVE_READBACK_UNCONFIRMED" }
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne "1288AB7BB954658DDC24B66714B9D37012520EF75C4D66574A05B5F09962BAAB") { throw "LEGACY_LAB_ARCHIVE_HASH" }
+          python -B wolf_legacy_native_lab.py $archive --visual
+          if ($LASTEXITCODE -ne 0) { throw "LEGACY_NATIVE_PRESENTATION_UNCONFIRMED" }
   windows:
     if: success() && !contains(github.event.head_commit.message, '[solo-regresion]') && !contains(github.event.head_commit.message, '[solo-wolf-neutral]') && github.ref == 'refs/heads/feature/engine-18-wolf-rpg' && !contains(github.event.head_commit.message, '[solo-android]')
     needs: base
