@@ -552,6 +552,12 @@ class Adapter:
         page_mode=(self.slug=='WOLF' and (self.worker.get('indirect_display_contract')=='my-v210' or any(p.name.casefold()=='commonevent.dat' and len(d.slots)>=2000 for p,d in self.docs.items()))
                    and not any(isinstance(d,ExternalCatalog) for d in self.docs.values()))
         page_primary=set();page_groups={};active_primary=set();active_groups={};secondary_openers={}
+        # Track the exact consuming slot for optional alternative segments.
+        # Do not spend OPUS on fallback plans for a page already written.
+        self.wolf_alt_uses={};self.wolf_alt_repairs={};self.wolf_alt_by_target={};self.wolf_retired_alts=set()
+        bulk=page_mode and self.worker.get('indirect_display_contract')=='my-v210'
+        if self.slug=='WOLF':self.bank.bulk_profile=bool(bulk)
+
         inactive_folders=set(getattr(self,'wolf_locale_sources',{}))- {getattr(self,'wolf_basic_folder','BasicData')}
         def active_resource(p):
             return not (self.slug=='WOLF' and p.parent.name in inactive_folders and p.parent.parent.name=='Data')
@@ -579,6 +585,16 @@ class Adapter:
                 if page_mode and keys:
                     primary=[k for k in (script_primary if script_primary is not None else getattr(self.bank,'last_primary_keys',())) if k in keys] or keys
                     page_primary.update(primary)
+                    if bulk:
+                        # Index all uses, including cases where the same key
+                        # has a primary consumer elsewhere or a non-dialogue role.
+                        for key in keys:
+                            self.wolf_alt_uses.setdefault(key,[]).append((target,start,role))
+                            self.wolf_alt_by_target.setdefault(target,set()).add(key)
+                        if role=='dialogue':
+                            alternatives=[k for k in keys if k not in primary]
+                            for key in primary:
+                                self.wolf_alt_repairs.setdefault(key,{}).update((k,None) for k in alternatives)
                     group=(target,getattr(doc.slots,'slot_pages',{}).get(start,getattr(doc.slots,'events',{}).get(start,-1)))
                     page_groups.setdefault(group,{}).update((k,None) for k in primary)
                     if active_resource(target):
@@ -658,9 +674,11 @@ class Adapter:
         if not force and now<self.wolf_coverage_next:return
         self.wolf_coverage_next=now+3
         known=self.bank.known;rejected=self.bank.rejected
-        missing={k for k in self.wolf_keys if not known.get(k)}
+        retired=getattr(self,'wolf_retired_alts',set())
+        missing={k for k in self.wolf_keys if not known.get(k) and k not in retired}
+        self.worker['redundant_alternatives_skipped']=len(retired)
         rejected_now=len(missing&rejected)
-        self.worker.update(candidate_keys=len(self.wolf_keys),resolved_keys=len(self.wolf_keys)-len(missing),
+        self.worker.update(candidate_keys=len(self.wolf_keys),resolved_keys=sum(bool(known.get(k)) for k in self.wolf_keys),
                            unresolved_keys=len(missing),rejected_keys=rejected_now,
                            static_pending=len(self.wolf_all_static & missing),
                            opening_pending=sum(k in missing for k in getattr(self,'wolf_opening',())),
@@ -734,13 +752,14 @@ class Adapter:
         self.worker['coverage_signals']=pending_signals
         report=dict(schema='ia-wolf-coverage-v1',revision=self.s.common['revision'] if hasattr(self.s,'common') else 'nativo-v4.37',
                     content_sha=self.worker.get('content_sha',''),candidate_keys=len(self.wolf_keys),
-                    resolved_keys=len(self.wolf_keys)-len(missing),unresolved_keys=len(missing),rejected_keys=rejected_now,
+                    resolved_keys=sum(bool(known.get(k)) for k in self.wolf_keys),unresolved_keys=len(missing),rejected_keys=rejected_now,
                     static_pending=self.worker['static_pending'],unclassified=dict(audit.most_common(80)),
                     display_references=dict(refs),resources=resources,presentation_verified=False,resources_audited=len(resources),resources_without_verified_slots=len(getattr(self,'wolf_audit_only',{})),
                     field_inventory=dict(inventory),inventory_scope='parsed command string arguments and database row string fields; excludes metadata, catalogs, images, runtime-generated text and unparsed resources',
                     inventory_limited_resources=limited_resources,parsed_resource_gap=self.worker['parsed_resource_gap'],
                     skipped_resources=self.worker.get('skipped',0),skip_reasons=self.worker.get('skip_reasons',{}),native_core_files=self.worker.get('native_core_files',{}),native_core_validation=self.worker.get('native_core_validation','unverified'),native_csv_state=self.worker.get('native_csv_state','absent'),native_csv_runtime_verified=False,native_basic_mode=self.worker.get('native_basic_mode','default'),metadata_inventory=self.worker.get('metadata_inventory',{}),coverage_status=self.worker['coverage_status'],coverage_signals=pending_signals,disk_verified_resources=self.worker.get('disk_verified_resources',0))
         report['event_csv']={k:self.worker.get('event_csv_'+k,False if k=='runtime_verified' else 'absent' if k=='state' else 0) for k in ('state','files','slots','applied','disk_verified','runtime_verified')}
+        report['redundant_alternatives_skipped']=self.worker.get('redundant_alternatives_skipped',0)
         report['notification_dialogues']=self.worker.get('notification_dialogues',0)
         report['npc_scripts']={k:self.worker.get('npc_script_'+k,0) for k in ('fields','pages','pages_applied','pages_pending','disk_verified')}
         try:atom(self.side/'wolf-coverage-v1.json',json.dumps(report,ensure_ascii=True,separators=(',',':')).encode())
@@ -785,7 +804,9 @@ class Adapter:
             self.worker['deferred_static_files']=len(set(getattr(self,'wolf_deferred',set()))|deferred)
             self.wolf_deferred=set(getattr(self,'wolf_deferred',set()))|deferred
             self.dirty.difference_update(deferred)
-        for target in sorted(self.dirty,key=lambda p:len(self.docs[p].slots))[:limit]:
+        # Opening maps must not wait behind hundreds of small later maps.
+        my_queue=self.slug=='WOLF' and self.worker.get('indirect_display_contract')=='my-v210'
+        for target in sorted(self.dirty,key=lambda p:(getattr(self.docs[p],'opening_rank',1) if my_queue else 1,len(self.docs[p].slots)))[:limit]:
             if self.s.done.is_set() and not after_exit:return
             if after_exit and not self.s.game_exited.is_set():return
             doc=self.docs[target]
@@ -829,6 +850,14 @@ class Adapter:
                             raise PermissionError('ALIAS_EN_USO')
                     self.wolf_disk_verified.add(target)
                     self.ready[target]=(count,options)
+                    if getattr(self,'wolf_retired_alts',None):
+                        # Bounded to alternatives previously retired; a rare
+                        # rollback cannot silently remove a needed key.
+                        from wolf_launch import retired_dialogue_alternative
+                        restore=[k for k in self.wolf_retired_alts.intersection(self.wolf_alt_by_target.get(target,()))
+                                 if not retired_dialogue_alternative(k,self.wolf_page_primary,self.wolf_alt_uses,self.wolf_disk_verified,self.docs)]
+                        for k in restore:
+                            self.wolf_retired_alts.discard(k);self.pending.appendleft(k)
                     if hasattr(self,'wolf_doc_partial'):self.wolf_doc_partial[target]=min(partial,count)
                     self.wolf_doc_misses[target]=dict(doc.misses);self.wolf_doc_fit[target]=doc.fit_skipped
                     self.wolf_doc_misses[target]['incomplete_dialogue']=incomplete
@@ -844,11 +873,17 @@ class Adapter:
             except PermissionError:
                 if self.slug=='WOLF':
                     self.ready.pop(target,None);self.wolf_disk_verified.discard(target)
+                if getattr(self,'wolf_retired_alts',None):
+                    for k in self.wolf_retired_alts.intersection(self.wolf_alt_by_target.get(target,())):
+                        self.wolf_retired_alts.discard(k);self.pending.appendleft(k)
                 self.worker['reason']='ARCHIVO_EN_USO'
             except (OSError,ValueError,IndexError):
                 if self.slug=='WOLF':
                     self.ready.pop(target,None);self.wolf_disk_verified.discard(target)
                     self.worker['resource_write_errors']=self.worker.get('resource_write_errors',0)+1
+                if getattr(self,'wolf_retired_alts',None):
+                    for k in self.wolf_retired_alts.intersection(self.wolf_alt_by_target.get(target,())):
+                        self.wolf_retired_alts.discard(k);self.pending.appendleft(k)
                 self.worker['skipped']+=1;self.dirty.discard(target)
         self.live.update(resource_replacements=sum(n for n,c in self.ready.values()),resource_choices=sum(c for n,c in self.ready.values()))
         if self.slug=='WOLF':
@@ -1057,6 +1092,7 @@ class Adapter:
                 if warm and startup and self.slug=='WOLF' and self.s.preparation_early.is_set():
                     self.worker['startup_policy']='manual-early';break
                 if warm and (time.monotonic()>=until or (not self.pending and self.java_scan is None and not (self.slug=='WOLF' and self.wolf_full and fit_budget and self.bank.fit_requests)) or (startup and mode=='opening' and not any(not self.bank.prior(*k) and k not in self.bank.rejected for k in self.wolf_start_priority))):break
+                bulk_batch=self.slug=='WOLF' and not startup and not warm and getattr(self.bank,'bulk_profile',False)
                 ids=[]
                 for queue in (self.foreground,self.visible,self.priority,self.urgent,self.layouts):
                     # No mezclar textos ya visibles con un lote largo de fondo.
@@ -1074,9 +1110,13 @@ class Adapter:
                         while self.java_ahead and not batch:
                             item=self.java_ahead.popleft()
                             if not self.bank.prior(*item) and item not in self.bank.rejected:batch.append(item)
-                    while self.pending and len(batch)<(1 if self.java_profile and self.live['connected'] else 2 if self.java_profile and not warm else 6):
+                    while self.pending and len(batch)<(1 if self.java_profile and self.live['connected'] else 2 if self.java_profile and not warm else 16 if bulk_batch else 6):
                         item=self.pending.popleft()
                         if self.slug=='WOLF' and (self.bank.prior(*item) or item in self.bank.rejected):continue
+                        if bulk_batch:
+                            from wolf_launch import retired_dialogue_alternative
+                            if retired_dialogue_alternative(item,self.wolf_page_primary,self.wolf_alt_uses,self.wolf_disk_verified,self.docs):
+                                self.wolf_retired_alts.add(item);continue
                         if self.java_profile:
                             self.java_queued.discard(item)
                             if self.bank.prior(*item) or item in self.bank.rejected:continue
@@ -1091,6 +1131,14 @@ class Adapter:
                 if batch:
                     # Las respuestas de memoria recién completadas no deben esperar a otro lote OPUS.
                     self.bank.infer(batch)
+                    if bulk_batch:
+                        from wolf_launch import prioritize_failed_assemblies
+                        failed=[k for k in batch if k in self.bank.rejected]
+                        if failed:
+                            repaired=prioritize_failed_assemblies(self.pending,failed,self.wolf_alt_repairs,self.bank.known,self.bank.rejected)
+                            if repaired is not None:
+                                self.pending.clear();self.pending.extend(repaired)
+                                self.worker['assembly_repair_batches']=self.worker.get('assembly_repair_batches',0)+1
                     for k in ids:self.reply(k)
                     for item in batch:
                         self.dirty.update(p for p in self.slots.get(item,()) if not isinstance(self.docs[p],Visible))

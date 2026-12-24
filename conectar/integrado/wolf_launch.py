@@ -355,3 +355,24 @@ def active_page_queue(primary,active,active_groups,all_groups,opening,secondary,
     b=event_page_queue(remaining,all_groups,secondary,repair,labels,
                        {k:None for k in ordered if k in remaining})
     return list(dict.fromkeys((*a,*b,*ordered)))
+
+
+def retired_dialogue_alternative(key,primary,uses,verified,docs):
+    """Retire only a fallback used exclusively by dialogue slots already
+    written and structurally verified. Never retire a primary, choice or
+    unverified use. A missing/failed write stays eligible."""
+    if key in primary or key[0]!='dialogue':return False
+    targets=uses.get(key,())
+    return bool(targets) and all(role=='dialogue' and path in verified and
+        offset in getattr(docs.get(path),'applied_offsets',()) for path,offset,role in targets)
+
+def prioritize_failed_assemblies(pending,failed,repairs,known,rejected,limit=24):
+    waiting=set(pending);first={}
+    for key in failed:
+        for alt in repairs.get(key,()):
+            if alt in waiting and not known.get(alt) and alt not in rejected:
+                first.setdefault(alt,None)
+                if len(first)>=limit:break
+        if len(first)>=limit:break
+    if not first:return None
+    return list(first)+[k for k in pending if k not in first]

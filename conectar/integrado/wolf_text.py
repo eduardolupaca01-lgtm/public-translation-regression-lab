@@ -277,6 +277,9 @@ COS_PICTURE_CALLS={500246:(4116,7),500367:(4116,7),500654:(16781330,6),500505:(4
 # identifiers, image paths or values, not text slots).
 MY_CONFIRM_NAME='198e989b21c67195f79d5b862baca9a0c941e5d7796a42b64f8fecb012cdf180'
 MY_HINT_NAME='cb3dc539ae7c51a3420f6775a175e92c93c2ecfd9e12cb164336e465b91dd626'
+# Proven bubble route: 255 forwards parameter 5 to temporary DB24/4
+# via 400; read by 398 and rendered by 397. Keep the mode and call name.
+MY_BUBBLE_NAME='9b6bd98f792bd1cc00266b19bb57c391a2d032a47cb8a8da4582b2eb78e5fcfe'
 MY_HEADING_NAMES={
     'daf66694794761b02793f3c304cbfd1e169ff523841bab298b6665e47110fc16':((28723,8,4),),
     'cf168a26d5b182868fb36056832845011a069fa7f37f5e34d8b14971a6348685':((20548,10,5),(53316,10,5),(28740,10,5)),
@@ -298,6 +301,7 @@ def my_display_fields(profile,event,line,op,args,fields,route):
         # Shape must remain stable even if the optional choice list is empty.
         return {1:'dialogue',2:'choice'}
     if name==MY_HINT_NAME and shape==(4112,3,2):return {1:'dialogue'}
+    if name==MY_BUBBLE_NAME and shape==(4113,4,2) and args[2]==1:return {1:'dialogue'}
     if event==1267 and shape in MY_HEADING_NAMES.get(name,()):return {1:'choice'}
     return {}
 
@@ -455,7 +459,15 @@ def commands(r,counts,encoding,extra=False,review=None):
         marked={a for a,_,_ in selected} if role else {fields[i][0] for i in my_fields}
         for idx,(start,_,raw) in enumerate(fields):
             inventory_field(review,start,raw,encoding)
-            if start not in marked:audit_field(review,start,('command',op,len(args),idx),raw,encoding)
+            if start not in marked:
+                # These are editor comments and named call identifiers,
+                # not presentation operands. Keep bytes unchanged. Other
+                # unknown assignments remain in the audit, not auto-selected.
+                internal=(getattr(review,'indirect_display_profile',None)=='my-v210'
+                          and ((op==103 and not args and len(fields)==1) or (op==300 and idx==0 and args and args[0]==0)))
+                if internal and isinstance(review,Slots) and start in review.field_inventory:
+                    review.field_inventory[start]='internal'
+                else:audit_field(review,start,('command',op,len(args),idx),raw,encoding)
         if role:
             group=max((width(v.decode(encoding,errors='replace')) for _,_,v in selected),default=0)
             for start,end,field in selected:
@@ -1014,7 +1026,7 @@ class Resource:
             verified_fields=0,unclassified_probable=0,unclassified_other=0,
             unclassified_empty=0,unclassified_decode_error=0,unclassified_untracked=self.slots.field_count-len(tracked))
         for offset,kind in tracked.items():
-            self.field_inventory['verified_fields' if offset in chosen else 'unclassified_'+kind]+=1
+            self.field_inventory['verified_fields' if offset in chosen else 'verified_internal_fields' if kind=='internal' else 'unclassified_'+kind]+=1
         self.inventory_limited=self.slots.inventory_limited
         self.bare_e_fields=sum(any(m.group()==r'\E' and m.end()<len(v) and v[m.end()].isalpha() for m in ESCAPE.finditer(v)) for _,_,_,v in self.slots)
         tracked.clear()
@@ -1050,7 +1062,7 @@ class Resource:
             if a in self.slots.npc_scripts:h.update(repr(npc_script_shape(_)).encode('utf8'))
         h.update(self.body[pos:]);return h.hexdigest()
     def build(self,lookup):
-        chunks=[];pos=0;changes=[];choices=0;self.probe_pairs=[];self.fit_skipped=0;self.misses.clear();self.wrapped=0;self.fit_alternatives=0;self.picture_fit_recovered=0;self.encoding_normalized=0;self.status_rows_applied=0;self.status_rows_pending=0
+        chunks=[];pos=0;changes=[];choices=0;self.probe_pairs=[];self.applied_offsets=set();self.fit_skipped=0;self.misses.clear();self.wrapped=0;self.fit_alternatives=0;self.picture_fit_recovered=0;self.encoding_normalized=0;self.status_rows_applied=0;self.status_rows_pending=0
         self.npc_script_pages_applied=0;self.npc_script_pages_pending=0
         body=self.normalized_body();self.layout_applied=sum(self.body[p:p+len(v)]!=v for p,v in self.slots.layout.items())
         # Resolve each display-variable domain atomically. Comparisons and
@@ -1194,6 +1206,7 @@ class Resource:
                 group=preferred if p in self.slots.priority else other
                 if len(group)<64:group.append((source,value))
         self.probe_pairs=list(dict.fromkeys(preferred+other))[:64]
+        self.applied_offsets=set(changed)
         return out,len(changes),choices
 
 
@@ -1218,6 +1231,7 @@ MY_OPENING_MAPS=frozenset((
     'c8b74c79486bd657054ea99944b8b98256e1141825a232760433bc56a33f3681',
     '51ed04e756c6166f63700fb58fba9d6371b26f113375f47b524097fdbe3fd9ec',
 ))
+MY_NEXT_OPENING_MAP='87a58a8e65e3017fc5305d753c0529c2188d6f0dcbb25d907cf5d7cdbbe4f32a'
 def opening_priority(docs):
     """Prioritize direct startup maps and only their explicit common-event calls."""
     title=re.compile(r'(?i)(?:title(?:map)?|start(?:map)?|opening|prologue|intro|op)(?:[_ -]?\d+)?')
@@ -1241,6 +1255,9 @@ def opening_priority(docs):
         span=OPENING_MAP_RANGES.get(hashlib.sha256(doc.source).hexdigest()) if path.suffix.lower()=='.mps' else None
         if doc.indirect_display_profile=='my-v210' and path.suffix.lower()=='.mps' and hashlib.sha256(doc.source).hexdigest() in MY_OPENING_MAPS:
             span=(0,len(doc.slots))
+        if doc.indirect_display_profile=='my-v210' and path.suffix.lower()=='.mps' and hashlib.sha256(doc.source).hexdigest()==MY_NEXT_OPENING_MAP:
+            selected=[a for a,_,role,_ in doc.slots if role in ('dialogue','choice','picture') and doc.slots.slot_pages.get(a) in ((2,0),(4,0))]
+            doc.slots.priority.update(selected);doc.opening_rank=0;marked+=int(bool(selected))
         if doc.indirect_display_profile=='my-v210-db' and doc.slots.priority:
             doc.opening_rank=0;marked+=1
         if span:

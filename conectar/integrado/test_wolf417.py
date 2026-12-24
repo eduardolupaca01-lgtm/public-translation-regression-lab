@@ -1313,6 +1313,60 @@ def v18_my_tests(d):
         private.write_bytes(b'changed');assert alternate.read_bytes()==b'changed' and src.read_bytes()==b'X'*8192
     print('WOLF_V18_VERIFIED_UI_CHOICE_LAYOUT_PRIVATE_ALIAS_OK',flush=True)
 
+def v19_queue_coverage_tests(d):
+    import hashlib,types
+    from unittest.mock import patch
+    import wolf_text as wt
+    from wolf_launch import retired_dialogue_alternative,prioritize_failed_assemblies
+    name=b'NeutralBubble'
+    rows=[cmd(300,[name,b'Welcome to town.'],[0,4113,1,0]),cmd(103,[b'This is an editor note.']),
+          cmd(300,[b'Internal event identifier',b'Not a display value.'],[0,4113,1,0]),
+          cmd(300,[name,b'Wrong parameter mode.'],[0,4113,0,0])]
+    e=b'\x8e'+u(0)+bytes(11)+st(b'Neutral')+u(len(rows))+b''.join(rows)+b'\x01'+u(0)+st(b'')+b'\x8f'+u(0)*5+b'\x90'+u(0)+st(b'')*100+b'\x91'+st(b'')+b'\x91'
+    raw=b'\0W\0\0OLUFC\0\x90'+u(1)+e+b'\x90'
+    with patch.object(wt,'MY_BUBBLE_NAME',hashlib.sha256(name).hexdigest()):
+        assert not Resource(raw).slots
+        doc=Resource(raw,indirect_display_profile='my-v210')
+        assert len(doc.slots)==1 and doc.slots[0][3]=='Welcome to town.'
+        assert doc.field_inventory['verified_internal_fields']==4
+        out,n,c=doc.build(lambda role,t:'Bienvenido.' if t=='Welcome to town.' else t)
+        assert n==1 and c==0 and doc.same_structure(doc.reopen(out))
+        assert b'This is an editor note.' in out and b'Wrong parameter mode.' in out and b'Internal event identifier' in out
+        a=doc.slots[0][0];assert doc.applied_offsets=={a}
+    p=Path(d)/'neutral-map.mps';q=Path(d)/'other-map.mps'
+    k=('dialogue','Alternative sentence.');primary=('dialogue','Primary sentence.')
+    docs={p:doc,q:types.SimpleNamespace(applied_offsets=set())}
+    uses={k:[(p,a,'dialogue')]}
+    assert retired_dialogue_alternative(k,{primary},uses,{p},docs)
+    assert not retired_dialogue_alternative(k,{primary,k},uses,{p},docs)
+    assert not retired_dialogue_alternative(k,{primary},uses,set(),docs)
+    assert not retired_dialogue_alternative(k,{primary},{k:[(p,a,'dialogue'),(q,100,'dialogue')]},{p,q},docs)
+    assert not retired_dialogue_alternative(k,{primary},{k:[(p,a,'picture')]},{p},docs)
+    queued=[('dialogue','Other.'),k]
+    assert prioritize_failed_assemblies(queued,[primary],{primary:{k:None}},{},set())==[k,queued[0]]
+    assert prioritize_failed_assemblies(queued,[primary],{primary:{k:None}},{k:'Otro.'},set()) is None
+    # Bulk path exercises the same candidate validation and persistence
+    # using a deterministic neutral test model, never commercial assets.
+    class Codec:
+        def encode(self,t,out_type=None):return [t]
+        def decode(self,h):return h[0]
+    class Model:
+        def __init__(self):self.calls=[]
+        def translate_batch(self,inputs,**kwargs):
+            self.calls.append((len(inputs),kwargs['beam_size'],kwargs['max_batch_size']))
+            return [types.SimpleNamespace(hypotheses=[['Cierra la puerta.']]*3) for _ in inputs]
+    b=Path(d)/'v19-bank';b.mkdir()
+    bank=WolfBank(b,b,'neutral-v19',collections.defaultdict(int));bank.bulk_profile=True
+    model=Model();codec=Codec();bank.load=lambda lang:(model,codec,codec,[])
+    # Validate independently with ordinary test sentences; dictionary and
+    # acceptance rules are intact.
+    batch=[('dialogue','Please close the '+x+'.') for x in ('door','window','gate','drawer','box','lid','cabinet')]
+    bank.infer(batch)
+    assert model.calls[0]==(7,3,16)
+    assert bank.stats['bulk_batches']==1 and bank.stats['bulk_items']==7
+    bank.close()
+    print('WOLF_V19_QUEUE_RETIREMENT_REPAIR_AND_BULK_OK',flush=True)
+
 def run():
     with tempfile.TemporaryDirectory() as d:
         # Match lectura.py: its executable directory is already resolved.
@@ -1321,6 +1375,7 @@ def run():
         d=str(Path(d).resolve())
         v17_indirect_and_storage_tests(d)
         v18_my_tests(d)
+        v19_queue_coverage_tests(d)
         stats=collections.defaultdict(int);bank=WolfBank(d,d,'neutral',stats)
         assert bank.lookup('choice','Start')=='Jugar'
         assert bank.lookup('choice','Continue')=='Seguir'

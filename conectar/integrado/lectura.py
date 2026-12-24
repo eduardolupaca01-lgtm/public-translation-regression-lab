@@ -42,7 +42,7 @@ class Session:
         self.live=dict(connected=False,resource_replacements=0,resource_choices=0,native_replacements=0,native_choices=0,
                        skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
         self.worker=dict(state='starting',reason='',last_error='',messages=0,choices=0,indexed=0,pending=0)
-        if self.slug=='WOLF':self.worker['build_revision']='V18-MY-NativeRoutes'
+        if self.slug=='WOLF':self.worker['build_revision']='V19-WOLF-QueueCoverage'
         self.opus=dict(ready=False,state='standby',translated=0,cached=0,rejected=0,dictionary=0,errors=0)
         self.detail=False;self.startup_deadline=self.t0+15.0;self.wolf_persist_lock=threading.Lock()
     def persist(self,force=False):
@@ -95,6 +95,7 @@ class Session:
             f"Catálogos {w.get('external_catalog_files',0)} · Textos {w.get('external_catalog_slots',0)}" if w.get('external_catalog_files') else '',
             f"CSV eventos {w.get('event_csv_files',0)} · Escritos {w.get('event_csv_applied',0)}" if w.get('event_csv_files') else '',
             f"Arranque IA: {w.get('process_started_ms',0)/1000:.1f}s · Ventana: {w.get('game_window_ready_ms',0)/1000:.1f}s" if self.slug=='WOLF' and 'process_started_ms' in w else '',
+            f"Cola: altern. evitadas {w.get('redundant_alternatives_skipped',0)} · reparaciones {w.get('assembly_repair_batches',0)}" if self.slug=='WOLF' and w.get('indirect_display_contract')=='my-v210' else '',
             f"MY: alias mapas {w.get('my_live_alias_updates',0)} · errores {w.get('my_live_alias_errors',0)}" if self.slug=='WOLF' and w.get('indirect_display_contract')=='my-v210' else '',
             f"Avisos/diálogos indirectos {w.get('indirect_display_dialogues',0)}" if self.slug=='WOLF' and w.get('indirect_display_dialogues') else '',
             f"NPC BD: {w.get('npc_script_pages_applied',0)}/{w.get('npc_script_pages',0)} págs." if self.slug=='WOLF' and w.get('npc_script_pages') else '',

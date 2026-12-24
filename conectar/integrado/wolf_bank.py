@@ -283,10 +283,31 @@ class WolfBank(Bank):
         return done
     def infer(self,items):
         items=list(items);before=set(self.rejected)
-        super().infer(items)
+        if getattr(self,'bulk_profile',False) and len(items)>6:
+            from calidad_ja import candidates
+            batch=[k for k in dict.fromkeys(items) if not JP.search(k[1]) and k not in self.rejected and not self.prior(*k)]
+            japanese=[k for k in items if JP.search(k[1])]
+            if japanese:super().infer(japanese)
+            if batch:
+                model,src,dst,eos=self.load('en')
+                inputs=[src.encode(k[1],out_type=str)+eos for k in batch]
+                results=model.translate_batch(inputs,beam_size=3,num_hypotheses=3,max_decoding_length=192,no_repeat_ngram_size=3,repetition_penalty=1.12,max_batch_size=16)
+                if len(results)!=len(batch):raise RuntimeError('WOLF_BATCH_LENGTH')
+                for item,result in zip(batch,results):
+                    values=[dst.decode(h).strip() for h in result.hypotheses]
+                    self.remember_alternatives(item,values)
+                    value=candidates(item[1],values,self.acceptable,item[0])
+                    if value:
+                        self.stats['translated']+=1;self.known[item]=value;self.outputs.add(value)
+                        self.db.execute('INSERT OR REPLACE INTO traduccion VALUES (?,?)',(self.key(*item),value))
+                    else:self.rejected.add(item);self.stats['rejected']+=1
+                self.db.commit()
+                self.stats['bulk_batches']=self.stats.get('bulk_batches',0)+1
+                self.stats['bulk_items']=self.stats.get('bulk_items',0)+len(batch)
+        else:super().infer(items)
         # Retry the newly rejected English segments in this bounded batch with a different
         # search width. All old validators still apply; no forced translation.
-        failed=[k for k in items if k in self.rejected and k not in before and not JP.search(k[1])][:6]
+        failed=[k for k in items if k in self.rejected and k not in before and not JP.search(k[1])][:16 if getattr(self,'bulk_profile',False) else 6]
         if failed:
             from calidad_ja import candidates
             model,src,dst,eos=self.load('en')
