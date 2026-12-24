@@ -52,11 +52,11 @@ def legacy_map_layout(raw):
 def native_read_command(relative,variable=3000000):
     # The native operation is exactly string-read 1280. Restrict both the
     # reserved laboratory path and scratch variable. No arbitrary paths.
-    require(variable==3000000,'LEGACY_LAB_VARIABLE')
+    require(variable in (3000000,1600005),'LEGACY_LAB_VARIABLE')
     require(re.fullmatch(r'Data/IaWolfLegacyLab/[a-f0-9]{32}\.txt',relative),'LEGACY_LAB_PATH')
     return cmd(122,[variable,1280],[relative.encode('ascii')])
 
-def append_neutral_reader(raw,relative,trigger=3):
+def append_neutral_reader(raw,relative,trigger=3,common_id=None):
     """Create one new, visible-only test event in a laboratory map.
     Never use this for a commercial or user-supplied game. Validate the
     original event bytes by exact reversal before returning.
@@ -66,18 +66,40 @@ def append_neutral_reader(raw,relative,trigger=3):
     require(n<10000 and event<=9999,'LEGACY_EVENT_COUNT')
     x,y=next(((x,y) for y in range(h) for x in range(w) if (x,y)!=(0,0) and (x,y) not in used),(-1,-1))
     require(x>=0,'LEGACY_LAB_POSITION')
-    script=(native_read_command(relative),
-            cmd(150,[32,9000,0,1,1,1,255,0,0,100,0],[br'\s[0]']),
-            cmd(0))
+    if common_id is None:
+        script=(native_read_command(relative),
+                cmd(150,[32,9000,0,1,1,1,255,0,0,100,0],[br'\s[0]']),
+                cmd(0))
+    else:
+        require(0<=common_id<10000,'LEGACY_LAB_COMMON_ID')
+        script=(cmd(210,[500000+common_id,0]),cmd(0))
     meta=bytearray(META);meta[4]=trigger
     page=b'y'+U(0xffffffff)+S(b'')+bytes(meta)+U(0)+U(len(script))+b''.join(script)+U(3)+b'\0'*3+b'z'
     event_raw=b'o9\x30\0\0'+U(event)+S(b'IA WOLF Legacy Neutral Lab')+U(x)+U(y)+U(1)+U(0)+page+b'p'
     out=raw[:at]+U(n+1)+raw[at+4:-1]+event_raw+b'f'
     changed=Resource(out)
     require(changed.counts['map_events']==doc.counts['map_events']+1,'LEGACY_LAB_EVENT_READBACK')
-    require(changed.counts['commands']==doc.counts['commands']+3,'LEGACY_LAB_COMMAND_READBACK')
+    require(changed.counts['commands']==doc.counts['commands']+len(script),'LEGACY_LAB_COMMAND_READBACK')
     require(out[:at]+U(n)+out[at+4:-(len(event_raw)+1)]+b'f'==raw,'LEGACY_LAB_ORIGINAL_CHANGED')
     return out
+
+def append_neutral_common_reader(raw,relative):
+    """A dedicated neutral common event has its own string variable. This
+    tests local scope separately from the global-string map reader. No
+    existing event or metadata field is modified.
+    """
+    doc=Resource(raw)
+    require(raw[:6]==b'\0W\0\0OL' and not doc.compressed and raw[10] in (143,144,145,201,202),'LEGACY_LAB_COMMON_FORMAT')
+    n=struct.unpack_from('<I',raw,11)[0];require(n<10000,'LEGACY_LAB_COMMON_COUNT')
+    script=(native_read_command(relative,1600005),
+            cmd(150,[32,9000,0,1,1,1,255,0,0,100,0],[br'\cself[5]']),
+            cmd(0))
+    event=b'\x8e'+U(n)+bytes(11)+S(b'IA WOLF Neutral Local Reader')+U(len(script))+b''.join(script)+b'\x01'+U(0)+S(b'')+b'\x8f'+U(0)*5+b'\x90'+U(0)+S(b'')*100+b'\x91'+S(b'')+b'\x91'
+    out=raw[:11]+U(n+1)+raw[15:-1]+event+raw[-1:]
+    verified=Resource(out)
+    require(verified.counts['events']==doc.counts['events']+1 and verified.counts['commands']==doc.counts['commands']+3,'LEGACY_LAB_COMMON_READBACK')
+    require(out[:11]+U(n)+out[15:-(len(event)+1)]+out[-1:]==raw,'LEGACY_LAB_COMMON_ORIGINAL')
+    return out,n
 
 def safe_unzip(archive,root):
     with zipfile.ZipFile(archive,metadata_encoding='cp932') as z:
@@ -117,7 +139,8 @@ def run(archive):
         previous={p:p.read_bytes() for p in maps if p.stat().st_size<=16<<20}
         # Each trigger is a fresh neutral trial. No changes to the editor
         # executable, original archive or files outside this temporary root.
-        for trigger in (3,2):
+        passed=False
+        for trigger in (2,):
             patched=0
             for path,raw in previous.items():
                 try:out=append_neutral_reader(raw,rel,trigger)
@@ -132,15 +155,40 @@ def run(archive):
                     write_marker(target,second)
                     if marker_seen(process,game,profile,first,second,'target',18):
                         print('WOLF_LEGACY_NATIVE_SAME_PROCESS_READBACK_OK',flush=True)
-                        print('WOLF_LEGACY_PRESENTATION_NOT_VERIFIED',flush=True)
-                        return
+                        passed=True;break
                 print('WOLF_LEGACY_LAB_TRIGGER_UNCONFIRMED',trigger,flush=True)
             finally:
                 if process.poll() is None:
                     process.terminate()
                     try:process.wait(5)
                     except subprocess.TimeoutExpired:process.kill();process.wait(5)
-        raise SystemExit('WOLF_LEGACY_NATIVE_READBACK_NOT_CONFIRMED')
+        require(passed,'LEGACY_LAB_MAP_READER_UNCONFIRMED')
+        # Completely new local-context experiment; distinct markers and
+        # process. The map only calls the appended event by its numeric ID.
+        common=game.parent/'Data/BasicData/CommonEvent.dat'
+        changed,id_=append_neutral_common_reader(common.read_bytes(),rel)
+        common.write_bytes(changed)
+        patched=0
+        for path,raw in previous.items():
+            try:out=append_neutral_reader(raw,rel,2,common_id=id_)
+            except (OSError,ValueError,IndexError,struct.error):path.write_bytes(raw);continue
+            path.write_bytes(out);patched+=1
+        require(patched>0,'LEGACY_LAB_NO_COMMON_MAP')
+        first='IA Legacy Local Source '+uuid.uuid4().hex
+        second='IA Legacy Local Target '+uuid.uuid4().hex
+        write_marker(target,first)
+        process=subprocess.Popen([str(game)],cwd=game.parent)
+        try:
+            require(marker_seen(process,game,profile,first,second,'source',18),'LEGACY_LAB_LOCAL_SOURCE_UNCONFIRMED')
+            write_marker(target,second)
+            require(marker_seen(process,game,profile,first,second,'target',18),'LEGACY_LAB_LOCAL_TARGET_UNCONFIRMED')
+            print('WOLF_LEGACY_NATIVE_LOCAL_COMMON_SAME_PROCESS_READBACK_OK',flush=True)
+            print('WOLF_LEGACY_PRESENTATION_NOT_VERIFIED',flush=True)
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:process.wait(5)
+                except subprocess.TimeoutExpired:process.kill();process.wait(5)
 
 if __name__=='__main__':
     if len(sys.argv)!=2:raise SystemExit('Usage: wolf_legacy_native_lab.py official-sample.zip')

@@ -2214,7 +2214,7 @@ def v34_legacy_native_read_path_tests(d):
     from wolf_runtime import (executable_profile,address_limit,scan_committed,
                               bare_scene_names,patterns,match_chunk)
     from wolf_export_runtime import evtext_accept_observation
-    from wolf_legacy_native_lab import append_neutral_reader,native_read_command
+    from wolf_legacy_native_lab import append_neutral_reader,append_neutral_common_reader,native_read_command
     path=Path(d)/'neutral-pe32.exe'
     # Authored PE headers only; not an executable program.
     data=bytearray(2048);data[:2]=b'MZ';struct.pack_into('<I',data,60,128)
@@ -2270,6 +2270,11 @@ def v34_legacy_native_read_path_tests(d):
     changed=append_neutral_reader(raw,relative,3)
     assert Resource(changed).counts['map_events']==1 and Resource(changed).counts['commands']==3
     assert relative.encode() in changed and br'\s[0]' in changed
+    new_common,new_id=append_neutral_common_reader(resource(rows),relative)
+    assert new_id==1 and Resource(new_common).counts['events']==2
+    assert br'\cself[5]' in new_common
+    call_map=append_neutral_reader(raw,relative,2,common_id=new_id)
+    assert Resource(call_map).counts['commands']==2 and u(500001) in call_map
     try:native_read_command('../outside.txt');raise AssertionError('path allowed')
     except ValueError:pass
     from wolf_legacy_runtime_plan import plan_plain_message,payload

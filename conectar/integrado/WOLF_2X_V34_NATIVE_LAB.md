@@ -29,7 +29,7 @@ The package is used only in a temporary test directory, not redistributed
 with the product and not downloaded by end users. A neutral event is
 appended only to a fully parsed sample map, with byte-exact reversal checks.
 The test attempts native consumption of two unique marker files in the
-same process. A successful readback proves the file reader, **not** the
+same process. Run 154 (WOLF 2.2961 x86) confirmed a same-process file change using trigger 2. The next test checks a newly authored common event and its local string variable separately. A successful readback proves the file reader, **not** the
 rendered message or an arbitrary game's compatibility. A failure is a
 failed/unconfirmed lab, not a reason to activate the bridge.
 
