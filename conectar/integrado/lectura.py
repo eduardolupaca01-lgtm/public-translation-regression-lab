@@ -42,7 +42,7 @@ class Session:
         self.live=dict(connected=False,resource_replacements=0,resource_choices=0,native_replacements=0,native_choices=0,
                        skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
         self.worker=dict(state='starting',reason='',last_error='',messages=0,choices=0,indexed=0,pending=0)
-        if self.slug=='WOLF':self.worker['build_revision']='V32-WOLF-VerifiedCatalogDiagnostics'
+        if self.slug=='WOLF':self.worker['build_revision']='V33-WOLF-ActiveResourceQueue'
         self.opus=dict(ready=False,state='standby',translated=0,cached=0,rejected=0,dictionary=0,errors=0)
         self.detail=False;self.startup_deadline=self.t0+15.0;self.wolf_persist_lock=threading.Lock()
     def persist(self,force=False):
@@ -73,7 +73,7 @@ class Session:
     def panel(self):
         l,o,w=self.live,self.opus,self.worker
         return '\n'.join(t for t in (
-            'IA Traductora | '+self.worker.get('engine_family',self.slug)+(' V32' if self.slug=='WOLF' else '')+' | F10',
+            'IA Traductora | '+self.worker.get('engine_family',self.slug)+(' V33' if self.slug=='WOLF' else '')+' | F10',
             'OPUS '+o['state']+' · '+w['state'],
             ('Bakin '+w['runtime_version']+' · '+w.get('language_hint','')+'→ES') if w.get('runtime_version') else '',
             ('JVM · '+w.get('runtime_mode','')+' · Catálogo '+str(w.get('catalog_entries',0))) if w.get('engine_family')=='Java/libGDX' else '',
@@ -84,8 +84,9 @@ class Session:
             f"Antes de abrir {w.get('prelaunch_applied',0)} · Ajuste {l.get('skipped_fit',0)}" if self.slug=='WOLF' else '',
             f"BD {w.get('database_files',0)} · Imágenes de texto {w.get('picture_texts',0)}" if self.slug=='WOLF' else '',
             f"Mensajes por variable {w.get('variable_dialogues',0)}" if w.get('variable_dialogues') else '',
-            f"TXT aplicados {w['evtext_applied']}/{w.get('legacy_evtext_slots',0)}" if w.get('legacy_evtext_files') and 'evtext_applied' in w else '',
-            ('Mayús al iniciar: preparar cola' if w.get('pending',0) else 'Cola procesada') if self.slug=='WOLF' and w.get('legacy_evtext_files') else '',
+            f"TXT aplicados {w['evtext_applied']}/{w.get('verified_evtext_slots',0) or w.get('legacy_evtext_slots',0) or w.get('external_catalog_slots',0)}" if (w.get('verified_evtext_files') or w.get('legacy_evtext_files')) and 'evtext_applied' in w else '',
+            f"Activo {w.get('active_resource_kind','')} · {w.get('active_resource_applied',0)} escritos · {w.get('active_resource_pending',0)} pendientes" if self.slug=='WOLF' and w.get('active_resource_kind') else '',
+            ('Mayús al iniciar: preparar cola' if w.get('pending',0) else 'Cola procesada') if self.slug=='WOLF' and (w.get('legacy_evtext_files') or w.get('verified_evtext_files')) else '',
             f"Avisos indirectos {w.get('notification_dialogues',0)}" if w.get('notification_dialogues') else '',
             f"Opciones por BD {w.get('variable_choices',0)}" if w.get('variable_choices') else '',
             "Paquete · "+w.get('archive_phase','') if w.get('archive_phase') else '',
@@ -277,7 +278,8 @@ class Session:
             if self.slug=='WOLF' and getattr(ad,'fast_launch',False):
                 # Avoid competing with the game while it loads hundreds of
                 # resources. A bounded fallback also supports hidden windows.
-                until=time.monotonic()+45
+                from wolf_launch import background_wait_seconds
+                until=time.monotonic()+background_wait_seconds(self.worker)
                 self.worker['background_start']='waiting_window'
                 while not wolf_window_event.is_set() and not self.done.is_set() and time.monotonic()<until:
                     wolf_window_event.wait(.2)
@@ -491,6 +493,11 @@ class Session:
                 except (OSError,ValueError,UnicodeError) as e:self.worker['storage_state']='preserved_'+type(e).__name__
             self.session['state']='exited'
             self.persist(True)
+            if self.slug=='WOLF':
+                try:
+                    from wolf_diagnostics import write_session_fallos
+                    write_session_fallos(ad)
+                except (OSError,ValueError,TypeError,KeyError,AttributeError):self.worker['local_session_report_error']='IO'
             if final_window:final_window.close()
 
 

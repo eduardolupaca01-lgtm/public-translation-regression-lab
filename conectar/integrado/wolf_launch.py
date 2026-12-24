@@ -75,8 +75,14 @@ def preparation_budget(mode,startup,warm=False,wolf=True):
     if not wolf:return 30.0 if startup else 3.0
     if startup and mode=='cached':return 0.0
     if startup and mode in ('evtext','event-page'):return 15.0
+    if warm and not startup and mode=='verified-entry':return 45.0
     if startup or warm:return 15.0
     return 3.0
+
+def background_wait_seconds(worker):
+    # The verified mixed reader has tens of thousands of pending fields.
+    # If window detection misses an existing game, do not idle for 45s.
+    return 8.0 if worker.get('verified_evtext_reader') else 45.0
 
 def background_needed(worker):
     # An empty translation queue does not mean the layout retry queue is
@@ -405,3 +411,15 @@ def prioritize_failed_assemblies(pending,failed,repairs,known,rejected,limit=24)
         if len(first)>=limit:break
     if not first:return None
     return list(first)+[k for k in pending if k not in first]
+
+def retained_slot_coverage(doc,current):
+    # Inspect only indexed display positions; all non-display bytes must
+    # match before any retained coverage may be used.
+    try:
+        previous=doc.reopen(current)
+        if not doc.same_structure(previous):return None
+        from wolf_text import ESCAPE
+        pairs=list(zip(doc.slots,previous.slots))
+        if any(ESCAPE.findall(src)!=ESCAPE.findall(dst) for (_,_,_,src),(_,_,_,dst) in pairs):return None
+        return {a for (a,_,_,src),(_,_,_,dst) in pairs if src!=dst}
+    except (ValueError,OSError,UnicodeError,IndexError):return None

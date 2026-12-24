@@ -352,7 +352,7 @@ def discover_auxiliary(home,side,provider,worker,runner):
             except OSError:worker['archive_auxiliary_receipt_error']='IO'
             finally:tmp.unlink(missing_ok=True)
 
-def apply_export(home,copy,export,basic_folder='BasicData',basic_only=False):
+def apply_export(home,copy,export,basic_folder='BasicData',basic_only=False,retain_verified=False):
     packs=archives(home,basic_folder)
     input_packs={p.name:sha(p) for p in packs if p.parent==home/'Data'}
     data=export/'Data';files,_,_=verify(data,basic_folder=basic_folder,input_packs=input_packs)
@@ -378,7 +378,7 @@ def apply_export(home,copy,export,basic_folder='BasicData',basic_only=False):
         if target.exists() and p.suffix.lower() in ('.png','.jpg','.jpeg','.bmp','.ogg','.wav','.edg','.ico','.clip') and target.stat().st_size==p.stat().st_size:
             # The existing private assets need not be rewritten at every launch.
             continue
-        if (basic_folder in ('BasicData_EN','R18_BasicData_EN') and target.is_file() and
+        if ((retain_verified or basic_folder in ('BasicData_EN','R18_BasicData_EN')) and target.is_file() and
                 p.suffix.lower() in ('.mps','.dat') and p.stat().st_size<=32<<20 and target.stat().st_size<=32<<20):
             # A repeated packed-English launch must not reset previously
             # localized maps/common/DB to original before the cache applies.
@@ -392,7 +392,10 @@ def apply_export(home,copy,export,basic_folder='BasicData',basic_only=False):
                     from wolf_text import DISPLAY_CALL_MAPS
                     doc=Resource(original,project.read_bytes() if project.is_file() else None,
                                  display_call_profile=True if hashlib.sha256(original).hexdigest() in DISPLAY_CALL_MAPS else None)
-                    if doc.same_structure(doc.reopen(current)):continue
+                    if retain_verified:
+                        from wolf_launch import retained_slot_coverage
+                        if retained_slot_coverage(doc,current) is not None:continue
+                    elif doc.same_structure(doc.reopen(current)):continue
             except (ValueError,OSError,IndexError,UnicodeError):pass
         shutil.copyfile(p,target)
     # Only after full validation/copy, remove the duplicated packed files
@@ -675,15 +678,34 @@ def install_catalogs(home,copy,side,worker,verified_reader=False):
                 # in the original game and is removed from private copy only
                 # after every exact file is present at its expected path.
                 for rel,raw in entries:
+                    # Reuse only a private, already materialized script paired
+                    # with this exact original and structurally identical
+                    # controls/actor markers. The import source stays pristine.
+                    source=root/'Data'/rel;private=copy/'Data'/rel;keep=None
+                    if (verified_reader and name=='Evtext' and ordinary(source) and source.is_file() and ordinary(private) and private.is_file()
+                            and source.resolve().is_relative_to(root.resolve()) and private.resolve().is_relative_to(copy.resolve())):
+                        try:
+                            if source.stat().st_size==len(raw) and source.read_bytes()==raw and private.stat().st_size<=4<<20:
+                                old=private.read_bytes()
+                                if old!=raw:
+                                    kind=catalog_kind(rel,verified_reader=True)
+                                    if kind:
+                                        original=ExternalCatalog(raw,kind)
+                                        from wolf_launch import retained_slot_coverage
+                                        if retained_slot_coverage(original,old) is not None:
+                                            keep=old;report['preserved_localized_files']=report.get('preserved_localized_files',0)+1
+                        except (OSError,ValueError,UnicodeError):pass
                     for base in (root,copy):
                         target=base/'Data'/rel;target.parent.mkdir(parents=True,exist_ok=True)
-                        if not target.resolve().is_relative_to(base.resolve()) or target.exists() and not ordinary(target):raise ValueError('CATALOGO_DESTINO')
-                        if not target.exists() or target.read_bytes()!=raw:
+                        if not target.resolve().is_relative_to(base.resolve()) or target.exists() and not ordinary(target):
+                            raise ValueError('CATALOGO_DESTINO')
+                        expected=keep if base==copy and keep is not None else raw
+                        if not target.exists() or target.read_bytes()!=expected:
                             with tempfile.NamedTemporaryFile(dir=target.parent,delete=False) as f:
-                                temp=Path(f.name);f.write(raw)
+                                temp=Path(f.name);f.write(expected)
                             try:temp.replace(target)
                             finally:temp.unlink(missing_ok=True)
-                    if (copy/'Data'/rel).read_bytes()!=raw:raise ValueError('CATALOGO_COPIA')
+                    if private.read_bytes()!=(keep if keep is not None else raw):raise ValueError('CATALOGO_COPIA')
                 dst=copy/'Data'/pack.name
                 if dst.exists():
                     if sha(dst)!=sha(pack):raise ValueError('CATALOGO_PAQUETE_DISTINTO')

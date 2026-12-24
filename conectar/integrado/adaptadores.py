@@ -210,7 +210,9 @@ class Adapter:
                     from wolf_storage import restore_assets
                     try:self.worker["storage_restored_bytes"]=restore_assets(self.home,self.copy)
                     except OSError as e:raise ValueError("ALMACEN_RESTAURAR") from e
-                    apply_export(self.home,self.copy,self.wolf_source,self.wolf_basic_folder)
+                    from wolf_catalog import verified_evtext_contract
+                    verified_reader=(self.home/'Data'/'Evtext.wolf').is_file() and verified_evtext_contract(self.wolf_source,self.wolf_basic_folder)
+                    apply_export(self.home,self.copy,self.wolf_source,self.wolf_basic_folder,retain_verified=verified_reader)
                     self.wolf_locale_sources={self.wolf_basic_folder:self.wolf_source}
                     # A native restart may pick either exact English split archive.
                     # Keep them as distinct native folders, never copy one edition
@@ -234,8 +236,6 @@ class Adapter:
                     if pair and self.wolf_basic_folder in ('BasicData',*pair):
                         try:remember_native_folder(self.home,self.copy,self.side,self.sha,self.wolf_basic_folder,self.wolf_locale_sources)
                         except (ValueError,OSError):self.worker['native_locale_receipt']='unavailable'
-                    from wolf_catalog import verified_evtext_contract
-                    verified_reader=(self.home/'Data'/'Evtext.wolf').is_file() and verified_evtext_contract(self.wolf_source,self.wolf_basic_folder)
                     self.wolf_catalog_source=install_catalogs(self.home,self.copy,self.side,self.worker,verified_reader=verified_reader)
                     self.worker.update(archive_phase='private_resources',native_status='archive_render_unverified')
                 except (OSError,ValueError,subprocess.TimeoutExpired,RuntimeError) as ex:
@@ -578,13 +578,15 @@ class Adapter:
         if not self.wolf_running:self.wolf_probe_pairs=[]
         # Native large-event games need complete dialogue assemblies rather
         # than all alternate fragmentations mixed into the opening queue.
-        page_mode=(self.slug=='WOLF' and (self.worker.get('indirect_display_contract')=='my-v210' or any(p.name.casefold()=='commonevent.dat' and len(d.slots)>=2000 for p,d in self.docs.items()))
-                   and not any(isinstance(d,ExternalCatalog) for d in self.docs.values()))
+        verified_queue=self.slug=='WOLF' and bool(self.worker.get('verified_evtext_reader')) and any(getattr(d,'kind',None)=='verified_evtext' for d in self.docs.values())
+        page_mode=(self.slug=='WOLF' and (verified_queue or ((self.worker.get('indirect_display_contract')=='my-v210' or any(p.name.casefold()=='commonevent.dat' and len(d.slots)>=2000 for p,d in self.docs.items()))
+                   and not any(isinstance(d,ExternalCatalog) for d in self.docs.values()))))
         page_primary=set();page_groups={};active_primary=set();active_groups={};secondary_openers={}
         # Track the exact consuming slot for optional alternative segments.
         # Do not spend OPUS on fallback plans for a page already written.
         self.wolf_alt_uses={};self.wolf_alt_repairs={};self.wolf_alt_by_target={};self.wolf_retired_alts=set()
-        bulk=page_mode and self.worker.get('indirect_display_contract')=='my-v210'
+        bulk=page_mode and (verified_queue or self.worker.get('indirect_display_contract')=='my-v210')
+        if verified_queue:self.worker['verified_mixed_page_queue']=True
         if self.slug=='WOLF':self.bank.bulk_profile=bool(bulk)
 
         inactive_folders=set(getattr(self,'wolf_locale_sources',{}))- {getattr(self,'wolf_basic_folder','BasicData')}
@@ -640,7 +642,9 @@ class Adapter:
                     known=self.bank.prior(*k)
                     if not known:
                         interaction=getattr(doc.slots,'interaction_fields',{}).get(start)
-                        if self.slug=='WOLF' and interaction and active_resource(target):
+                        if verified_queue and not interaction and static and role in ('choice','picture') and k in primary:
+                            interaction='native_menu'
+                        if self.slug=='WOLF' and interaction and active_resource(target) and (not verified_queue or k in primary):
                             interaction_keys.setdefault(interaction,{}).setdefault(k,None)
                         if static and k in primary and active_resource(target):
                             category=getattr(doc.slots,'ui_priority',{}).get(start)
@@ -664,8 +668,16 @@ class Adapter:
                     if len(group)>1 and any(self.bank.prior(*k) for k in keys):
                         for k in keys:
                             if not self.bank.prior(*k):completions.setdefault(k,None)
-            if not isinstance(doc,Visible):self.dirty.add(target)
-        self.wolf_interaction_keys=list(dict.fromkeys(k for category in ('menu_labels','menu_help','shop_labels','shop_help','npc','conversation','battle','quiz') for k in interaction_keys.get(category,{})))
+            if not isinstance(doc,Visible):
+                if verified_queue and getattr(doc,'kind',None)=='verified_evtext' and not any(self.bank.known.get(k) for keys in slot_keys.values() for k in keys):
+                    try:
+                        if target.read_bytes()==doc.source:
+                            self.wolf_disk_verified.add(target);self.ready[target]=(0,0)
+                            self.worker['verified_unchanged_catalogs']=self.worker.get('verified_unchanged_catalogs',0)+1
+                        else:self.dirty.add(target)
+                    except OSError:self.dirty.add(target)
+                else:self.dirty.add(target)
+        self.wolf_interaction_keys=list(dict.fromkeys(k for category in ('menu_labels','native_menu','menu_help','shop_labels','shop_help','npc','conversation','battle','quiz') for k in interaction_keys.get(category,{})))
         self.worker['indexed']=len(self.bank.known)
         if self.slug=='WOLF':
             self.ready={p:v for p,v in self.ready.items() if p in self.docs}
@@ -898,7 +910,15 @@ class Adapter:
             self.dirty.difference_update(deferred)
         # Opening maps must not wait behind hundreds of small later maps.
         my_queue=self.slug=='WOLF' and self.worker.get('indirect_display_contract')=='my-v210'
-        for target in sorted(self.dirty,key=lambda p:(getattr(self.docs[p],'opening_rank',1) if my_queue else 1,len(self.docs[p].slots)))[:limit]:
+        verified_queue=self.slug=='WOLF' and self.worker.get('verified_mixed_page_queue')
+        recent=getattr(self,'wolf_recent_dirty',set())
+        focus=getattr(self,'wolf_active_target',None) or getattr(self,'evtext_focus_target',None)
+        def write_order(p):
+            if verified_queue:
+                return (0 if p==focus else 1 if p in recent else 2,
+                        getattr(self.docs[p],'opening_rank',1),len(self.docs[p].slots),p.as_posix())
+            return (getattr(self.docs[p],'opening_rank',1) if my_queue else 1,len(self.docs[p].slots))
+        for target in sorted(self.dirty,key=write_order)[:limit]:
             if self.s.done.is_set() and not after_exit:return
             if after_exit and not self.s.game_exited.is_set():return
             doc=self.docs[target]
@@ -925,6 +945,16 @@ class Adapter:
                         from wolf_archive import prepare_map_alias_update
                         sync_alias=prepare_map_alias_update(self.copy,self.side,target,raw)
                     current=target.read_bytes()
+                    if current!=raw and verified_queue and current!=doc.source:
+                        from wolf_launch import retained_slot_coverage
+                        previous=retained_slot_coverage(doc,current)
+                        if previous is None:raise ValueError('COPIA_DISTINTA')
+                        if not previous.issubset(getattr(doc,'applied_offsets',set())):
+                            raw=current;doc.applied_offsets=previous
+                            if hasattr(doc,'probe_pairs'):doc.probe_pairs=[]
+                            sync_alias=None
+                            count=len(previous);options=sum(a in previous and role=='choice' for a,_,role,_ in doc.slots)
+                            self.worker['prior_coverage_preserved']=self.worker.get('prior_coverage_preserved',0)+1
                     if current!=raw:
                         if current!=doc.source and not doc.same_structure(doc.reopen(current)):raise ValueError('COPIA_DISTINTA')
                         atom(target,raw)
@@ -962,7 +992,7 @@ class Adapter:
                     if not target.resolve().is_relative_to(self.copy) or not safe(target):raise ValueError('COPIA')
                     if target.read_bytes()!=raw:atom(target,raw)
                     self.ready[target]=(count,options)
-                self.dirty.discard(target)
+                self.dirty.discard(target);recent.discard(target)
             except PermissionError:
                 if self.slug=='WOLF':
                     self.ready.pop(target,None);self.wolf_disk_verified.discard(target)
@@ -984,7 +1014,7 @@ class Adapter:
                 if getattr(self,'wolf_retired_alts',None):
                     for k in self.wolf_retired_alts.intersection(self.wolf_alt_by_target.get(target,())):
                         self.wolf_retired_alts.discard(k);self.pending.appendleft(k)
-                self.worker['skipped']+=1;self.dirty.discard(target)
+                self.worker['skipped']+=1;self.dirty.discard(target);recent.discard(target)
         self.live.update(resource_replacements=sum(n for n,c in self.ready.values()),resource_choices=sum(c for n,c in self.ready.values()))
         if self.slug=='WOLF':
             self.worker['disk_verified_resources']=len(self.wolf_disk_verified)
@@ -1007,10 +1037,11 @@ class Adapter:
             self.worker['dialogue_incomplete']=misses.get('incomplete_dialogue',0)+misses.get('incomplete_page',0)
             if self.wolf_running:
                 self.worker['background_applied']=max(0,self.live['resource_replacements']-self.worker.get('prelaunch_applied',0))
-                if getattr(self,'fast_launch',False) and not self.wolf_probe_pairs:
+                if getattr(self,'fast_launch',False) and (not self.wolf_probe_pairs or verified_queue):
                     pairs=[]
-                    for p in self.wolf_disk_verified:
-                        pairs.extend(getattr(self.docs[p],'probe_pairs',())[:24])
+                    candidates=sorted(self.wolf_disk_verified,key=lambda p:(0 if p==focus else 1 if p in recent else 2,p.as_posix())) if verified_queue else self.wolf_disk_verified
+                    for p in candidates:
+                        if p in self.docs:pairs.extend(getattr(self.docs[p],'probe_pairs',())[:24])
                         if len(pairs)>=24:break
                     self.wolf_probe_pairs=list(dict.fromkeys(pairs))[:24]
     def poll(self):
@@ -1141,7 +1172,8 @@ class Adapter:
                 else:return
             self.issued=set()
             if self.slug=='WOLF':
-                self.docs.clear();self.slots.clear();self.pending.clear();self.dirty.clear();self.wolf_audit_only.clear()
+                self.docs.clear();self.slots.clear();self.pending.clear();self.dirty.clear();self.wolf_audit_only.clear();self.wolf_recent_dirty=set()
+                self.worker.update(verified_mixed_page_queue=False,verified_unchanged_catalogs=0)
                 self.worker.update(files=0,skipped=0,indexed=0,messages=0,choices=0,filtered=0,compressed_maps=0,database_files=0,picture_texts=0,image_text_assets=0,variable_dialogues=0,notification_dialogues=0,variable_choices=0,external_catalog_files=0,external_catalog_slots=0,skip_reasons={})
             # Only the explicit, interactive WOLF pass may process the
             # full queue. Never extend an install, a normal play or a
@@ -1163,6 +1195,8 @@ class Adapter:
             if self.slug=='WOLF':
                 self.worker['pending']=len(self.pending)
                 mode=startup_mode(self.wolf_policy,len(self.pending),self.worker.get('variable_dialogues',0),self.worker.get('startup_pending',0),self.worker.get('static_pending',0)) if warm else self.worker.get('startup_policy','cached')
+                if warm and not startup and not offline and self.worker.get('verified_mixed_page_queue'):
+                    mode='verified-entry'
                 if offline:
                     mode='all-indexed'
                     self.worker.update(offline_phase='translating',offline_initial=len(self.pending))
@@ -1200,7 +1234,7 @@ class Adapter:
                     self.worker['startup_policy']='manual-early';break
                 if offline and (self.s.preparation_early.is_set() or self.s.session.get('preparation_ui_error')):break
                 if warm and ((not offline and time.monotonic()>=until) or (not self.pending and self.java_scan is None and not (self.slug=='WOLF' and self.wolf_full and fit_budget and self.bank.fit_requests)) or (startup and mode=='opening' and not any(not self.bank.prior(*k) and k not in self.bank.rejected for k in self.wolf_start_priority))):break
-                bulk_batch=self.slug=='WOLF' and not startup and (not warm or offline) and getattr(self.bank,'bulk_profile',False)
+                bulk_batch=self.slug=='WOLF' and not startup and (not warm or offline or mode=='verified-entry') and getattr(self.bank,'bulk_profile',False)
                 ids=[]
                 for queue in (self.foreground,self.visible,self.priority,self.urgent,self.layouts):
                     # No mezclar textos ya visibles con un lote largo de fondo.
@@ -1249,7 +1283,10 @@ class Adapter:
                                 self.worker['assembly_repair_batches']=self.worker.get('assembly_repair_batches',0)+1
                     for k in ids:self.reply(k)
                     for item in batch:
-                        self.dirty.update(p for p in self.slots.get(item,()) if not isinstance(self.docs[p],Visible))
+                        affected={p for p in self.slots.get(item,()) if not isinstance(self.docs[p],Visible)}
+                        self.dirty.update(affected)
+                        if self.slug=='WOLF' and self.worker.get('verified_mixed_page_queue'):
+                            self.wolf_recent_dirty.update(affected)
                 self.worker.update(pending=len(self.pending)+len(self.waiting),indexed=len(self.bank.known))
                 if warm and self.slug=='WOLF':self.s.persist()
                 if self.slug=='WOLF' and ((warm and not offline) or not batch):
@@ -1261,7 +1298,8 @@ class Adapter:
                 if self.java_profile:
                     self.worker.update(pending_visible=len(self.waiting & self.java_presented),pending_background=len(self.pending)+len(self.waiting-self.java_presented),pending_ahead=len(self.java_ahead))
                     self.bank.flush_presentation()
-                if self.dirty and not offline and not (startup and self.slug=='WOLF' and self.wolf_full) and (time.monotonic()>=refresh or not batch):
+                active=(getattr(self,'wolf_active_target',None) or getattr(self,'evtext_focus_target',None)) if self.slug=='WOLF' and self.worker.get('verified_mixed_page_queue') else None
+                if self.dirty and not offline and not (startup and self.slug=='WOLF' and self.wolf_full) and (time.monotonic()>=refresh or not batch or active in self.dirty and active in getattr(self,'wolf_recent_dirty',())):
                     self.flush(8);refresh=time.monotonic()+2
                 if not batch and not fit_batch:
                     if self.java_profile and self.live['connected'] and not self.s.opus.get('ready') and not self.s.done.is_set():

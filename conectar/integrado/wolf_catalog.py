@@ -224,7 +224,7 @@ class ExternalCatalog:
             else:groups.append([slot])
         return groups
     def build(self,lookup):
-        groups=[];self.misses.clear();self.applied_offsets=set();self.encoding_normalized=0;self.actor_collision_adjusted=0
+        groups=[];self.misses.clear();self.applied_offsets=set();self.encoding_normalized=0;self.actor_collision_adjusted=0;self.probe_pairs=[]
         needs=getattr(lookup,'needs_translation',None)
         for group in self.groups():
             replacements=[];blocked=False
@@ -287,6 +287,9 @@ class ExternalCatalog:
         if result[1]:
             reopened=self.reopen(result[0])
             self.applied_offsets={old[0] for old,new in zip(self.slots,reopened.slots) if old[3]!=new[3]}
+            if self.kind=='verified_evtext':
+                self.probe_pairs=[(old[3],new[3]) for old,new in zip(self.slots,reopened.slots)
+                                  if old[3]!=new[3] and 18<=len(old[3])<=240 and 18<=len(new[3])<=240][:24]
         return result
 
 def native_csv_table_proof(table, *, preview_multiline=False):

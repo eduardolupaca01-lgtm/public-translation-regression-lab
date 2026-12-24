@@ -103,6 +103,11 @@ def valid_private(ad,folder,locales,deadline=None,verify_exe=True):
         for pack in archives(ad.home,locale):
             candidate=ad.copy/pack.relative_to(ad.home)
             if candidate.exists() or candidate.is_symlink():raise ValueError('WOLF_LISTO_PAQUETE')
+    # Imported text archives must not reappear in the private launch path.
+    for name in ('Evtext','AddLanguage'):
+        if ad.worker.get('catalog_imports',{}).get(name,{}).get('state')=='loose_verified':
+            pack=ad.copy/'Data'/(name+'.wolf')
+            if pack.exists() or pack.is_symlink():raise ValueError('WOLF_LISTO_PAQUETE')
     # The default loose games sometimes omit Game.dat/TileSetData.dat.
     # Require the same minimum validated common-event and map files here.
     basic=ad.copy/'Data'/folder
@@ -186,6 +191,10 @@ def restore_ready(ad,deadline):
     if not isinstance(related,list) or len(related)>8 or any(not HEX.fullmatch(s) for s in related):raise ValueError('WOLF_LISTO_MEMORIA')
     if (ad.copy/STORAGE_RECEIPT).exists() or (ad.copy/STORAGE_RECEIPT).is_symlink():raise ValueError('WOLF_LISTO_RESTAURAR')
     if valid_private(ad,folder,locales,deadline,verify_exe=False)!=r['exe_stamp']:raise ValueError('WOLF_LISTO_EXE')
+    for name in ('Evtext','AddLanguage'):
+        if r.get('stats',{}).get('catalog_imports',{}).get(name,{}).get('state')=='loose_verified':
+            pack=ad.copy/'Data'/(name+'.wolf')
+            if pack.exists() or pack.is_symlink():raise ValueError('WOLF_LISTO_PAQUETE')
     paths={k:source_path(ad,k) for k in set(locales.values())|{'original'}}
     catalog=r.get('catalog')
     if catalog is not None:

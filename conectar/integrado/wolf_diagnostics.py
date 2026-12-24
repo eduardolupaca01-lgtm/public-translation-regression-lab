@@ -76,6 +76,22 @@ def inventory(ad,selected):
             if limited:break
         if limited:break
     return resources,{'inventory_limited':limited,'inventory_errors':errors,'headers_probed':probed}
+def write_session_fallos(ad):
+    folder=local_directory(ad)
+    if folder is None:return False
+    session=getattr(ad.s,'session',{});opus=getattr(ad.s,'opus',{});w=ad.worker
+    active=getattr(ad,'wolf_active_target',None)
+    active_path=rel(active,ad.copy) if active is not None and active in ad.docs and active.is_relative_to(ad.copy) else None
+    info={'schema':'ia-wolf-local-session-v1','generated_unix':int(time.time()),
+          'revision':code(w.get('build_revision','unknown')),
+          'session':{k:session.get(k) for k in ('state','duration_ms','window_ready','private_copy','exit_code','mode','pid')},
+          'opus':{k:opus.get(k) for k in ('state','ready','translated','cached','rejected','dictionary','errors','bulk_batches','bulk_items')},
+          'worker':{k:w.get(k) for k in ('state','reason','background_start','startup_policy','prelaunch_applied','background_applied','postexit_applied','process_started_ms','game_window_ready_ms','candidate_keys','unresolved_keys','page_primary_pending','page_alternate_pending','static_pending','deferred_static_files','verified_unchanged_catalogs','prior_coverage_preserved','active_resource_kind','active_resource_pending','active_resource_applied','active_observation','evtext_observer_state','evtext_observations','native_route_requested','native_memory_probe','native_memory_observations','disk_readback_failures','resource_write_errors','catalog_imports')},
+          'disk_applied':ad.live.get('resource_replacements',0),'native_replacements':ad.live.get('native_replacements',0),
+          'active_resource':active_path,'presentation_verified':False}
+    atomic(folder/'Sesion.json',lambda f:json.dump(info,f,ensure_ascii=True,separators=(',',':')))
+    return True
+
 def write_fallos(ad):
     folder=local_directory(ad)
     if folder is None:return False
@@ -148,12 +164,13 @@ def write_fallos(ad):
     def summary(f):
         f.write('IA Traductora | WOLF | Diagnostico local\n')
         f.write('Campos.jsonl: localizar por archivo, evento, pagina, linea o desplazamiento logico.\nRecursos.json: inventario y causas multiples por recurso.\n')
-        f.write('No incluye textos originales ni traducciones. La escritura en disco no confirma presentacion nativa.\n')
+        f.write('No incluye textos originales ni traducciones. La escritura en disco no confirma presentacion nativa. Sesion.json distingue instalacion y partida, ruta activa, procesamiento OPUS y escrituras.\n')
         f.write('Estado: '+('juego en ejecucion' if ad.wolf_running else 'sin proceso de juego')+'\n')
         for k,v in snapshots['stats'].items():f.write(f'{k}: {v}\n')
         f.write(f'Campos detallados: {field_count}; limite alcanzado: {limited}\n')
         f.write(f'Inventario: {len(resources)}; limite alcanzado: {limits["inventory_limited"]}\n')
         for k,v in totals.most_common():f.write(f'{k}: {v}\n')
     atomic(folder/'Resumen.txt',summary)
+    write_session_fallos(ad)
     w.update(local_diagnostics='Fallos/WOLF/'+ad.sha[:12],local_diagnostics_fields=field_count,local_diagnostics_limited=limited or limits['inventory_limited'])
     return True

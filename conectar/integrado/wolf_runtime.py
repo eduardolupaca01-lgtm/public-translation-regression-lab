@@ -75,16 +75,20 @@ _SCENE_ASCII=re.compile(rb'(?i)(?<![a-z0-9_-])evtext2?[\\/]([a-z0-9_-]{1,80}\.tx
 _SCENE_UTF16=re.compile(rb'(?i)(?<![a-z0-9_-]\x00)e\x00v\x00t\x00e\x00x\x00t\x00(?:2\x00)?[\\/]\x00((?:[a-z0-9_-]\x00){1,80}\.\x00t\x00x\x00t\x00)(?![a-z0-9_.-]\x00)')
 
 
+_MAP_ASCII=re.compile(rb'(?i)(?<![a-z0-9_-])mapdata[\\/]([a-z0-9_-]{1,80}\.mps)(?![a-z0-9_.-])')
+_MAP_UTF16=re.compile(rb'(?i)(?<![a-z0-9_-]\x00)m\x00a\x00p\x00d\x00a\x00t\x00a\x00[\\/]\x00((?:[a-z0-9_-]\x00){1,80}\.\x00m\x00p\x00s\x00)(?![a-z0-9_.-]\x00)')
+
+
 def scene_names(data,allowed):
     out=set()
-    for pattern,wide in ((_SCENE_ASCII,False),(_SCENE_UTF16,True)):
+    for pattern,wide in ((_SCENE_ASCII,False),(_SCENE_UTF16,True),(_MAP_ASCII,False),(_MAP_UTF16,True)):
         for m in pattern.finditer(data):
             name=m[1].decode('utf-16-le' if wide else 'ascii').casefold()
             if name in allowed:out.add(name)
     return out
 
 
-def scene_observation(pid,exe,targets,byte_limit=48<<20,seconds=0.9):
+def scene_observation(pid,exe,targets,byte_limit=48<<20,seconds=0.9,resident=True):
     """Sample only the exact launched private process. No hooks, no writes,
     no save decoding, no file handles opened by us to the original game.
     Return one known name or an ambiguous/unavailable state.
@@ -107,6 +111,7 @@ def scene_observation(pid,exe,targets,byte_limit=48<<20,seconds=0.9):
         except (OSError,psutil.Error):hit=set()
         if len(hit)==1:return 'open_file',next(iter(hit))
         if len(hit)>1:return 'ambiguous',None
+        if not resident:return 'handles_only',None
         k=ctypes.WinDLL('kernel32',use_last_error=True)
         k.OpenProcess.argtypes=[w.DWORD,w.BOOL,w.DWORD];k.OpenProcess.restype=w.HANDLE
         k.CloseHandle.argtypes=[w.HANDLE]

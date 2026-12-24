@@ -2111,6 +2111,104 @@ def v32_verified_catalog_and_diagnostics_tests(d):
     ad.bank.close()
     print('WOLF_V32_VERIFIED_READER_PARTIAL_ENCODING_ARCHIVE_AND_LOCAL_DIAGNOSTICS_OK',flush=True)
 
+
+def v33_verified_mixed_scene_pipeline_tests(d):
+    import hashlib,threading,types,time
+    from wolf_catalog import verified_evtext_contract
+    from wolf_export_runtime import WolfExportAdapter,evtext_queue,observed_target,evtext_move_to_front
+    from wolf_launch import retained_slot_coverage,preparation_budget,background_wait_seconds
+    from wolf_runtime import scene_names
+    from wolf_diagnostics import write_session_fallos
+    root=Path(d).resolve()/'v33-neutral';home=root/'game'
+    basic=home/'Data'/'BasicData';events=home/'Data'/'Evtext';maps=home/'Data'/'MapData'
+    for folder in (basic,events,maps):folder.mkdir(parents=True)
+    game=home/'Game.exe';game.write_bytes(b'neutral v33 fixture, never executed')
+    digest=hashlib.sha256(game.read_bytes()).hexdigest()
+    route=cmd(122,[br'Data/Evtext/\cself[5]'],[3000001,1280])
+    control=cmd(112,[b'/',b'',b'',b''],[17,1600005])
+    display=cmd(101,[br'\cself[9]'])
+    rows=[route,control,display,cmd(102,[b'Open the library',b'Close the library'],[19]),cmd(101,[b'Please take the blue notebook, and then read its first page.'])]
+    event=b'\x8e'+u(0)+bytes(11)+st(b'Neutral')+u(len(rows))+b''.join(rows)+b'\x01'+u(0)+st(b'')+b'\x8f'+u(0)*5+b'\x90'+u(0)+st(b'')*100+b'\x91'+st(b'')+b'\x91'
+    (basic/'CommonEvent.dat').write_bytes(b'\0W\0\0OL\0FC\0\x8f'+u(1)+event+b'\x8f')
+    assert verified_evtext_contract(home,'BasicData')
+    (maps/'Map001.mps').write_bytes(bytes(10)+b'WOLFM\0'+u(85)+u(100)+bytes([101])+st(b'Neutral')+u(0)+u(1)+u(1)+u(0)+b'\xa0')
+    texts={}
+    for i in range(24):
+        name=f'scene_{i:02d}.txt'
+        raw=b''.join((f'/wait\r\nJordan:\r\nPlease open the window in room {i*10+j}.\r\n\r\n').encode() for j in range(1 if i==0 else 5))
+        (events/name).write_bytes(raw);texts[name]=raw
+    originals={p:p.read_bytes() for p in home.rglob('*') if p.is_file()}
+    side=home/'IA Traductora'/'.local'/'WOLF';side.mkdir(parents=True)
+    sess=types.SimpleNamespace(slug='WOLF',worker={},live={},opus=collections.defaultdict(int),
+           common={'revision':'neutral'},session={'state':'running','duration_ms':61000,'window_ready':True,'private_copy':True},
+           done=threading.Event(),preparation_early=threading.Event(),game_exited=threading.Event())
+    sess.persist=lambda *args:None
+    ad=WolfExportAdapter(sess,game,side,digest,side/'exchange');ad.prepare()
+    ad.bank=WolfBank(root,side,digest,ad.s.opus,ad.wolf_content_id);ad.index()
+    assert ad.worker['verified_mixed_page_queue'] and ad.worker['page_queue_enabled'] and ad.bank.bulk_profile
+    assert ad.worker['verified_unchanged_catalogs']==24
+    assert len(ad.pending)>100 and ad.wolf_page_primary
+    assert preparation_budget('verified-entry',False,True)==45
+    assert preparation_budget('verified-entry',True,True)==15
+    assert preparation_budget('cached',True)==0
+    assert background_wait_seconds({'verified_evtext_reader':True})==8 and background_wait_seconds({})==45
+    # All primary keys must stay ahead of alternate segmentations; active
+    # file takes priority over first-file heuristics and other resources.
+    a=ad.copy/'Data'/'Evtext'/'scene_00.txt';b=ad.copy/'Data'/'Evtext'/'scene_23.txt'
+    common_path=ad.copy/'Data'/'BasicData'/'CommonEvent.dat'
+    pri1=('dialogue','primary one');pri2=('dialogue','primary two')
+    alt=('dialogue','alternative fragment');native=('choice','native label')
+    pending=[alt,native,pri1,pri2]
+    by={alt:[b],native:[common_path],pri1:[a],pri2:[b]}
+    order,allkeys=evtext_queue(pending,by,ad.docs,(),b,[native],{pri1,pri2,native})
+    assert order[0]==pri2 and order[-1]==alt and set(order)==set(pending) and alt in allkeys[b],order
+    assert evtext_move_to_front(pending,[alt,pri2],{},set(),{pri2})[0]==pri2
+    assert observed_target({b:[]},b.name)==b and observed_target({b:[]},'../'+b.name) is None
+    m=ad.copy/'Data'/'MapData'/'Map001.mps'
+    assert observed_target({m:[]},'Map001.mps')==m
+    assert scene_names(b'Data/MapData/Map001.mps\0',{'map001.mps'})=={'map001.mps'}
+    assert scene_names(r'Data\MapData\Map001.mps'.encode('utf-16-le'),{'map001.mps'})=={'map001.mps'}
+    assert not scene_names(b'Data/NotMapData/Map001.mps.bak',{'map001.mps'})
+    # Direct actual worker write-order check. A long active script must not
+    # sit behind a one-line script. Reopen both after the atomic commit.
+    ad.wolf_running=True;ad.wolf_active_target=b
+    for p in (a,b):
+        for _,_,role,v in ad.docs[p].slots:
+            ad.bank.known[role,v]=v.replace('Please open the window in room ','Por favor abre la ventana del cuarto ')
+    ad.dirty.update((a,b));ad.wolf_recent_dirty={a,b}
+    ad.flush(limit=1)
+    assert b.read_bytes()!=texts[b.name] and a.read_bytes()==texts[a.name]
+    assert ad.docs[b].same_structure(ad.docs[b].reopen(b.read_bytes())) and ad.ready[b][0]==5
+    assert retained_slot_coverage(ad.docs[b],b.read_bytes())=={a for a,_,_,_ in ad.docs[b].slots}
+    assert retained_slot_coverage(ad.docs[b],b.read_bytes().replace(b'/wait',b'/fout',1)) is None
+    assert retained_slot_coverage(ad.docs[b],b.read_bytes().replace(b'Por favor',br'\c[1]Por favor',1)) is None
+    # Rebuild after cache loss must not reset an already verified scene.
+    previous=b.read_bytes()
+    for _,_,role,v in ad.docs[b].slots:ad.bank.known.pop((role,v),None)
+    ad.dirty.add(b);ad.wolf_recent_dirty.add(b);ad.flush(limit=1)
+    assert b.read_bytes()==previous and ad.worker['prior_coverage_preserved']>=1 and ad.ready[b][0]==5
+    assert write_session_fallos(ad)
+    report=home/'IA Traductora'/'Fallos'/'WOLF'/digest[:12]/'Sesion.json'
+    payload=json.loads(report.read_text('utf8'))
+    assert payload['session']['window_ready'] and payload['session']['duration_ms']==61000
+    assert payload['active_resource']=='Data/Evtext/scene_23.txt' and payload['native_replacements']==0
+    assert not payload['presentation_verified'] and 'Please open the window' not in report.read_text('utf8')
+    ad.bank.close()
+    assert all(path.read_bytes()==raw for path,raw in originals.items())
+    # Simulate identical archive installation twice: the second one must
+    # keep the exact verified localized private file and pristine source.
+    pack=home/'Data'/'Evtext.wolf';pack.write_bytes(b'neutral pack identity')
+    with zipfile.ZipFile(side/'wolf-aux-Evtext.zip','w') as z:
+        z.writestr('Evtext/scene_23.txt',texts[b.name])
+    (side/'wolf-aux-receipt-v1.json').write_text(json.dumps({'Evtext':{'identity':{'archive':sha(pack)},'status':{'state':'catalog_unverified','files':1}}}))
+    w={};source=install_catalogs(home,ad.copy,side,w,verified_reader=True)
+    assert source and b.read_bytes()==texts[b.name]
+    b.write_bytes(previous)
+    source=install_catalogs(home,ad.copy,side,w,verified_reader=True)
+    assert b.read_bytes()==previous and source.joinpath('Data/Evtext/scene_23.txt').read_bytes()==texts[b.name]
+    assert w['catalog_imports']['Evtext']['preserved_localized_files']==1 and pack.read_bytes()==b'neutral pack identity'
+    print('WOLF_V33_MIXED_PRIMARY_ACTIVE_WRITE_PRESERVATION_AND_LOCAL_SESSION_OK',flush=True)
+
 def run():
     with tempfile.TemporaryDirectory() as d:
         # Match lectura.py: its executable directory is already resolved.
@@ -2136,6 +2234,7 @@ def run():
         v30_rejection_tests(d)
         v31_interaction_tests(d)
         v32_verified_catalog_and_diagnostics_tests(d)
+        v33_verified_mixed_scene_pipeline_tests(d)
         v30_windows_local_opus(d)
         stats=collections.defaultdict(int);bank=WolfBank(d,d,'neutral',stats)
         assert bank.lookup('choice','Start')=='Jugar'
