@@ -118,7 +118,10 @@ def safe_unzip(archive,root):
         z.extractall(root)
 
 def write_marker(path,value):
-    tmp=path.with_suffix('.new');tmp.write_bytes(value.encode('ascii'));os.replace(tmp,path)
+    from wolf_launch import atomic_resource_replace
+    attempts=[]
+    atomic_resource_replace(path,value.encode('ascii'),seconds=4,onretry=attempts.append)
+    if attempts:print('WOLF_LEGACY_LAB_SHARING_RETRIES',len(attempts),flush=True)
 
 def marker_seen(process,game,profile,first,second,want,timeout):
     cursor={};deadline=time.monotonic()+timeout

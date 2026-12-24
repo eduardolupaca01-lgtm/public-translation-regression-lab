@@ -81,3 +81,10 @@ the experimental late-binding reader is **not enabled** in arbitrary games.
 The official 2.2961 x86 proof is not an end-to-end verification of 2.291,
 custom choice renderers, dynamic database strings, or every menu/notification.
 An installer or game-specific compatibility failure must remain explicit.
+
+Run 159 caught a real sharing collision (WinError 5) while the engine was
+re-reading the local marker. The pilot now uses the same bounded atomic
+resource writer in the native lab and in the production WOLF flush routine.
+A staged file is retried without changing its bytes or truncating the existing
+resource. Exhausted sharing retries preserve the old complete file and remain
+a diagnostic error. Other engines continue using their original writer.

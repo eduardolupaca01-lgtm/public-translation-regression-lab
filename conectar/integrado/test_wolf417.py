@@ -837,6 +837,20 @@ def start_tests(d):
         if len(calls)<3:raise PermissionError(errno.EACCES,'sharing')
         return 'ok'
     assert retry_start(action,clock=lambda:clock[0],sleep=wait)=='ok' and len(calls)==3
+    from wolf_launch import atomic_resource_replace
+    resource=Path(d)/'atomic-neutral.txt';resource.write_bytes(b'old')
+    stages=[];retries=[]
+    def locked_replace(temp,dest):
+        stages.append(temp);assert dest.read_bytes()==b'old' and temp.read_bytes()==b'new'
+        if len(stages)<3:raise PermissionError(errno.EACCES,'sharing')
+        os.replace(temp,dest)
+    atomic_resource_replace(resource,b'new',seconds=2,replace=locked_replace,clock=lambda:clock[0],sleep=wait,onretry=retries.append)
+    assert retries==[1,2] and len(set(stages))==1 and resource.read_bytes()==b'new' and not stages[0].exists()
+    def always_locked(temp,dest):raise PermissionError(errno.EACCES,'sharing')
+    try:atomic_resource_replace(resource,b'bad',seconds=.3,replace=always_locked,clock=lambda:clock[0],sleep=wait);raise AssertionError('sharing timeout')
+    except PermissionError:pass
+    assert resource.read_bytes()==b'new' and not list(resource.parent.glob('.ia-wolf-write-*.tmp'))
+
     locks=[]
     def lock(f,release):
         locks.append(release)
@@ -2607,7 +2621,7 @@ def regression436(d):
     assert ad.worker['disk_verified_resources']==1 and ad.live['resource_replacements']==1
     # Simulate an unsuccessful atomic commit while a previous count exists.
     target.write_bytes(original);ad.dirty.add(target)
-    with patch('adaptadores.atom',return_value=None):Adapter.flush(ad)
+    with patch('wolf_launch.atomic_resource_replace',return_value=None):Adapter.flush(ad)
     assert target.read_bytes()==original and target not in ad.ready
     assert ad.worker['disk_readback_failures']==1 and ad.worker['resource_write_errors']==1
     assert ad.worker['disk_verified_resources']==0 and ad.live['resource_replacements']==0

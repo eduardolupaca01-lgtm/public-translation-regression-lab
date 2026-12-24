@@ -13,6 +13,20 @@ def retry_start(action,seconds=8,clock=time.monotonic,sleep=time.sleep,onretry=l
             if not transient(e) or clock()>=end:raise
             n+=1;onretry(n);sleep(min(.2*n,.8,max(0,end-clock())))
 
+
+def atomic_resource_replace(path,data,seconds=.8,onretry=lambda n:None,*,replace=None,clock=time.monotonic,sleep=time.sleep):
+    """Keep the old file complete while WOLF holds a transient read handle.
+    Stage bytes exactly once in the same directory; never truncate or edit
+    the live resource in place. The caller validates its private destination.
+    """
+    import os,tempfile
+    from pathlib import Path
+    path=Path(path);replace=replace or os.replace
+    with tempfile.NamedTemporaryFile(dir=path.parent,prefix='.ia-wolf-write-',suffix='.tmp',delete=False) as stream:
+        tmp=Path(stream.name);stream.write(data)
+    try:retry_start(lambda:replace(tmp,path),seconds=seconds,clock=clock,sleep=sleep,onretry=onretry)
+    finally:tmp.unlink(missing_ok=True)
+
 @contextmanager
 def session_lock(path,locking=None,seconds=12,onretry=lambda n:None):
     if locking is None:

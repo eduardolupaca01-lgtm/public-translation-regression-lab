@@ -957,7 +957,9 @@ class Adapter:
                             self.worker['prior_coverage_preserved']=self.worker.get('prior_coverage_preserved',0)+1
                     if current!=raw:
                         if current!=doc.source and not doc.same_structure(doc.reopen(current)):raise ValueError('COPIA_DISTINTA')
-                        atom(target,raw)
+                        from wolf_launch import atomic_resource_replace
+                        def lock_retry(_):self.worker['resource_lock_retries']=self.worker.get('resource_lock_retries',0)+1
+                        atomic_resource_replace(target,raw,seconds=.8,onretry=lock_retry)
                         # Verify what actually persisted on disk, not only
                         # the parser's in-memory proposal. Never claim a
                         # prior successful write when verification fails.
