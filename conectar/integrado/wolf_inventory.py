@@ -255,6 +255,31 @@ def summarize_resource_kinds(resources):
             bucket['lookup_'+key]+=int(reasons.get(key,0))
     return {k:dict(v) for k,v in groups.items()}
 
+def summarize_catalog_families(resources):
+    """Counts of observed replacements, not translation or runtime coverage.
+    Names are a fixed family enumeration; arbitrary paths/text never enter.
+    """
+    groups={}
+    for row in resources:
+        if row.get('kind')!='catalog':continue
+        family=row.get('catalog_family','other')
+        if family not in ('evtext','evtext2'):family='other'
+        bucket=groups.setdefault(family,Counter())
+        slots=int(row.get('slots',0));applied=int(row.get('applied',0))
+        bucket['files']+=1;bucket['slots']+=slots;bucket['applied']+=applied
+        verified=bool(row.get('disk_verified'))
+        bucket['disk_verified']+=int(verified)
+        bucket['unverified_files']+=int(not verified)
+        if verified:
+            bucket['zero_applied_files']+=int(applied==0)
+            bucket['partial_applied_files']+=int(0<applied<slots)
+            bucket['all_slots_changed_files']+=int(slots>0 and applied==slots)
+        for key in ('pending','rejected','filtered','ambiguous','protected','assembly','mixed_language'):
+            bucket['lookup_'+key]+=int(row.get('lookup_reasons',{}).get(key,0))
+        for key in ('incomplete_page','incomplete_dialogue','encoding','control','fit'):
+            bucket['unmodified_'+key]+=int(row.get('unmodified',{}).get(key,0))
+    return {k:dict(v) for k,v in groups.items()}
+
 WORKER_STATUS_BUDGET=60*1024
 # The Windows panel accepts worker.json up to 65536 bytes. Keep the full
 # per-resource detail in wolf-coverage-v1.json; the status file is a compact
@@ -285,7 +310,7 @@ def compact_worker_report(data,budget=WORKER_STATUS_BUDGET):
                'candidate_keys','resolved_keys','unresolved_keys','rejected_keys','static_pending',
                'prelaunch_applied','prelaunch_pending','background_applied','postexit_applied','next_open_applied',
                'preparation_complete','presentation_verified','coverage_report','coverage_status',
-               'coverage_signals','field_inventory','map_registry','metadata_inventory','coverage_by_kind',
+               'coverage_signals','field_inventory','map_registry','metadata_inventory','coverage_by_kind','coverage_by_catalog_family',
                'diagnostic_bundle_file','diagnostic_bundle_state','diagnostic_bundle_bytes',
                'postexit_state','game_window_ready_ms')
     result={'worker_status_trimmed':True}

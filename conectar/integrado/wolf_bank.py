@@ -13,6 +13,7 @@ LABELS={
  'items':'Objetos','techniques':'Técnicas','status':'Estado','equipment':'Equipo',
  'config':'Ajustes','return to office':'Volver a oficina','title':'Título',
  'objective':'Objetivo','objectives':'Objetivos',
+ 'map':'Mapa','help':'Ayuda','inventory':'Inventario','journal':'Diario','controls':'Controles',
  'change settings':'Ajustes','settings':'Ajustes','options':'Opciones',
  'option':'Opción','quit':'Salir','exit':'Salir','back':'Volver','go back':'Volver',
  'confirm':'Aceptar','cancel':'Cancelar','delete':'Borrar','keyboard input':'Teclado',
@@ -47,6 +48,12 @@ SYSTEM_NOTICES={
     'press the confirm button to show them again.':'Pulsa confirmar para mostrarlos.',
     'are you sure you want to proceed?':'¿Seguro que quieres continuar?',
     'same as usual':'Como siempre',
+    'press the cancel button to close the menu.':'Pulsa cancelar para cerrar el menú.',
+    'use the arrow keys to move.':'Usa las flechas para moverte.',
+    'select an item from the list.':'Selecciona un objeto de la lista.',
+    'your progress has been saved.':'Se ha guardado tu progreso.',
+    'there is no saved game.':'No hay ninguna partida guardada.',
+    'return to the main menu.':'Vuelve al menú principal.',
 }
 # A standalone speaker line followed by quoted speech is not dialogue.
 ACTOR=re.compile(r"^((?:[A-ZÀ-Ü][A-Za-zÀ-ÿ'-]{1,23}(?: [A-ZÀ-Ü][A-Za-zÀ-ÿ'-]{1,23}){0,2}|[ぁ-ヿ一-鿿]{1,12}))(\r?\n)(?=[\t ]*[“\"「『])")

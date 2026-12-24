@@ -714,9 +714,10 @@ class Adapter:
             meta=getattr(doc,'metadata_fields',{});rt=getattr(doc,'reference_routes',{})
             metadata.update(meta);routes.update(rt)
             n,c=self.ready.get(target,(0,0))
+            family=target.parent.name.casefold() if isinstance(doc,ExternalCatalog) and getattr(doc,'kind',None) in ('evtext','legacy_evtext') and target.parent.name.casefold() in ('evtext','evtext2') else 'other'
             resources.append(dict(path_id=hashlib.sha256(target.relative_to(self.copy).as_posix().encode()).hexdigest()[:16],
                                   kind='catalog' if isinstance(doc,ExternalCatalog) else 'map' if target.suffix.lower()=='.mps' else 'database' if getattr(doc,'project',None) is not None else 'common',
-                                  slots=len(doc.slots),applied=n,choices=c,disk_verified=target in getattr(self,'wolf_disk_verified',set()),unmodified=self.wolf_doc_misses.get(target,{}),
+                                  catalog_family=family,slots=len(doc.slots),applied=n,choices=c,disk_verified=target in getattr(self,'wolf_disk_verified',set()),unmodified=self.wolf_doc_misses.get(target,{}),
                                   unclassified=dict(Counter(a).most_common(24)),refs=dict(r),metadata_fields=dict(meta),reference_routes=dict(Counter(rt).most_common(24)),
                                   scan_limited=getattr(doc.slots,'audit_limited',False),deferred=target in self.wolf_deferred,
                                   lookup_reasons=getattr(self,'wolf_doc_lookup',{}).get(target,{}),audit_only=False,
@@ -792,7 +793,9 @@ class Adapter:
                     field_inventory=dict(inventory),inventory_scope='parsed command string arguments and database row string fields; metadata counted separately; excludes catalogs, images, runtime-generated text and unparsed resources',
                     inventory_limited_resources=limited_resources,audit_limited_resources=audit_limited_resources,parsed_resource_gap=self.worker['parsed_resource_gap'],
                     skipped_resources=self.worker.get('skipped',0),skip_reasons=self.worker.get('skip_reasons',{}),native_core_files=self.worker.get('native_core_files',{}),native_core_validation=self.worker.get('native_core_validation','unverified'),native_csv_state=self.worker.get('native_csv_state','absent'),native_csv_runtime_verified=False,native_basic_mode=self.worker.get('native_basic_mode','default'),metadata_inventory=self.worker.get('metadata_inventory',{}),map_registry=self.worker.get('map_registry',{}),coverage_status=self.worker['coverage_status'],coverage_signals=pending_signals,disk_verified_resources=self.worker.get('disk_verified_resources',0))
-        from wolf_inventory import summarize_resource_kinds
+        from wolf_inventory import summarize_resource_kinds,summarize_catalog_families
+        self.worker['coverage_by_catalog_family']=summarize_catalog_families(resources)
+        report['coverage_by_catalog_family']=self.worker['coverage_by_catalog_family']
         self.worker['coverage_by_kind']=summarize_resource_kinds(resources)
         report['coverage_by_kind']=self.worker['coverage_by_kind']
         report['event_csv']={k:self.worker.get('event_csv_'+k,False if k=='runtime_verified' else 'absent' if k=='state' else 0) for k in ('state','files','slots','applied','disk_verified','runtime_verified')}

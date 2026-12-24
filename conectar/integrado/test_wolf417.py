@@ -1716,6 +1716,36 @@ def v26_plain_drawn_menu_tests(d):
     assert localized.count(source.encode())==2
     print('WOLF_V26_PICTURE_MENU_ROWS_OK',flush=True)
 
+def v27_neutral_interface_catalog_audit_tests(d):
+    from wolf_inventory import summarize_catalog_families,compact_worker_report
+    from wolf_bank import WolfBank
+    bank=WolfBank(d,d,'neutral-v27',collections.defaultdict(int))
+    expected={'Use the arrow keys to move.':'Usa las flechas para moverte.',
+              'Select an item from the list.':'Selecciona un objeto de la lista.',
+              'Your progress has been saved.':'Se ha guardado tu progreso.'}
+    for src,dst in expected.items():
+        assert bank.lookup('dialogue',src)==dst
+    assert bank.lookup('choice','Map')=='Mapa' and bank.lookup('choice','Help')=='Ayuda'
+    # Never change a command; synthetic catalog, no game content or model.
+    raw=b'/wait\r\nUse the arrow keys to move.\r\n/wait\r\nSelect an item from the list.\r\n'
+    doc=ExternalCatalog(raw,'legacy_evtext')
+    out,n,c=doc.build(bank.lookup)
+    assert n==2 and doc.same_structure(doc.reopen(out)) and out.count(b'/wait\r\n')==2
+    assert b'Usa las flechas para moverte.' in out and b'Selecciona un objeto de la lista.' in out
+    rows=[dict(kind='catalog',catalog_family='evtext',slots=10,applied=4,disk_verified=True,lookup_reasons={'pending':5,'rejected':1},unmodified={'incomplete_page':2}),
+          dict(kind='catalog',catalog_family='evtext',slots=3,applied=0,disk_verified=True),
+          dict(kind='catalog',catalog_family='evtext2',slots=8,applied=8,disk_verified=True),
+          dict(kind='catalog',catalog_family='evtext2',slots=9,applied=0,disk_verified=False),
+          dict(kind='catalog',catalog_family='private arbitrary name',slots=3,applied=0,disk_verified=False),
+          dict(kind='map',slots=99,applied=99)]
+    a=summarize_catalog_families(rows)
+    assert a['evtext']['files']==2 and a['evtext']['applied']==4 and a['evtext']['zero_applied_files']==1
+    assert a['evtext']['lookup_pending']==5 and a['evtext']['lookup_rejected']==1 and a['evtext']['unmodified_incomplete_page']==2
+    assert a['evtext2']['all_slots_changed_files']==1 and a['evtext2']['unverified_files']==1 and a['evtext2']['zero_applied_files']==0
+    assert a['other']['files']==1 and 'private arbitrary name' not in json.dumps(a)
+    assert compact_worker_report({'motor':18,'coverage_by_catalog_family':a})['coverage_by_catalog_family']==a
+    print('WOLF_V27_NEUTRAL_INTERFACE_CATALOG_AUDIT_OK',flush=True)
+
 def run():
     with tempfile.TemporaryDirectory() as d:
         # Match lectura.py: its executable directory is already resolved.
@@ -1734,6 +1764,7 @@ def run():
         v24_worker_report_budget_tests(d)
         v25_resource_scope_and_budget_tests(d)
         v26_plain_drawn_menu_tests(d)
+        v27_neutral_interface_catalog_audit_tests(d)
         stats=collections.defaultdict(int);bank=WolfBank(d,d,'neutral',stats)
         assert bank.lookup('choice','Start')=='Jugar'
         assert bank.lookup('choice','Continue')=='Seguir'
