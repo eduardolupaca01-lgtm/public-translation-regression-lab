@@ -42,7 +42,7 @@ class Session:
         self.live=dict(connected=False,resource_replacements=0,resource_choices=0,native_replacements=0,native_choices=0,
                        skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
         self.worker=dict(state='starting',reason='',last_error='',messages=0,choices=0,indexed=0,pending=0)
-        if self.slug=='WOLF':self.worker['build_revision']='V30-WOLF-PrepareQueue'
+        if self.slug=='WOLF':self.worker['build_revision']='V31-WOLF-Interactions'
         self.opus=dict(ready=False,state='standby',translated=0,cached=0,rejected=0,dictionary=0,errors=0)
         self.detail=False;self.startup_deadline=self.t0+15.0;self.wolf_persist_lock=threading.Lock()
     def persist(self,force=False):
@@ -73,7 +73,7 @@ class Session:
     def panel(self):
         l,o,w=self.live,self.opus,self.worker
         return '\n'.join(t for t in (
-            'IA Traductora | '+self.worker.get('engine_family',self.slug)+(' V30' if self.slug=='WOLF' else '')+' | F10',
+            'IA Traductora | '+self.worker.get('engine_family',self.slug)+(' V31' if self.slug=='WOLF' else '')+' | F10',
             'OPUS '+o['state']+' · '+w['state'],
             ('Bakin '+w['runtime_version']+' · '+w.get('language_hint','')+'→ES') if w.get('runtime_version') else '',
             ('JVM · '+w.get('runtime_mode','')+' · Catálogo '+str(w.get('catalog_entries',0))) if w.get('engine_family')=='Java/libGDX' else '',
@@ -103,6 +103,7 @@ class Session:
             f"MY: alias mapas {w.get('my_live_alias_updates',0)} · errores {w.get('my_live_alias_errors',0)}" if self.slug=='WOLF' and w.get('indirect_display_contract')=='my-v210' else '',
             f"Avisos/diálogos indirectos {w.get('indirect_display_dialogues',0)}" if self.slug=='WOLF' and w.get('indirect_display_dialogues') else '',
             f"NPC BD: {w.get('npc_script_pages_applied',0)}/{w.get('npc_script_pages',0)} págs." if self.slug=='WOLF' and w.get('npc_script_pages') else '',
+            f"Interacciones BD: {w.get('interaction_applied',0)}/{w.get('interaction_fields',0)}" if self.slug=='WOLF' and w.get('interaction_fields') else '',
             f"En segundo plano {w.get('background_applied',0)} · Diferidos {w.get('deferred_static_files',0)}" if self.slug=='WOLF' else '',
             f"Inicio: {w.get('opening_pending',0)} · BD pendientes {w.get('static_pending',0)}" if self.slug=='WOLF' else '',
             f"Ajustes: {w.get('fit_alternatives',0)+w.get('picture_fit_recovered',0)} · Reintentos {w.get('fit_retried',0)}" if self.slug=='WOLF' and (w.get('fit_retried') or w.get('picture_fit_recovered') or w.get('fit_alternatives')) else '',
@@ -168,6 +169,12 @@ class Session:
                         self.worker.update(fast_ready_state='needs_installation',preparation_failure=code)
                         raise ValueError(code) from exc
                     checkpoint(self.startup_deadline)
+                from wolf_launch import automatic_queue_pass
+                if (not self.worker.get('offline_requested') and getattr(ad,'fast_launch',False)
+                        and self.worker.get('state')=='launch_ready' and automatic_queue_pass(side,self.worker)):
+                    self.worker.update(offline_requested=True,offline_automatic=True)
+                    if status:status.close()
+                    status=PreparationWindow(self)
                 if (self.worker.get('offline_requested') and getattr(ad,'fast_launch',False)
                         and self.worker.get('state') not in ('unsupported','error')):
                     t=time.monotonic()

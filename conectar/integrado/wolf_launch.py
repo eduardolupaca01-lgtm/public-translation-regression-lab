@@ -32,6 +32,20 @@ def session_lock(path,locking=None,seconds=12,onretry=lambda n:None):
 class SessionActive(Exception):
     """The lock belongs to a verified live launch of this same game."""
 
+def automatic_queue_pass(side,worker):
+    # Loaded and validated ready receipt only. A legacy reader needs its
+    # scripts before play because it can retain loaded pages/aliases.
+    # Ordinary nonlegacy titles keep their original startup policy unless
+    # newly discovered typed interaction keys still need preparation.
+    if worker.get('legacy_evtext_state')!='validated_reader' and not worker.get('interaction_pending_keys',0):return False
+    if not (worker.get('pending',0) or worker.get('interaction_scan_revision')!=31 or worker.get('interaction_pending_keys',0)):return False
+    from wolf_memory import ordinary
+    cfg=side/'wolf-preparation.txt'
+    try:
+        if ordinary(cfg) and cfg.is_file() and cfg.stat().st_size<64 and cfg.read_bytes().strip().lower()==b'fast':return False
+    except OSError:pass
+    return True
+
 def requested_queue_pass(side,key_state):
     # One explicit Shift launch, or an opt-in text setting for accessibility.
     # Ordinary boot and earlier policy values never select a long pass.

@@ -1972,6 +1972,65 @@ def v30_windows_local_opus(d):
     shutil.rmtree(root)
 
 
+def v31_interaction_tests(d):
+    import wolf_text as wt
+    from wolf_launch import automatic_queue_pass
+    from wolf_export_runtime import evtext_queue
+    schema=[];binary=[]
+    tables=[
+        ('NPC',['名前','会話内容','Internal'],[2000,2001,2002],['Jordan','/b 12\r\nJordan:\r\n\\c[1]Open the window.\\c[0]\r\n\\i[2]Take the key.\n\n/a 5\nRead the book.\nEND','Keep internal']),
+        ('道具',['名前','説明','価格','使用時文章','File'],[2000,2001,1000,2002,2003],['Silver key','Opens a locked door.',150,'You used the key.','Data/ key.txt']),
+        ('技能',['名前','説明','発動時文章'],[2000,2001,2002],['Quick step','Move to a safe place.','You move quickly.']),
+        ('敵',['敵の名前','登場時台詞','敵が敗北した時の台詞'],[2000,2001,2002],['Jordan','Watch the gate.','The guard has left.']),
+        ('クイズ',['問','正解','1','2','3','4'],[2000,1000,2001,2002,2003,2004],['Which color is the sky?',2,'Green','Blue','Red','Yellow']),
+        ('NPC',['名前','Internal'],[2000,2001],['Jordan','Open the door.']),
+        ('Internal',['名前','会話内容'],[2000,2001],['Unchanged label','Open the door.']),
+    ]
+    for table,names,ids,values in tables:
+        schema.append(st(table.encode())+u(len(names))+b''.join(st(n.encode()) for n in names)+u(0)+st(b'')+u(0)*5)
+        row=b''.join(u(v) for i,v in zip(ids,values) if i//1000==1)+b''.join(st(v.encode()) for i,v in zip(ids,values) if i//1000==2)
+        binary.append(u(0xfffffffe)+u(0)+u(len(ids))+b''.join(u(n) for n in ids)+u(1)+row)
+    project=u(len(tables))+b''.join(schema)
+    raw=b'\0W\0\0OLUFM\0\xc2'+u(len(tables))+b''.join(binary)+b'\xc2'
+    doc=Resource(raw,project)
+    by_cat=collections.Counter(doc.slots.interaction_fields.values())
+    assert by_cat=={'npc':1,'shop_labels':2,'shop_help':4,'battle':2,'quiz':5},by_cat
+    assert len(doc.slots.typed_npc_scripts)==1
+    src=next(text for a,_,_,text in doc.slots if a in doc.slots.typed_npc_scripts)
+    pages=[v for active,v in wt.npc_script_parts(src,True) if active]
+    assert pages==['\\c[1]Open the window.\\c[0]\r\n\\i[2]Take the key.','Read the book.'],pages
+    tr={pages[0]:'\\c[1]Abre la ventana.\\c[0]\r\n\\i[2]Toma la llave.',pages[1]:'Lee el libro.',
+        'Silver key':'Llave de plata','Opens a locked door.':'Abre una puerta cerrada.','You used the key.':'Usaste la llave.',
+        'Quick step':'Paso rapido','Move to a safe place.':'Ve a un lugar seguro.','You move quickly.':'Te mueves rapido.',
+        'Watch the gate.':'Vigila la puerta.','The guard has left.':'El guardia se fue.','Which color is the sky?':'De que color es el cielo?',
+        'Green':'Verde','Blue':'Azul','Red':'Rojo','Yellow':'Amarillo'}
+    out,n,c=doc.build(lambda role,text:tr.get(text,text))
+    assert n==len(doc.slots)==14 and c==6 and doc.same_structure(doc.reopen(out))
+    assert doc.npc_script_pages_applied==2 and not doc.npc_script_pages_pending
+    assert out.count(b'Jordan')==raw.count(b'Jordan') and out.count(b'Open the door.')==raw.count(b'Open the door.')
+    assert all(t in out for t in (b'/b 12',b'/a 5',b'END',b'Data/ key.txt',b'Keep internal',u(150)))
+    assert b'Llave de plata' in out and b'Abre la ventana.' in out
+    bad,nn,cc=doc.build(lambda role,text:'\\c[9]Invalid\r\n\\i[2]Changed' if text==pages[0] else text)
+    assert bad==raw and nn==cc==0
+    # Installation and explicit native preparation both prioritize all typed
+    # interactions even when a large external script queue is present.
+    a=Path('Data/EVtext/00.txt');b=Path('Data/BasicData/DataBase.dat')
+    scripts=ExternalCatalog(b'/wait\r\nOpen the window.\r\n','legacy_evtext')
+    x=('dialogue','Open the window.');y=('choice','Silver key');z=('dialogue','Read the book.')
+    assert evtext_queue([x,y,z],{x:[a],y:[b],z:[b]},{a:scripts,b:doc},interaction_priority=[z,y])[0]==[z,y,x]
+    side=Path(d)/'v31-settings';side.mkdir()
+    w=dict(legacy_evtext_state='validated_reader',pending=5500,interaction_scan_revision=31)
+    assert automatic_queue_pass(side,w)
+    assert not automatic_queue_pass(side,{**w,'pending':0})
+    assert automatic_queue_pass(side,{**w,'pending':0,'interaction_scan_revision':0})
+    assert not automatic_queue_pass(side,{**w,'legacy_evtext_state':'absent'})
+    assert automatic_queue_pass(side,{**w,'legacy_evtext_state':'absent','interaction_pending_keys':14})
+    (side/'wolf-preparation.txt').write_bytes(b'fast\r\n')
+    assert not automatic_queue_pass(side,w)
+    from wolf_launch import requested_queue_pass
+    assert requested_queue_pass(side,lambda:-32768)
+    print('WOLF_V31_NPC_SHOP_BATTLE_QUIZ_STRUCTURAL_AND_AUTOMATIC_PREPARATION_OK',flush=True)
+
 def run():
     with tempfile.TemporaryDirectory() as d:
         # Match lectura.py: its executable directory is already resolved.
@@ -1995,6 +2054,7 @@ def run():
         v29_neutral_question_punctuation_tests(d)
         v30_queue_preparation_tests(d)
         v30_rejection_tests(d)
+        v31_interaction_tests(d)
         v30_windows_local_opus(d)
         stats=collections.defaultdict(int);bank=WolfBank(d,d,'neutral',stats)
         assert bank.lookup('choice','Start')=='Jugar'

@@ -20,7 +20,7 @@ STATS=('native_basic_mode','archive_phase','archive_formats','native_status','na
        'native_locale_core','native_companion_status','catalog_imports','legacy_path_acp','legacy_path_aliases',
        'legacy_path_unresolved','legacy_asset_aliases','legacy_asset_unresolved','disk_verified_resources',
        'opening_pending','static_pending','candidate_keys','unresolved_keys','rejected_keys','npc_script_fields',
-       'npc_script_pages','npc_script_pages_applied','notification_dialogues','event_csv_files',
+       'npc_script_pages','npc_script_pages_applied','interaction_scan_revision','interaction_fields','interaction_applied','interaction_pending_keys','interaction_coverage','notification_dialogues','event_csv_files',
        'event_csv_slots','files','messages','choices','indexed','fit_retry_pending','legacy_evtext_state','legacy_evtext_files','legacy_evtext_slots','legacy_script_aliases','legacy_script_alias_unresolved','indirect_display_contract','indirect_display_dialogues','media_clone_files','media_clone_bytes','media_copy_files','media_copy_bytes','media_clone_supported','legacy_asset_link_files','legacy_asset_link_bytes','my_live_alias_updates','my_live_alias_errors','my_verified_ui_fields','redundant_alternatives_skipped','assembly_repair_batches')
 
 def checkpoint(deadline,clock=time.monotonic):

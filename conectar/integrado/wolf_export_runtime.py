@@ -274,7 +274,7 @@ class ExportPrefetch:
 from adaptadores import Adapter
 
 
-def evtext_queue(pending, slot_targets, docs, native_priority=(), focus=None):
+def evtext_queue(pending, slot_targets, docs, native_priority=(), focus=None, interaction_priority=()):
     """Complete scripts in order instead of distributing first lines.
     Only already indexed, still queued keys may be reordered. A manual focus
     is a known target, not a path supplied to the file writer.
@@ -299,7 +299,8 @@ def evtext_queue(pending, slot_targets, docs, native_priority=(), focus=None):
     heads=[] if focus in targets else [k for k in native_priority if k in waiting and k not in evkeys][:24]
     if legacy and focus not in targets:
         heads.extend(k for k in list(pending)[:256] if k[0]=='choice' and k not in evkeys)
-    ordered=list(dict.fromkeys((*heads,*(k for p in ranked for k in by_file[p]),*pending)))
+    interactive=[k for k in interaction_priority if k in waiting] if focus not in targets else []
+    ordered=list(dict.fromkeys((*interactive,*heads,*(k for p in ranked for k in by_file[p]),*pending)))
     return ordered,by_file
 
 def evtext_focus(side,docs):
@@ -474,7 +475,7 @@ class WolfExportAdapter(Adapter):
         super().index()
         if not self.s.done.is_set():
             self.evtext_focus_target,self.evtext_focus_source=choose_evtext_focus(self.side,self.docs,self.sha,self.wolf_content_id,self.slots,self.pending)
-            order,self.evtext_by_file=evtext_queue(self.pending,self.slots,self.docs,self.wolf_start_priority,self.evtext_focus_target)
+            order,self.evtext_by_file=evtext_queue(self.pending,self.slots,self.docs,self.wolf_start_priority,self.evtext_focus_target,getattr(self,'wolf_interaction_keys',()))
             if any(self.evtext_by_file.values()):
                 self.pending.clear();self.pending.extend(order)
                 # Use the existing bounded CPU batch path for large verified

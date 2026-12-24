@@ -508,7 +508,7 @@ class Adapter:
                     self.worker['indirect_display_dialogues']+=doc.counts['indirect_display_dialogue']
                     self.worker['my_verified_ui_fields']=self.worker.get('my_verified_ui_fields',0)+doc.counts['my_verified_ui_fields']
                     self.worker['npc_script_fields']+=doc.counts['npc_script_fields']
-                    self.worker['npc_script_pages']+=sum(sum(active for active,_ in npc_script_parts(text)) for start,_,_,text in doc.slots if start in getattr(doc.slots,'npc_scripts',()))
+                    self.worker['npc_script_pages']+=sum(sum(active for active,_ in npc_script_parts(text,start in getattr(doc.slots,'typed_npc_scripts',()))) for start,_,_,text in doc.slots if start in getattr(doc.slots,'npc_scripts',()))
                     self.worker['variable_dialogues']=self.worker.get('variable_dialogues',0)+doc.counts['variable_dialogue']
                     self.worker['notification_dialogues']=self.worker.get('notification_dialogues',0)+doc.counts['notification_dialogue']
                     self.worker['variable_choices']=self.worker.get('variable_choices',0)+doc.counts['variable_choice']
@@ -557,7 +557,7 @@ class Adapter:
             self.worker['opening_resources']=opening_priority(self.docs)
         ordered={};all_keys=set();all_static=set()
         # Un primer bloque de cada mapa antes de completar los guiones largos.
-        heads={};labels={};openers={};opening_all={};completions={};static_keys={};scene_heads={};visible_misses={};ui_keys={}
+        heads={};labels={};openers={};opening_all={};completions={};static_keys={};scene_heads={};visible_misses={};ui_keys={};interaction_keys={}
         if not self.wolf_running:self.wolf_probe_pairs=[]
         # Native large-event games need complete dialogue assemblies rather
         # than all alternate fragmentations mixed into the opening queue.
@@ -582,7 +582,7 @@ class Adapter:
                 script_primary=None
                 if self.slug=='WOLF' and start in getattr(doc.slots,'npc_scripts',()):
                     keys=[];script_primary=[]
-                    for active,page in npc_script_parts(text):
+                    for active,page in npc_script_parts(text,start in getattr(doc.slots,'typed_npc_scripts',())):
                         if not active:continue
                         keys.extend(self.bank.segments('dialogue',page,preserve_breaks=True))
                         script_primary.extend(self.bank.last_primary_keys)
@@ -622,6 +622,9 @@ class Adapter:
                     if self.slug=='WOLF' and priority:opening_all.setdefault(k,None)
                     known=self.bank.prior(*k)
                     if not known:
+                        interaction=getattr(doc.slots,'interaction_fields',{}).get(start)
+                        if self.slug=='WOLF' and interaction and active_resource(target):
+                            interaction_keys.setdefault(interaction,{}).setdefault(k,None)
                         if static and k in primary and active_resource(target):
                             category=getattr(doc.slots,'ui_priority',{}).get(start)
                             if category:ui_keys.setdefault(category,{}).setdefault(k,None)
@@ -644,6 +647,7 @@ class Adapter:
                         for k in keys:
                             if not self.bank.prior(*k):completions.setdefault(k,None)
             if not isinstance(doc,Visible):self.dirty.add(target)
+        self.wolf_interaction_keys=list(dict.fromkeys(k for category in ('shop_labels','shop_help','npc','conversation','battle','quiz') for k in interaction_keys.get(category,{})))
         self.worker['indexed']=len(self.bank.known)
         if self.slug=='WOLF':
             self.ready={p:v for p,v in self.ready.items() if p in self.docs}
@@ -675,6 +679,12 @@ class Adapter:
             else:self.pending.extend(dict.fromkeys((*openers,*ui_order,*list(completions)[:128],*scene_heads,*heads,*static_keys,*labels,*completions,*ordered)))
             if self.slug=='WOLF':self.worker['page_queue_enabled']=False;self.wolf_page_primary=set()
         if self.slug=='WOLF':
+            if self.wolf_interaction_keys:
+                wanted=set(self.wolf_interaction_keys)
+                ordered_pending=[k for k in self.wolf_interaction_keys if k in ordered]
+                ordered_pending.extend(k for k in self.pending if k not in wanted)
+                self.pending.clear();self.pending.extend(ordered_pending)
+            self.worker['interaction_scan_revision']=31
             self.worker['reviewed_full_preparation']=False
             self.worker['pending_estimate']=False
             self.worker['observed_miss_priority_keys']=len(visible_misses)
@@ -706,6 +716,8 @@ class Adapter:
         if self.worker.get('page_queue_enabled'):
             self.worker.update(page_primary_pending=len(missing&self.wolf_page_primary),
                                page_alternate_pending=len(missing-self.wolf_page_primary))
+        self.worker['interaction_pending_keys']=sum(k in missing and k not in rejected for k in getattr(self,'wolf_interaction_keys',()))
+        self.worker['interaction_rejected_keys']=sum(k in missing and k in rejected for k in getattr(self,'wolf_interaction_keys',()))
         if not force:return
         audit=Counter();refs=Counter();inventory=Counter();metadata=Counter();routes=Counter();resources=[]
         for target,doc in self.docs.items():
@@ -744,6 +756,14 @@ class Adapter:
         self.worker.update(npc_script_pages_applied=sum(getattr(d,'npc_script_pages_applied',0) for p,d in scripts if p in self.wolf_disk_verified),
                            npc_script_pages_pending=sum(getattr(d,'npc_script_pages_pending',0) for p,d in scripts if p in self.wolf_disk_verified),
                            npc_script_disk_verified=sum(p in self.wolf_disk_verified for p,d in scripts))
+        interaction_totals=Counter();interaction_applied=Counter()
+        for p,d in self.docs.items():
+            selected=getattr(d.slots,'interaction_fields',{})
+            interaction_totals.update(selected.values())
+            if p in getattr(self,'wolf_disk_verified',set()):
+                interaction_applied.update(selected[a] for a in getattr(d,'applied_offsets',()) if a in selected)
+        self.worker.update(interaction_fields=sum(interaction_totals.values()),interaction_applied=sum(interaction_applied.values()),
+                           interaction_coverage={k:{'fields':v,'applied':interaction_applied[k]} for k,v in interaction_totals.items()})
         if csv_docs:self.worker.update(event_csv_applied=sum(self.ready.get(p,(0,0))[0] for p in csv_docs),event_csv_disk_verified=sum(p in self.wolf_disk_verified for p in csv_docs),event_csv_runtime_verified=False)
         limited_resources=sum(bool(r['inventory_limited']) for r in resources)
         audit_limited_resources=sum(bool(r['scan_limited']) for r in resources)
@@ -806,6 +826,7 @@ class Adapter:
         report['event_csv']={k:self.worker.get('event_csv_'+k,False if k=='runtime_verified' else 'absent' if k=='state' else 0) for k in ('state','files','slots','applied','disk_verified','runtime_verified')}
         report['redundant_alternatives_skipped']=self.worker.get('redundant_alternatives_skipped',0)
         report['notification_dialogues']=self.worker.get('notification_dialogues',0)
+        report['interaction_coverage']=self.worker['interaction_coverage']
         report['npc_scripts']={k:self.worker.get('npc_script_'+k,0) for k in ('fields','pages','pages_applied','pages_pending','disk_verified')}
         try:atom(self.side/'wolf-coverage-v1.json',json.dumps(report,ensure_ascii=True,separators=(',',':')).encode())
         except (OSError,ValueError):self.worker['coverage_report']='unavailable'

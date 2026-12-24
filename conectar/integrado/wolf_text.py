@@ -729,7 +729,7 @@ LANGUAGE_IDS=frozenset({'ENG','JPN','KOR','CHS','CHT','ZH-cn','ZH-tw','EN','JA',
 
 class Slots(list):
     def __init__(self,character_message=False,center_choices=False,variable_dialogue=False):
-        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set();self.ui_priority={};self.calls={};self.events={};self.slot_pages={};self.native_dialogue={};self.picture_geometry={};self.audit_fields={};self.audit_limited=False;self.field_inventory={};self.field_count=0;self.metadata_fields=collections.Counter();self.map_registry_ids=set();self.map_registry_counts=collections.Counter();self.inventory_limited=False;self.csv_io_refs=set();self.csv_input_refs={};self.csv_input_count=0;self.csv_input_limited=False;self.menu_groups={};self.menu_members={};self.npc_scripts=set();self.preserve_breaks=set()
+        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set();self.ui_priority={};self.calls={};self.events={};self.slot_pages={};self.native_dialogue={};self.picture_geometry={};self.audit_fields={};self.audit_limited=False;self.field_inventory={};self.field_count=0;self.metadata_fields=collections.Counter();self.map_registry_ids=set();self.map_registry_counts=collections.Counter();self.inventory_limited=False;self.csv_io_refs=set();self.csv_input_refs={};self.csv_input_count=0;self.csv_input_limited=False;self.menu_groups={};self.menu_members={};self.npc_scripts=set();self.typed_npc_scripts=set();self.interaction_fields={};self.preserve_breaks=set()
 def dialogue_geometry(slots):
     # Inference from original, plain direct message commands in the same
     # event. A custom renderer or control sequence is not assumed to wrap.
@@ -818,12 +818,41 @@ def system_map_schema(table,fields):
     f=unicodedata.normalize('NFKC',fields[0]).strip().casefold() if fields else ''
     return (t,f) in (('マップ設定','マップファイル名'),('map settings','map file name'))
 
+def interaction_database_role(table,field):
+    """Explicit native presentation columns. Keep actor IDs, names, prices,
+    filenames, script operands, condition fields and arbitrary metadata out."""
+    t=unicodedata.normalize('NFKC',table).strip().casefold()
+    f=unicodedata.normalize('NFKC',field).strip().casefold()
+    if t in ('道具','アイテム','技能','武器','防具','ステート','items','item','skills','weapons','armor','armour','equipment','states'):
+        if f in ('名前','name','item name','skill name','weapon name','armor name','armour name','equipment name','state name','display name'):
+            return 'choice','shop_labels'
+        if f in ('説明','説明文','description','help text','使用時文章','発動時文章','付与時文章','解除時文章','use message','activation message','apply message','remove message'):
+            return 'dialogue','shop_help'
+    if t in ('敵','enemies','enemy'):
+        if f in ('登場時台詞','敵が敗北した時の台詞','敵が勝利した時の台詞','攻撃を受けた時の台詞1','攻撃を受けた時の台詞2','弱点つかれた時の台詞','appearance message','defeat message','victory message','hit message','weakness message'):
+            return 'dialogue','battle'
+    if t in ('敵/ai','enemy/ai','enemy ai') and f in ('台詞','dialogue','message'):
+        return 'dialogue','battle'
+    if t in ('クイズ','quiz','quizzes'):
+        if f in ('問','question'):return 'dialogue','quiz'
+        if f in ('1','2','3','4','answer 1','answer 2','answer 3','answer 4'):return 'choice','quiz'
+    if t=='デートキャラ' and f in ('ヒント会話','正解会話','不正解会話'):
+        return 'dialogue','conversation'
+    return None
+
+def typed_npc_conversation(table,field):
+    t=unicodedata.normalize('NFKC',table).strip().casefold()
+    f=unicodedata.normalize('NFKC',field).strip().casefold()
+    return t in ('npc','npcs') and f in ('会話内容','conversation content','conversation text')
+
 def database_role(table,field,row=None):
     field=unicodedata.normalize('NFKC',field).strip()
     # Explicit display-message column in event-info databases, including
     # modern WolfTL exports. Do not infer a role from arbitrary value prose.
     table_norm=unicodedata.normalize('NFKC',table).strip()
     t=table_norm.casefold();f=field.casefold()
+    interaction=interaction_database_role(table,field)
+    if interaction:return interaction[0]
     if t in ('skills','skill tree','skill definitions','abilities'):
         if f in ('skill name','ability name','display name'):return 'choice'
         if re.fullmatch(r'(?:level [1-9][0-9]? description|skill description|ability description)',f):return 'dialogue'
@@ -946,13 +975,27 @@ def npc_line_visible(line):
                 not x.startswith(('END','///','VAL','EVT','CEL','PFD','!','%','#','@','$','<','=','/','\\','['))
                 and not any(c in line for c in ('#','%','\\','\0','\t')) and
                 not any(unicodedata.category(c)=='Cc' for c in line))
-def npc_script_parts(text):
+def typed_npc_line_visible(line):
+    # In the typed NPC conversation column, only verified color/icon controls
+    # may appear alongside prose. All slash commands, actor labels, page
+    # delimiters and other directives remain byte-identical.
+    visible=re.sub(r'\\[cCiI]\[[0-9]{1,6}\]','',line)
+    txt=visible.strip()
+    if re.fullmatch(r"[A-Za-zÀ-ÿぁ-ヿ一-鿿0-9 .’'・-]{1,35}[:：]",txt):return False
+    if txt.startswith(('*','@','#','$','<','[','【','※','◆','■','●','＞','>','＝','=')):return False
+    if any(c in visible for c in ('<','>','{','}','|','_','=')):return False
+    if npc_line_visible(visible):return True
+    return bool(re.search(r'[ぁ-ヿ一-鿿]',txt) and not txt.startswith(('END','VAL','EVT','CEL','PFD','!','%','/','\\')) and
+                not any(c in visible for c in ('#','%','\\','\0','\t')) and
+                not any(unicodedata.category(c)=='Cc' for c in visible))
+
+def npc_script_parts(text,typed=False):
     # Keep the line endings between each page and command exactly; pages
     # contain only consecutive visible text. A separator is never translated.
     pieces=NPC_LINE_BREAK.split(text);result=[];page=''
     for i in range(0,len(pieces),2):
         line=pieces[i];ending=pieces[i+1] if i+1<len(pieces) else ''
-        if npc_line_visible(line):
+        if (typed_npc_line_visible(line) if typed else npc_line_visible(line)):
             if page:page+=pending
             page+=line;pending=ending
         else:
@@ -960,25 +1003,25 @@ def npc_script_parts(text):
             result.extend(((False,line),(False,ending)))
     if page:result.extend(((True,page),(False,pending)))
     return tuple((active,value) for active,value in result if value)
-def npc_script_shape(text):
+def npc_script_shape(text,typed=False):
     # Protected directives, empty lines, separators, and page boundaries
     # are part of structure, even inside a length-prefixed string.
-    return tuple((active,tuple(NPC_LINE_BREAK.findall(value)) if active else value) for active,value in npc_script_parts(text))
-def npc_script_value(source,lookup,codec,ascii_compat=False):
+    return tuple((active,(tuple(NPC_LINE_BREAK.findall(value)),tuple(ESCAPE.findall(value))) if active and typed else tuple(NPC_LINE_BREAK.findall(value)) if active else value) for active,value in npc_script_parts(text,typed))
+def npc_script_value(source,lookup,codec,ascii_compat=False,typed=False):
     result=[];applied=pending=normalized=0
-    for active,value in npc_script_parts(source):
+    for active,value in npc_script_parts(source,typed):
         if not active:result.append(value);continue
         translated=lookup(value)
         if translated and translated!=value:
             try:converted,n=display_encoding(translated,codec,ascii_compat)
             except UnicodeError:converted=value;n=0
             if (converted!=value and NPC_LINE_BREAK.findall(value)==NPC_LINE_BREAK.findall(converted)
-                and all(npc_line_visible(line) for line in NPC_LINE_BREAK.split(converted)[::2])
+                and all((typed_npc_line_visible(line) if typed else npc_line_visible(line)) for line in NPC_LINE_BREAK.split(converted)[::2])
                 and ESCAPE.findall(value)==ESCAPE.findall(converted)):
                 result.append(converted);applied+=1;normalized+=n;continue
         result.append(value);pending+=1
     target=''.join(result)
-    require(npc_script_shape(source)==npc_script_shape(target),'NPC_SCRIPT_CONTROL')
+    require(npc_script_shape(source,typed)==npc_script_shape(target,typed),'NPC_SCRIPT_CONTROL')
     return target,applied,pending,normalized
 
 # Scheduling hint only: never promote an unverified database field to a
@@ -1060,6 +1103,11 @@ def database(body,project,codec,fmt,review,evidence=None):
                     else:review.map_registry_counts['unrecognized_rows']+=1
                 field=fields[i]
                 role=database_role(table,field,row)
+                interaction=interaction_database_role(table,field)
+                typed_npc=(not isinstance(project,_BoundDatabaseSchema) and typed_npc_conversation(table,field))
+                if typed_npc and any(active for active,_ in npc_script_parts(source,True)):
+                    role='dialogue';review.npc_scripts.add(start);review.typed_npc_scripts.add(start)
+                    counts['npc_script_fields']+=1;interaction=('dialogue','npc')
                 if getattr(review,'my_db_profile',False):
                     role=MY_DB_VISIBLE.get((table_idx,i),role)
                     if (table_idx,i) in MY_DB_PRIORITY or table_idx==63 and role=='dialogue':review.priority.add(start)
@@ -1080,6 +1128,8 @@ def database(body,project,codec,fmt,review,evidence=None):
                 inventory_field(review,start,raw,codec)
                 if role:
                     counts[role]+=1;review.append((start,r.p,role,source))
+                    if interaction and role==interaction[0] and source.strip():
+                        review.interaction_fields[start]=interaction[1]
                     hint=database_ui_priority(table,field,source,role,row)
                     if hint and isinstance(review,Slots):review.ui_priority[start]=hint
                     if unicodedata.normalize('NFKC',table).strip()=='スキル' and database_role(table,field,row):review.priority.add(start)
@@ -1201,7 +1251,9 @@ class Resource:
         for (p,q,role,original),(i,j,kind,current) in zip(self.slots,other.slots):
             if left[a:p]!=right[b:i] or role!=kind:return False
             if (p in self.slots.npc_scripts)!=(i in other.slots.npc_scripts):return False
-            if p in self.slots.npc_scripts and npc_script_shape(original)!=npc_script_shape(current):return False
+            typed=p in self.slots.typed_npc_scripts
+            if typed!=(i in other.slots.typed_npc_scripts):return False
+            if p in self.slots.npc_scripts and npc_script_shape(original,typed)!=npc_script_shape(current,typed):return False
             a,b=q,j
         return left[a:]==right[b:]
     def structural_digest(self):
@@ -1210,7 +1262,7 @@ class Resource:
         for a,b,role,_ in self.slots:
             block=self.body[pos:a];h.update(struct.pack('<I',len(block)));h.update(block)
             h.update(role.encode('ascii')+b'\0');pos=b
-            if a in self.slots.npc_scripts:h.update(repr(npc_script_shape(_)).encode('utf8'))
+            if a in self.slots.npc_scripts:h.update(repr(npc_script_shape(_,a in self.slots.typed_npc_scripts)).encode('utf8'))
         h.update(self.body[pos:]);return h.hexdigest()
     def build(self,lookup):
         chunks=[];pos=0;changes=[];choices=0;self.probe_pairs=[];self.applied_offsets=set();self.fit_skipped=0;self.misses.clear();self.wrapped=0;self.fit_alternatives=0;self.picture_fit_recovered=0;self.encoding_normalized=0;self.status_rows_applied=0;self.status_rows_pending=0
@@ -1248,7 +1300,7 @@ class Resource:
                 # Per-page translation, with the interpreter's control lines
                 # never entering the model or the generic whole-field reflow.
                 fn=getattr(lookup,'npc_page',lambda page:lookup('dialogue',page))
-                dst,done,waiting,normal=npc_script_value(src,fn,self.codec,self.ascii_compat)
+                dst,done,waiting,normal=npc_script_value(src,fn,self.codec,self.ascii_compat,start in self.slots.typed_npc_scripts)
                 npc_done=done;self.npc_script_pages_pending+=done+waiting;self.encoding_normalized+=normal
             elif role=='hud':
                 terms={'Condition:':'Estado:','Affection:':'Afecto:','Interest:':'Interés:'}
