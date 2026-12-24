@@ -1627,6 +1627,35 @@ def v23_neutral_menu_and_json_inventory(d):
     assert limited['json_audit_limited'] and not limited['json_audit_totals'].get('files')
     print('WOLF_V23_NEUTRAL_MENU_AND_READONLY_JSON_COVERAGE_OK',flush=True)
 
+def v24_worker_report_budget_tests(d):
+    from wolf_inventory import metadata_inventory,compact_worker_report,WORKER_STATUS_BUDGET
+    root=Path(d)/'neutral-v24-status';root.mkdir()
+    for i in range(388):(root/('%04d.json'%i)).write_text('{"label":"Open map","id":1}',encoding='utf8')
+    inventory=metadata_inventory(root,set(),probe_unselected=True,audit_json=True,max_seconds=15)
+    status=dict(schema='ia-wolf-worker-v3',revision='nativo-v4.37',motor=18,game_sha='neutral',
+                profile='WOLF',started_unix=123,build_revision='V24-WOLF-StatusRecovery',
+                pending=1000,state='prefetch',coverage_status='incomplete_or_unclassified',
+                coverage_report='wolf-coverage-v1.json',metadata_inventory=inventory)
+    serialize=lambda value:json.dumps(value,ensure_ascii=False,separators=(',',':')).encode('utf-8')
+    preserved=serialize(status)
+    assert len(preserved)>65536
+    compact=compact_worker_report(status)
+    assert len(serialize(compact))<WORKER_STATUS_BUDGET
+    assert compact['pending']==1000 and compact['motor']==18 and compact['game_sha']=='neutral'
+    meta=compact['metadata_inventory']
+    assert meta['json_audit_totals']['files']==388 and meta['unselected_header_record_count']==388
+    assert meta['unselected_header_records_omitted']==380 and len(meta['unselected_header_records'])==8
+    assert meta['detail_report']=='wolf-coverage-v1.json'
+    assert len(status['metadata_inventory']['unselected_header_records'])==388 and serialize(status)==preserved
+    bigger=dict(status,unrelated_long_nested={'long':['x'*1024]*128},last_error='NEUTRAL_ERROR',
+                diagnostic_bundle_file='wolf-diagnostico.zip')
+    compact=compact_worker_report(bigger)
+    assert len(serialize(compact))<=WORKER_STATUS_BUDGET and compact['worker_status_trimmed']
+    assert compact['last_error']=='NEUTRAL_ERROR' and compact['pending']==1000
+    assert compact['coverage_report']=='wolf-coverage-v1.json' and compact['diagnostic_bundle_file']=='wolf-diagnostico.zip'
+    assert 'unrelated_long_nested' not in compact
+    print('WOLF_V24_COMPACT_WORKER_REPORT_AND_FULL_AUDIT_PRESERVED_OK',flush=True)
+
 def run():
     with tempfile.TemporaryDirectory() as d:
         # Match lectura.py: its executable directory is already resolved.
@@ -1642,6 +1671,7 @@ def run():
         v22_ui_queue_tests(d)
         v22_neutral_nested_resource_tests(d)
         v23_neutral_menu_and_json_inventory(d)
+        v24_worker_report_budget_tests(d)
         stats=collections.defaultdict(int);bank=WolfBank(d,d,'neutral',stats)
         assert bank.lookup('choice','Start')=='Jugar'
         assert bank.lookup('choice','Continue')=='Seguir'

@@ -227,6 +227,52 @@ def metadata_inventory(root, selected, max_entries=50000, max_seconds=2.0, probe
 
 
 
+WORKER_STATUS_BUDGET=60*1024
+# The Windows panel accepts worker.json up to 65536 bytes. Keep the full
+# per-resource detail in wolf-coverage-v1.json; the status file is a compact
+# summary and must be safe to read after a large metadata audit.
+def compact_worker_report(data,budget=WORKER_STATUS_BUDGET):
+    def size(value):
+        return len(json.dumps(value,ensure_ascii=False,separators=(',',':')).encode('utf-8'))
+    report=dict(data)
+    meta=report.get('metadata_inventory')
+    if isinstance(meta,dict):
+        meta=dict(meta);records=meta.pop('unselected_header_records',None)
+        if isinstance(records,list):
+            meta['unselected_header_record_count']=len(records)
+            meta['unselected_header_records_omitted']=max(0,len(records)-8)
+            meta['unselected_header_records']=records[:8]
+            meta['detail_report']='wolf-coverage-v1.json'
+        report['metadata_inventory']=meta
+    if size(report)<=budget:return report
+    # Optional details must never prevent access to session identity,
+    # progress, coverage counters or known error fields.
+    report['worker_status_trimmed']=True
+    if isinstance(meta,dict) and isinstance(meta.get('unselected_header_records'),list):
+        meta['unselected_header_records_omitted']=meta.get('unselected_header_record_count',len(meta['unselected_header_records']))
+        meta['unselected_header_records']=[]
+    if size(report)<=budget:return report
+    essential=('schema','revision','motor','profile','game_sha','started_unix','build_revision',
+               'state','reason','last_error','messages','choices','indexed','pending','files',
+               'candidate_keys','resolved_keys','unresolved_keys','rejected_keys','static_pending',
+               'prelaunch_applied','prelaunch_pending','background_applied','postexit_applied','next_open_applied',
+               'preparation_complete','presentation_verified','coverage_report','coverage_status',
+               'coverage_signals','field_inventory','map_registry','metadata_inventory',
+               'diagnostic_bundle_file','diagnostic_bundle_state','diagnostic_bundle_bytes',
+               'postexit_state','game_window_ready_ms')
+    result={'worker_status_trimmed':True}
+    for key in essential:
+        if key not in report:continue
+        value=report[key]
+        candidate={**result,key:value}
+        if size(candidate)<=budget:result[key]=value
+    for key,value in report.items():
+        if key in result or key in essential:continue
+        if isinstance(value,(str,int,float,bool)) or value is None:
+            candidate={**result,key:value}
+            if size(candidate)<=budget:result[key]=value
+    return result
+
 def summarize_map_registry(counts,registered,parsed,metadata):
     """Compare only hashed MapData-relative identities. Registration and
     successful static parsing are not evidence that a map ran on screen.

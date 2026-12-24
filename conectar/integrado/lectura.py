@@ -42,7 +42,7 @@ class Session:
         self.live=dict(connected=False,resource_replacements=0,resource_choices=0,native_replacements=0,native_choices=0,
                        skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
         self.worker=dict(state='starting',reason='',last_error='',messages=0,choices=0,indexed=0,pending=0)
-        if self.slug=='WOLF':self.worker['build_revision']='V23-WOLF-MenuAudit'
+        if self.slug=='WOLF':self.worker['build_revision']='V24-WOLF-StatusRecovery'
         self.opus=dict(ready=False,state='standby',translated=0,cached=0,rejected=0,dictionary=0,errors=0)
         self.detail=False;self.startup_deadline=self.t0+15.0;self.wolf_persist_lock=threading.Lock()
     def persist(self,force=False):
@@ -60,6 +60,9 @@ class Session:
         ok=True
         for key in ('live','opus','worker','session'):
             data={**self.common,**getattr(self,key),'schema':'ia-'+self.slug.lower()+'-'+key+'-v3'}
+            if self.slug=='WOLF' and key=='worker':
+                from wolf_inventory import compact_worker_report
+                data=compact_worker_report(data)
             if not write(key,data):self.live['last_error']='DIAGNOSTICO_ESCRITURA';ok=False
         if self.slug=='WOLF' and ok and self.live.get('last_error')=='DIAGNOSTICO_ESCRITURA':self.live['last_error']=''
     def error(self,phase,e):
