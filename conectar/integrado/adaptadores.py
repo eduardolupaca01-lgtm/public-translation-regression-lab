@@ -442,7 +442,7 @@ class Adapter:
             from wolf_inventory import metadata_inventory
             selected={p.relative_to(root).as_posix() for root,p,_ in paths}
             selected.update(p.relative_to(root).with_suffix('.project').as_posix() for root,p,kind in paths if kind is None and p.suffix.lower()=='.dat' and p.with_suffix('.project').is_file())
-            self.worker['metadata_inventory']=metadata_inventory(self.home,selected)
+            self.worker['metadata_inventory']=metadata_inventory(self.home,selected,probe_unselected=True,audit_maps=True)
         for root,path,kind in paths:
             if self.s.done.is_set():return
             try:
@@ -513,7 +513,7 @@ class Adapter:
                 if self.slug=='WOLF' and path.parent in cores and path.name in cores[path.parent]:cores[path.parent][path.name]='parsed'
                 if not doc.slots and not (self.slug=='WOLF' and (getattr(doc.slots,'layout',{}) or getattr(doc.slots,'calls',{}))):
                     if self.slug=='WOLF':
-                        self.wolf_audit_only[self.copy/path.relative_to(root)]=(dict(getattr(doc,'audit',{})),dict(getattr(doc,'references',{})),bool(getattr(doc.slots,'audit_limited',False)),dict(getattr(doc,'field_inventory',{})),bool(getattr(doc,'inventory_limited',False)))
+                        self.wolf_audit_only[self.copy/path.relative_to(root)]=(dict(getattr(doc,'audit',{})),dict(getattr(doc,'references',{})),bool(getattr(doc.slots,'audit_limited',False)),dict(getattr(doc,'field_inventory',{})),bool(getattr(doc,'inventory_limited',False)),dict(getattr(doc,'metadata_fields',{})),dict(getattr(doc,'reference_routes',{})))
                     continue
                 target=self.copy/path.relative_to(root)
                 if not target.resolve().is_relative_to(self.copy) or not safe(target):raise ValueError('DESTINO')
@@ -688,23 +688,27 @@ class Adapter:
             self.worker.update(page_primary_pending=len(missing&self.wolf_page_primary),
                                page_alternate_pending=len(missing-self.wolf_page_primary))
         if not force:return
-        audit=Counter();refs=Counter();inventory=Counter();resources=[]
+        audit=Counter();refs=Counter();inventory=Counter();metadata=Counter();routes=Counter();resources=[]
         for target,doc in self.docs.items():
             a=getattr(doc,'audit',{});r=getattr(doc,'references',{});fields=dict(getattr(doc,'field_inventory',{}));inventory.update(fields)
             audit.update(a);refs.update(r)
+            meta=getattr(doc,'metadata_fields',{});rt=getattr(doc,'reference_routes',{})
+            metadata.update(meta);routes.update(rt)
             n,c=self.ready.get(target,(0,0))
             resources.append(dict(path_id=hashlib.sha256(target.relative_to(self.copy).as_posix().encode()).hexdigest()[:16],
                                   kind='catalog' if isinstance(doc,ExternalCatalog) else 'map' if target.suffix.lower()=='.mps' else 'database' if getattr(doc,'project',None) is not None else 'common',
                                   slots=len(doc.slots),applied=n,choices=c,disk_verified=target in getattr(self,'wolf_disk_verified',set()),unmodified=self.wolf_doc_misses.get(target,{}),
-                                  unclassified=dict(Counter(a).most_common(24)),refs=dict(r),
+                                  unclassified=dict(Counter(a).most_common(24)),refs=dict(r),metadata_fields=dict(meta),reference_routes=dict(Counter(rt).most_common(24)),
                                   scan_limited=getattr(doc.slots,'audit_limited',False),deferred=target in self.wolf_deferred,
                                   lookup_reasons=getattr(self,'wolf_doc_lookup',{}).get(target,{}),audit_only=False,
                                   field_inventory=fields,inventory_limited=getattr(doc,'inventory_limited',False)))
-        for target,(a,r,limited,fields,inventory_limited) in getattr(self,'wolf_audit_only',{}).items():
-            audit.update(a);refs.update(r);inventory.update(fields)
+        for target,record in getattr(self,'wolf_audit_only',{}).items():
+            a,r,limited,fields,inventory_limited=record[:5]
+            meta,rt=record[5:] if len(record)==7 else ({},{})
+            audit.update(a);refs.update(r);inventory.update(fields);metadata.update(meta);routes.update(rt)
             resources.append(dict(path_id=hashlib.sha256(target.relative_to(self.copy).as_posix().encode()).hexdigest()[:16],
                                   kind='map' if target.suffix.lower()=='.mps' else 'resource',slots=0,applied=0,choices=0,disk_verified=False,
-                                  unmodified={},unclassified=dict(Counter(a).most_common(24)),refs=r,scan_limited=limited,
+                                  unmodified={},unclassified=dict(Counter(a).most_common(24)),refs=r,metadata_fields=meta,reference_routes=dict(Counter(rt).most_common(24)),scan_limited=limited,
                                   deferred=False,lookup_reasons={},audit_only=True,field_inventory=fields,inventory_limited=inventory_limited))
         # Per-locale accounting is independent of shared maps and of the
         # active process' requested route. Never equate it with rendering.
@@ -729,7 +733,11 @@ class Adapter:
                            unclassified_prose_fields=sum(n for k,n in audit.items() if not k.startswith(('short:','formatted:'))),
                            unclassified_short_fields=sum(n for k,n in audit.items() if k.startswith('short:')),
                            unclassified_formatted_fields=sum(n for k,n in audit.items() if k.startswith('formatted:')),
-                           display_references=dict(refs),
+                           display_references=dict(refs),metadata_string_fields=metadata.get('empty',0)+metadata.get('nonempty',0),
+                           metadata_nonempty_fields=metadata.get('nonempty',0),
+                           reference_route_patterns=len(routes),
+                           reference_route_dynamic=sum(n for k,n in routes.items() if k.endswith(':dynamic')),
+                           reference_routes_capped=routes.get('other_routes_capped',0),
                            coverage_report='wolf-coverage-v1.json',coverage_resources=len(resources),coverage_audit_only=len(getattr(self,'wolf_audit_only',{})),presentation_verified=False)
         pending_signals={
             'queue':self.worker.get('pending',0),
@@ -750,7 +758,7 @@ class Adapter:
             'disk_readback_failures':self.worker.get('disk_readback_failures',0),
             'resource_write_errors':self.worker.get('resource_write_errors',0),
             'parsed_resource_gap':self.worker['parsed_resource_gap'],
-            'limited_inventory':bool(limited_resources or audit_limited_resources or self.worker.get('metadata_inventory',{}).get('limited',False)),
+            'limited_inventory':bool(limited_resources or audit_limited_resources or self.worker.get('metadata_inventory',{}).get('limited',False) or self.worker.get('metadata_inventory',{}).get('header_probe_limited',False) or self.worker.get('metadata_inventory',{}).get('map_audit_limited',False) or self.worker.get('reference_routes_capped',0)),
         }
         # Signals use different units; do not sum them into a fake percentage.
         self.worker['coverage_status']='incomplete_or_unclassified' if any(pending_signals.values()) else 'selected_scope_only'
@@ -760,8 +768,8 @@ class Adapter:
                     resolved_keys=sum(bool(known.get(k)) for k in self.wolf_keys),unresolved_keys=len(missing),rejected_keys=rejected_now,
                     static_pending=self.worker['static_pending'],unclassified=dict(audit.most_common(80)),
                     unclassified_categories={k:self.worker['unclassified_'+k+'_fields'] for k in ('prose','short','formatted')},
-                    display_references=dict(refs),resources=resources,presentation_verified=False,resources_audited=len(resources),resources_without_verified_slots=len(getattr(self,'wolf_audit_only',{})),
-                    field_inventory=dict(inventory),inventory_scope='parsed command string arguments and database row string fields; excludes metadata, catalogs, images, runtime-generated text and unparsed resources',
+                    display_references=dict(refs),metadata_fields=dict(metadata),reference_routes=dict(routes.most_common(100)),reference_route_patterns=len(routes),resources=resources,presentation_verified=False,resources_audited=len(resources),resources_without_verified_slots=len(getattr(self,'wolf_audit_only',{})),
+                    field_inventory=dict(inventory),inventory_scope='parsed command string arguments and database row string fields; metadata counted separately; excludes catalogs, images, runtime-generated text and unparsed resources',
                     inventory_limited_resources=limited_resources,audit_limited_resources=audit_limited_resources,parsed_resource_gap=self.worker['parsed_resource_gap'],
                     skipped_resources=self.worker.get('skipped',0),skip_reasons=self.worker.get('skip_reasons',{}),native_core_files=self.worker.get('native_core_files',{}),native_core_validation=self.worker.get('native_core_validation','unverified'),native_csv_state=self.worker.get('native_csv_state','absent'),native_csv_runtime_verified=False,native_basic_mode=self.worker.get('native_basic_mode','default'),metadata_inventory=self.worker.get('metadata_inventory',{}),coverage_status=self.worker['coverage_status'],coverage_signals=pending_signals,disk_verified_resources=self.worker.get('disk_verified_resources',0))
         report['event_csv']={k:self.worker.get('event_csv_'+k,False if k=='runtime_verified' else 'absent' if k=='state' else 0) for k in ('state','files','slots','applied','disk_verified','runtime_verified')}

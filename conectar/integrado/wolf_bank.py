@@ -15,6 +15,8 @@ LABELS={
  'lower':'minús.','upper':'MAYÚS.','case':'Letra','critical':'Crítico',
  'townsfolk opinion':'Opinión local','condition:':'Estado:','affection:':'Afecto:','interest:':'Interés:',
  'name':'Nombre','day':'Día','next':'Sig.','wary':'Cauta','change name':'Cambiar nombre',
+ 'unlock skill':'Habilidades','skill point':'Puntos hab.','skill points':'Puntos hab.',
+ 'skill point:':'Puntos hab.:','skill points:':'Puntos hab.:',
  'sun':'Dom','mon':'Lun','tue':'Mar','wed':'Mié','thu':'Jue','fri':'Vie','sat':'Sáb',
  'you have nothing.':'No tienes nada.','no label':'Sin etiqueta',
  'escape success chance':'Prob. de huida','go for delivery':'Ir a entrega','stop':'Parar','to destination':'A destino',
@@ -34,6 +36,14 @@ MY_UI_LABELS={**LABELS,'easy':'Fácil','normal':'Normal','hard':'Difícil',
               'sublimation':'Sublimación','hunger burst':'Hambre súbita',
               'fickle heart':'Corazón voluble','noble bloodline':'Linaje noble',
               "smiles' mask":'Máscara sonriente',"smiles’ mask":'Máscara sonriente'}
+# Exact ordinary system notices; never apply them to a longer, arbitrary
+# dialogue or use them to discover another resource. Preserves neutral UI.
+SYSTEM_NOTICES={
+    'messages have been hidden.':'Los mensajes están ocultos.',
+    'press the confirm button to show them again.':'Pulsa confirmar para mostrarlos.',
+    'are you sure you want to proceed?':'¿Seguro que quieres continuar?',
+    'same as usual':'Como siempre',
+}
 # A standalone speaker line followed by quoted speech is not dialogue.
 ACTOR=re.compile(r"^((?:[A-ZÀ-Ü][A-Za-zÀ-ÿ'-]{1,23}(?: [A-ZÀ-Ü][A-Za-zÀ-ÿ'-]{1,23}){0,2}|[ぁ-ヿ一-鿿]{1,12}))(\r?\n)(?=[\t ]*[“\"「『])")
 COLON_ACTOR=re.compile(r"^([A-ZÀ-Üぁ-ヿ一-鿿][A-Za-zÀ-ÿぁ-ヿ一-鿿 ・.'’-]{0,34})[:：][ \t]*(?:\r\n|\n|\r)")
@@ -358,7 +368,9 @@ class WolfBank(Bank):
         return (key.strip() in LANGUAGE_IDS or key.strip(' \t.!?,:…').casefold() in self.names or
                 bool(re.fullmatch(r'[0-9\W]+',key)) or bool(PHONETIC.fullmatch(key.strip(' .!?,…'))) or key in ('HP','MP','SP','EXP','LV','OK'))
     def eligible(self,role,key,contextual=()):
-        if self.protected(key) and not (getattr(self,'my_ui',False) and role=='choice' and key.casefold() in self.choice_labels() and key not in LANGUAGE_IDS):return False
+        notice=role=='dialogue' and key.casefold() in SYSTEM_NOTICES
+        if self.protected(key) and not (notice or getattr(self,'my_ui',False) and role=='choice' and key.casefold() in self.choice_labels() and key not in LANGUAGE_IDS):return False
+        if notice:return True
         return (role in ('choice','dialogue') and key.casefold() in self.choice_labels() or bool(literal(key,role)) or wolf_plain(key) and
             (role=='choice' or JP.search(key) or ' ' in key or not re.fullmatch(r'[A-Z][a-z]+',key)
              or role=='dialogue' and key in contextual
@@ -420,6 +432,13 @@ class WolfBank(Bank):
         return keys
     def prior(self,role,text):
         if text.strip() in LANGUAGE_IDS:return text
+        if role=='dialogue' and text.casefold() in SYSTEM_NOTICES:
+            k=role,text
+            value=SYSTEM_NOTICES[text.casefold()]
+            if text.isupper():value=value.upper()
+            if self.known.get(k)!=value:
+                self.known[k]=value;self.stats['dictionary']+=1
+            return self.known[k]
         if (role=='choice' or role=='dialogue' and text.casefold() in ('値','energy','name','townsfolk opinion')) and text.casefold() in self.choice_labels():
             k=role,text
             if k not in self.known or getattr(self,'my_ui',False) and self.known[k].casefold()!=self.choice_labels()[text.casefold()].casefold():
@@ -476,7 +495,7 @@ class WolfBank(Bank):
         for plan in plans:
             out=[];complete=True
             for active,src,key in plan:
-                if not active or (self.protected(key) and not (getattr(self,'my_ui',False) and role=='choice' and key.casefold() in self.choice_labels() and key not in LANGUAGE_IDS)):out.append(src);continue
+                if not active or (self.protected(key) and not (role=='dialogue' and key.casefold() in SYSTEM_NOTICES or getattr(self,'my_ui',False) and role=='choice' and key.casefold() in self.choice_labels() and key not in LANGUAGE_IDS)):out.append(src);continue
                 if self.eligible(role,key,contextual):
                     value=self.prior(role,key)
                     if getattr(self,'my_ui',False) and role=='choice' and value==key and key.casefold() in MY_UI_LABELS:

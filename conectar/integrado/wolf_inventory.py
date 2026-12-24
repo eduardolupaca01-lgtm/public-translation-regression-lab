@@ -1,9 +1,12 @@
-"""Bounded WOLF filename/extension inventory; never reads resource contents."""
-import os, stat, time
+"""Bounded WOLF metadata inventory; optional signature-only read of unselected files."""
+import os, stat, time, hashlib
 from collections import Counter
 from pathlib import Path
 
 EXTENSIONS=frozenset(('.txt','.json','.csv','.tsv','.xml','.dat','.project','.mps','.wolf','.data'))
+# Filename-only ancillary categories. These are not translation candidates.
+MEDIA_EXTENSIONS=frozenset(('.png','.bmp','.jpg','.jpeg','.webp','.gif','.tga','.dds','.wav','.ogg','.mp3','.mid','.mp4','.avi','.webm','.wmv'))
+OTHER_DATA_EXTENSIONS=frozenset(('.ini','.cfg','.toml','.yaml','.yml','.lua','.js','.rb','.script','.bin','.pak','.arc','.zip'))
 EXCLUDE=frozenset(('save','saves','ia traductora','.git','.local'))
 def ordinary(path):
     try:
@@ -11,16 +14,82 @@ def ordinary(path):
         return not (stat.S_ISLNK(info.st_mode) or getattr(info,'st_file_attributes',0)&getattr(stat,'FILE_ATTRIBUTE_REPARSE_POINT',0x400))
     except OSError:return False
 
-def metadata_inventory(root, selected, max_entries=50000, max_seconds=2.0):
+def header_hint(header,ext,has_schema=False):
+    # A signature is a lead, never a validated reader or permission to rewrite.
+    if header.startswith(b'\0'*10+b'WOLFM\0'):
+        return 'wolf_map_family'
+    if len(header)>=11 and header[:6]==b'\0W\0\0OL':
+        if header[7:10]==b'FC\0':
+            return 'wolf_common_family'
+        if header[7:10]==b'FM\0':
+            if header[10] not in (193,194,195,196):
+                return 'wolf_fm_unknown_variant'
+            return 'wolf_db_family_with_schema' if has_schema else 'wolf_db_family_missing_schema'
+        return 'wolf_unknown_variant'
+    if header.startswith(b'DX\x08\0'):return 'dx8_family'
+    if header.startswith(b'PK\x03\x04'):return 'zip_family'
+    if header.startswith(b'\xef\xbb\xbf'):return 'utf8_bom'
+    if header.startswith((b'\xff\xfe',b'\xfe\xff')):return 'utf16_bom'
+    if not header:return 'empty'
+    if ext in ('.txt','.csv','.tsv','.json','.xml','.ini','.cfg'):
+        return 'text_family_unknown_encoding'
+    return 'unrecognized_header'
+
+def bounded_header(path):
+    # Refuse symlinks, junctions, special files, races, and read only the
+    # signature. No filenames, bytes or game text are returned in the report.
+    if not ordinary(path):raise OSError('link')
+    before=path.stat()
+    if not stat.S_ISREG(before.st_mode):raise OSError('not regular')
+    with path.open('rb') as f:
+        opened=os.fstat(f.fileno())
+        if not stat.S_ISREG(opened.st_mode) or (before.st_dev,before.st_ino)!=(opened.st_dev,opened.st_ino):
+            raise OSError('changed')
+        return f.read(64)
+
+def map_location(relative):
+    parts=Path(relative).parts
+    if len(parts)>=3 and tuple(t.casefold() for t in parts[:2])==('data','mapdata'):
+        return 'direct_map_folder' if len(parts)==3 else 'nested_map_folder'
+    return 'outside_map_folder'
+
+def audit_unselected_map(path, byte_limit):
+    # Analyze only an ordinary, open native map with a small bounded size.
+    # Never pass its strings to a translator, writer, or runtime probe.
+    if byte_limit<=0 or not ordinary(path):raise ValueError('LIMITE')
+    before=path.stat()
+    if not stat.S_ISREG(before.st_mode) or not 0<before.st_size<=byte_limit:raise ValueError('LIMITE')
+    with path.open('rb') as f:
+        info=os.fstat(f.fileno())
+        if (before.st_dev,before.st_ino,before.st_size)!=(info.st_dev,info.st_ino,info.st_size):
+            raise OSError('changed')
+        data=f.read(byte_limit+1)
+    if len(data)!=before.st_size:raise OSError('changed')
+    if header_hint(data[:64],'.mps')!='wolf_map_family':raise ValueError('MAPA_VERSION')
+    if len(data)>=29 and data[24] in (103,105) and int.from_bytes(data[25:29],'little')>byte_limit:
+        raise ValueError('LIMITE')
+    from wolf_text import Resource
+    doc=Resource(data)
+    return {'bytes':len(data),'presentation_slots':len(doc.slots),
+            'parsed_string_fields':doc.field_inventory['parsed_string_fields'],
+            'metadata_fields':doc.metadata_fields.get('empty',0)+doc.metadata_fields.get('nonempty',0),
+            'audit_only':True,'presentation_verified':False}
+
+def metadata_inventory(root, selected, max_entries=50000, max_seconds=2.0, probe_unselected=False, max_headers=128, audit_maps=False, max_map_bytes=8<<20):
     """Counts only existing filename types and selection by the structural reader.
     Files not selected may be config, documentation, data, archives, or text;
-    never infer that they are dialogue. No filenames or file contents returned.
+    never infer that they are dialogue. Opt-in 64-byte signature probes use
+    the same overall deadline and a separate cap; no raw contents returned.
     """
     root=Path(root)
     selected={str(p).replace('\\','/').casefold() for p in selected}
-    report={'selected_files':0,'not_selected_files':0,'not_selected_extensions':{},'limited':False,'entries_examined':0,'enumeration_errors':0}
+    report={'selected_files':0,'not_selected_files':0,'not_selected_extensions':{},'limited':False,'entries_examined':0,'enumeration_errors':0,
+            'ancillary_extensions':{},'media_extensions':{},'unselected_header_hints':{},'unselected_header_records':[],
+            'header_probe_enabled':bool(probe_unselected),'header_probe_limited':False,'header_probe_errors':0,
+            'map_audit_enabled':bool(audit_maps),'map_audit_limited':False,'map_audit_failures':0,
+            'map_audit_totals':{}}
     if not ordinary(root) or not root.is_dir():report['limited']=True;return report
-    counts=Counter();start=time.monotonic();limit=max(0,int(max_entries))
+    counts=Counter();media=Counter();ancillary=Counter();hints=Counter();map_totals=Counter();unselected=[];start=time.monotonic();limit=max(0,int(max_entries))
     def onerror(error):
         report['enumeration_errors']+=1
     for base, dirs, files in os.walk(root,followlinks=False,onerror=onerror):
@@ -32,11 +101,54 @@ def metadata_inventory(root, selected, max_entries=50000, max_seconds=2.0):
             if report['entries_examined']>=limit or time.monotonic()-start>max_seconds:report['limited']=True;break
             report['entries_examined']+=1
             p=parent/name;ext=p.suffix.casefold()
+            # Count directory entries by media/ancillary extension without
+            # opening them; these counts aren't OCR or verified presentation.
+            if ext in MEDIA_EXTENSIONS:media[ext]+=1
+            if ext in OTHER_DATA_EXTENSIONS:ancillary[ext]+=1
             if ext not in EXTENSIONS or not ordinary(p) or not p.is_file():continue
-            rel=p.relative_to(root).as_posix().casefold()
-            if rel in selected:report['selected_files']+=1
-            else:counts[ext]+=1;report['not_selected_files']+=1
+            rel=p.relative_to(root).as_posix()
+            if rel.casefold() in selected:report['selected_files']+=1
+            else:
+                counts[ext]+=1;report['not_selected_files']+=1
+                if probe_unselected:
+                    if len(unselected)<max(0,min(512,int(max_headers))):unselected.append((p,rel,ext))
+                    else:report['header_probe_limited']=True
         if report['limited']:break
     report['not_selected_extensions']=dict(counts)
+    report['media_extensions']=dict(media);report['ancillary_extensions']=dict(ancillary)
+    for p,rel,ext in unselected:
+        if time.monotonic()-start>max_seconds:
+            report['header_probe_limited']=True
+            if audit_maps:report['map_audit_limited']=True
+            break
+        try:
+            has_schema=ext=='.dat' and ordinary(p.with_suffix('.project')) and p.with_suffix('.project').is_file()
+            hint=header_hint(bounded_header(p),ext,has_schema)
+        except OSError:
+            hint='unreadable';report['header_probe_errors']+=1
+        hints[hint]+=1
+        record={'path_id':hashlib.sha256(rel.encode('utf-8',errors='surrogatepass')).hexdigest()[:16],
+                'extension':ext,'hint':hint}
+        if ext=='.mps':
+            location=map_location(rel);record['location']=location
+            if audit_maps and hint=='wolf_map_family' and location!='outside_map_folder':
+                if map_totals['maps']>=32 or time.monotonic()-start>max_seconds:
+                    report['map_audit_limited']=True;record['map_audit_state']='bounded'
+                else:
+                    try:
+                        result=audit_unselected_map(p,min(2<<20,max(0,int(max_map_bytes))-map_totals['bytes']))
+                    except (OSError,ValueError,IndexError) as exc:
+                        if isinstance(exc,ValueError) and str(exc)=='LIMITE':
+                            report['map_audit_limited']=True;record['map_audit_state']='bounded'
+                        else:
+                            report['map_audit_failures']+=1;record['map_audit_state']='unparsed'
+                    else:
+                        record['map_audit_state']='parsed_audit_only';record['map_audit']=result
+                        map_totals['maps']+=1
+                        for k in ('bytes','presentation_slots','parsed_string_fields','metadata_fields'):map_totals[k]+=result[k]
+        report['unselected_header_records'].append(record)
+    report['map_audit_totals']=dict(map_totals)
+    report['unselected_header_hints']=dict(hints)
     if report['enumeration_errors']:report['limited']=True
     return report
+

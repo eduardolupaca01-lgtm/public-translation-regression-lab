@@ -21,6 +21,17 @@ class Reader:
     def strings(self):
         for _ in range(self.count(4096)):self.string()
 
+def metadata_string(reader,review,category):
+    """Count structurally parsed metadata without treating it as display text."""
+    raw=reader.string()
+    if isinstance(review,Slots):
+        review.metadata_fields[category]+=1
+        review.metadata_fields['empty' if not raw else 'nonempty']+=1
+    return raw
+
+def metadata_strings(reader,review,category):
+    for _ in range(reader.count(4096)):metadata_string(reader,review,category)
+
 def probable_display_text(value):
     # Diagnostic only: human-like text outside a verified presentation slot.
     # Exclude common paths, controls, identifiers and code-like delimiters.
@@ -551,7 +562,7 @@ def map_events(data,review=None):
         expected=r.u();size=r.u();require(size+33==len(data),'MAPA_TAMAÑO')
         data=unpack(r.take(size),expected);r=Reader(data)
     else:require(fmt in (0,85) and version==100 and mode in (101,102),'MAPA_VERSION')
-    r.string();r.u()
+    metadata_string(r,review,'map_header');r.u()
     w,h,num=r.count(8192),r.count(8192),r.count(10000)
     layers=3
     if mode==105:
@@ -561,11 +572,11 @@ def map_events(data,review=None):
     counts=collections.Counter(maps=1,map_events=num)
     for _ in range(num):
         r.expect(b'o9\x30\0\0')
-        event_id=r.u();r.string();r.take(8);pages=r.count(500);r.expect(bytes(4))
+        event_id=r.u();metadata_string(r,review,'map_event_name');r.take(8);pages=r.count(500);r.expect(bytes(4))
         if isinstance(review,Slots):review.layout_group=event_id
         for page_index in range(pages):
             if isinstance(review,Slots):review.map_page=(event_id,page_index)
-            r.expect(b'y');r.u();r.string();r.take(41+6)
+            r.expect(b'y');r.u();metadata_string(r,review,'map_page_metadata');r.take(41+6)
             for _ in range(r.count(65536)):
                 r.one();r.take(r.one()*4);r.expect(b'\x01\x00')
             commands(r,counts,'utf8' if fmt else 'cp932',mode==105,review)
@@ -599,20 +610,20 @@ def common_events(data,review=None):
         r.expect(b'\x8e')
         require(r.u()==event,'INDICE')
         r.take(11)
-        r.string()
+        metadata_string(r,review,'common_event_name')
         if isinstance(review,Slots):review.event=event;review.common_event=True
         commands(r,counts,encoding,data[10] in (147,204),review)
         r.expect(b'\x01\0\0\0\0')
-        r.string();r.expect(b'\x8f')
-        r.strings();r.take(r.count(4096))
-        for _ in range(r.count(4096)):r.strings()
+        metadata_string(r,review,'common_event_metadata');r.expect(b'\x8f')
+        metadata_strings(r,review,'common_event_metadata');r.take(r.count(4096))
+        for _ in range(r.count(4096)):metadata_strings(r,review,'common_event_metadata')
         for _ in range(r.count(4096)):r.take(4*r.count(4096))
         r.take(4*r.count(4096));r.expect(b'\x90');r.u()
-        for _ in range(100):r.string()
-        r.expect(b'\x91');r.string()
+        for _ in range(100):metadata_string(r,review,'common_event_metadata')
+        r.expect(b'\x91');metadata_string(r,review,'common_event_metadata')
         marker=r.one()
         if marker==146:
-            r.string();r.u();r.expect(b'\x92')
+            metadata_string(r,review,'common_event_metadata');r.u();r.expect(b'\x92')
         else:require(marker==145,'FIN_EVENTO')
     r.expect(bytes([{143:143,144:144,145:145,147:146,201:144,202:145,204:146}[data[10]]]));require(r.p==len(r.b),'COLA')
     return counts
@@ -686,7 +697,7 @@ LANGUAGE_IDS=frozenset({'ENG','JPN','KOR','CHS','CHT','ZH-cn','ZH-tw','EN','JA',
 
 class Slots(list):
     def __init__(self,character_message=False,center_choices=False,variable_dialogue=False):
-        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set();self.calls={};self.events={};self.slot_pages={};self.native_dialogue={};self.picture_geometry={};self.audit_fields={};self.audit_limited=False;self.field_inventory={};self.field_count=0;self.inventory_limited=False;self.csv_io_refs=set();self.csv_input_refs={};self.csv_input_count=0;self.csv_input_limited=False;self.menu_groups={};self.menu_members={};self.npc_scripts=set();self.preserve_breaks=set()
+        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set();self.calls={};self.events={};self.slot_pages={};self.native_dialogue={};self.picture_geometry={};self.audit_fields={};self.audit_limited=False;self.field_inventory={};self.field_count=0;self.metadata_fields=collections.Counter();self.inventory_limited=False;self.csv_io_refs=set();self.csv_input_refs={};self.csv_input_count=0;self.csv_input_limited=False;self.menu_groups={};self.menu_members={};self.npc_scripts=set();self.preserve_breaks=set()
 def dialogue_geometry(slots):
     # Inference from original, plain direct message commands in the same
     # event. A custom renderer or control sequence is not assumed to wrap.
@@ -743,14 +754,15 @@ def wrap_dialogue(src,dst,columns,rows):
     if width(value)>columns or len(value.splitlines())>rows or re.findall(r'\S+',value)!=re.findall(r'\S+',dst):return None
     return value
 
-def read_project(data,codec):
+def read_project(data,codec,review=None):
     r=Reader(data);types=[]
     for _ in range(r.count(1000)):
-        name=r.string().decode(codec);fields=[r.string().decode(codec) for _ in range(r.count(500))]
-        for _ in range(r.count(100000)):r.string()
-        r.string();r.take(r.count(500));r.take(r.count(500)*5)
+        name=metadata_string(r,review,'project_table_name').decode(codec)
+        fields=[metadata_string(r,review,'project_column_name').decode(codec) for _ in range(r.count(500))]
+        for _ in range(r.count(100000)):metadata_string(r,review,'project_row_name')
+        metadata_string(r,review,'project_metadata');r.take(r.count(500));r.take(r.count(500)*5)
         for _ in range(r.count(500)):
-            for _ in range(r.count(10000)):r.string()
+            for _ in range(r.count(10000)):metadata_string(r,review,'project_metadata')
         for _ in range(r.count(500)):r.take(r.count(10000)*4)
         r.take(r.count(500)*4);types.append((name,fields))
     require(r.p==len(data),'PROJECT_COLA');return types
@@ -759,6 +771,13 @@ def database_role(table,field,row=None):
     # Explicit display-message column in event-info databases, including
     # modern WolfTL exports. Do not infer a role from arbitrary value prose.
     table_norm=unicodedata.normalize('NFKC',table).strip()
+    t=table_norm.casefold();f=field.casefold()
+    if t in ('skills','skill tree','skill definitions','abilities'):
+        if f in ('skill name','ability name','display name'):return 'choice'
+        if re.fullmatch(r'(?:level [1-9][0-9]? description|skill description|ability description)',f):return 'dialogue'
+    if t in ('menu labels','system labels','ui labels','interface labels'):
+        if f in ('label','display text','button text'):return 'choice'
+        if f in ('tooltip','help text'):return 'dialogue'
     # Explicitly named player-visible goal text, status messages and speech
     # bubbles. Do not infer meaning from arbitrary strings or table indices.
     if table_norm=='選択肢説明' and re.fullmatch(r'選択肢(?:[1-9]|10)',field):return 'dialogue'
@@ -912,7 +931,7 @@ def npc_script_value(source,lookup,codec,ascii_compat=False):
 
 def database(body,project,codec,fmt,review,evidence=None):
     r=Reader(body)
-    schema=project.tables if isinstance(project,_BoundDatabaseSchema) else read_project(project,codec)
+    schema=project.tables if isinstance(project,_BoundDatabaseSchema) else read_project(project,codec,review)
     n=r.count(2000)
     require(n==len(schema),'DB_SCHEMA');counts=collections.Counter(database=1,tables=n)
     if evidence is not None:require(len(evidence)==n,'DB_EXPORT_TABLAS')
@@ -1061,12 +1080,21 @@ class Resource:
         self.bare_e_fields=sum(any(m.group()==r'\E' and m.end()<len(v) and v[m.end()].isalpha() for m in ESCAPE.finditer(v)) for _,_,_,v in self.slots)
         tracked.clear()
         self.audit=collections.Counter(':'.join(map(str,k)) for a,k in self.slots.audit_fields.items() if a not in chosen)
-        self.references=collections.Counter()
+        self.metadata_fields=dict(self.slots.metadata_fields)
+        self.references=collections.Counter();self.reference_routes=collections.Counter()
         for _,_,role,value in self.slots:
             if role in ('dialogue','choice','picture'):
                 for control in ESCAPE.findall(value):
                     m=re.match(r'\\(udb|cdb|sdb|cself|self|s)\[',control)
-                    if m:self.references[m[1]]+=1
+                    if m:
+                        self.references[m[1]]+=1
+                        if m[1] in ('udb','cdb','sdb'):
+                            # Only fixed table/field IDs. Never guess at dynamic
+                            # selectors or interpret contents of the referenced cell.
+                            literal=re.fullmatch(r'\\(?:udb|cdb|sdb)\[([0-9]{1,5}):[0-9]{1,8}:([0-9]{1,5})\]',control)
+                            key=f"{m[1]}:{literal[1]}:{literal[2]}" if literal else f"{m[1]}:dynamic"
+                            if key in self.reference_routes or len(self.reference_routes)<512:self.reference_routes[key]+=1
+                            else:self.reference_routes['other_routes_capped']+=1
     def reopen(self,data):return Resource(data,self.project,self.ascii_compat,self.character_message,self.center_choices,self.variable_dialogue,self.scene_profile,self.display_call_profile,self.npc_script_profile,self.indirect_display_profile)
     def normalized_body(self):
         if not self.slots.layout:return self.body

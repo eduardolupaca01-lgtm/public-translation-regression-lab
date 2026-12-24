@@ -1397,6 +1397,58 @@ def v20_ui_audit_tests(d):
     assert bank.lookup('choice','Skill Point')=='Puntos hab.'
     print('WOLF_V20_SKILL_UI_TYPED_COLUMNS_AND_HIDDEN_AUDIT_OK',flush=True)
 
+
+def v21_structural_audit_tests(d):
+    import wolf_text as wt
+    from wolf_inventory import metadata_inventory,header_hint
+    from unittest.mock import patch
+    root=Path(d)/'neutral-v21';root.mkdir()
+    # Prefix-only probe: no unknown resource content is read beyond 64 bytes.
+    files={'Data/BasicData/config.dat':b'\0W\0\0OL\0FM\0\x16'+b'x'*1000,
+           'Data/MapData/map.mps':b'\0'*10+b'WOLFM\0'+b'x'*200,
+           'Data/MapData/nested/unused.mps':bytes(10)+b'WOLFM\0'+u(0)+u(100)+bytes([101])+st(b'Neutral')+u(0)+u(1)+u(1)+u(0)+b'\xa0',
+           'Data/BasicData/unknown.dat':b'\0W\0\0OLUFM\0\xc2'+b'x'*100,
+           'Data/Extra/notes.txt':b'\xef\xbb\xbfneutral',
+           'Data/Picture/shape.png':b'not an image fixture',
+           'Data/Extra/custom.ini':b'neutral',
+           'Save/old.txt':b'untouched'}
+    for name,data in files.items():
+        p=root/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(data)
+    selected={'Data/MapData/map.mps'}
+    with patch.object(Path,'read_bytes',side_effect=AssertionError('whole file read')):
+        report=metadata_inventory(root,selected,probe_unselected=True,audit_maps=True)
+    assert report['selected_files']==1 and report['not_selected_files']==4
+    assert report['unselected_header_hints']=={'wolf_fm_unknown_variant':1,'wolf_db_family_missing_schema':1,'utf8_bom':1,'wolf_map_family':1}
+    assert report['map_audit_totals']['maps']==1 and report['map_audit_totals']['metadata_fields']==1
+    assert report['map_audit_totals']['presentation_slots']==0
+    assert any(x.get('map_audit_state')=='parsed_audit_only' and x.get('location')=='nested_map_folder' for x in report['unselected_header_records'])
+    assert report['media_extensions']=={'.png':1} and report['ancillary_extensions']=={'.ini':1}
+    assert all(len(v['path_id'])==16 for v in report['unselected_header_records'])
+    assert 'config.dat' not in json.dumps(report) and 'neutral' not in json.dumps(report)
+    capped=metadata_inventory(root,selected,probe_unselected=True,max_headers=1)
+    assert capped['header_probe_limited'] and len(capped['unselected_header_records'])==1
+    assert header_hint(b'DX\x08\0'+bytes(64),'.data')=='dx8_family'
+    assert wt.database_role('Skill Tree','Level 2 Description')=='dialogue'
+    assert wt.database_role('Skill Tree','Flag ID') is None
+    assert wt.database_role('Menu Labels','Button Text')=='choice'
+    assert wt.database_role('Other','Button Text') is None
+    rows=[cmd(101,[br'\udb[3:77:2] \cdb[4:1:\v[10]]']),
+          cmd(103,[b'Editor note.'])]
+    event=b'\x8e'+u(0)+bytes(11)+st(b'Neutral Event')+u(len(rows))+b''.join(rows)+b'\x01'+u(0)+st(b'')+b'\x8f'+u(0)*5+b'\x90'+u(0)+st(b'')*100+b'\x91'+st(b'')+b'\x91'
+    raw=b'\0W\0\0OLUFC\0\x90'+u(1)+event+b'\x90'
+    doc=Resource(raw)
+    assert doc.metadata_fields['common_event_name']==1 and doc.metadata_fields['nonempty']==1
+    assert doc.metadata_fields['empty']==102
+    assert doc.reference_routes=={'udb:3:2':1,'cdb:dynamic':1},doc.reference_routes
+    assert doc.field_inventory['parsed_string_fields']==2
+    assert doc.build(lambda role,text:text)[0]==raw
+    bank=WolfBank(root,root,'neutral-v21',collections.Counter())
+    assert bank.lookup('dialogue','Same as usual')=='Como siempre'
+    assert bank.lookup('dialogue','Messages have been hidden.\nPress the confirm button to show them again.')=='Los mensajes están ocultos.\nPulsa confirmar para mostrarlos.'
+    assert bank.lookup('choice',r'\f[20]Skill Points:')==r'\f[20]Puntos hab.:'
+    bank.close()
+    print('WOLF_V21_PREFIX_INVENTORY_METADATA_REFERENCE_AND_NEUTRAL_UI_OK',flush=True)
+
 def run():
     with tempfile.TemporaryDirectory() as d:
         # Match lectura.py: its executable directory is already resolved.
@@ -1407,6 +1459,7 @@ def run():
         v18_my_tests(d)
         v19_queue_coverage_tests(d)
         v20_ui_audit_tests(d)
+        v21_structural_audit_tests(d)
         stats=collections.defaultdict(int);bank=WolfBank(d,d,'neutral',stats)
         assert bank.lookup('choice','Start')=='Jugar'
         assert bank.lookup('choice','Continue')=='Seguir'
