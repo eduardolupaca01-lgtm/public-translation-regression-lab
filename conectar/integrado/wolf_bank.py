@@ -26,7 +26,14 @@ LABELS={
 MY_UI_LABELS={**LABELS,'easy':'Fácil','normal':'Normal','hard':'Difícil',
               'profile':'Perfil','full name':'Nombre','occupation':'Ocupación',
               'student':'Estudiante','follow':'Seguidos','follower':'Seguidores',
-              'followers':'Seguidores','hobbies':'Aficiones','money':'Dinero'}
+              'followers':'Seguidores','hobbies':'Aficiones','money':'Dinero',
+              'unlock skill':'Habilidades','confirm  :unlock skill':'Confirmar habilidad','skill point':'Puntos hab.',
+              'blood flow ctrl':'Circulación','self-care':'Autocuidado',
+              'self-control':'Autocontrol','training':'Entrenar',
+              'dark heart':'Corazón oscuro','hysteric':'Histeria',
+              'sublimation':'Sublimación','hunger burst':'Hambre súbita',
+              'fickle heart':'Corazón voluble','noble bloodline':'Linaje noble',
+              "smiles' mask":'Máscara sonriente',"smiles’ mask":'Máscara sonriente'}
 # A standalone speaker line followed by quoted speech is not dialogue.
 ACTOR=re.compile(r"^((?:[A-ZÀ-Ü][A-Za-zÀ-ÿ'-]{1,23}(?: [A-ZÀ-Ü][A-Za-zÀ-ÿ'-]{1,23}){0,2}|[ぁ-ヿ一-鿿]{1,12}))(\r?\n)(?=[\t ]*[“\"「『])")
 COLON_ACTOR=re.compile(r"^([A-ZÀ-Üぁ-ヿ一-鿿][A-Za-zÀ-ÿぁ-ヿ一-鿿 ・.'’-]{0,34})[:：][ \t]*(?:\r\n|\n|\r)")

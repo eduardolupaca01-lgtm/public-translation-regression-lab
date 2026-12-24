@@ -1367,6 +1367,36 @@ def v19_queue_coverage_tests(d):
     bank.close()
     print('WOLF_V19_QUEUE_RETIREMENT_REPAIR_AND_BULK_OK',flush=True)
 
+
+def v20_ui_audit_tests(d):
+    import wolf_text as wt
+    # Every level has an independent presentation column; the ID, cost,
+    # and flags retain their native bytes. Neutral, synthetic resource only.
+    names=['スキル名','参照フラグ','┣ レベル1 説明文','必要ポイント','┣ レベル2 説明文','┣ レベル3 説明文','内部ID']
+    project=u(1)+st('スキル'.encode())+u(len(names))+b''.join(st(x.encode()) for x in names)+u(1)+st(b'Row')+st(b'')+u(0)*5
+    values=[b'Self-Care',b'FlagID',b'Restore energy.',b'2',b'Restore more energy.',b'Gain two energy points.',b'InternalSkillID']
+    raw=b'\0W\0\0OLUFM\0\xc2'+u(1)+u(0xfffffffe)+u(0)+u(len(names))+b''.join(u(2000+i) for i in range(len(names)))+u(1)+b''.join(st(x) for x in values)+b'\xc2'
+    doc=Resource(raw,project)
+    assert [r for _,_,r,_ in doc.slots]==['choice','dialogue','dialogue','dialogue']
+    assert all(a in doc.slots.priority for a,_,_,_ in doc.slots)
+    changes={'Self-Care':'Autocuidado','Restore energy.':'Recupera energía.',
+             'Restore more energy.':'Recupera más energía.','Gain two energy points.':'Gana dos puntos de energía.'}
+    data,n,c=doc.build(lambda role,t:changes.get(t,t))
+    assert n==4 and c==1 and doc.same_structure(doc.reopen(data))
+    assert all(x in data for x in (b'FlagID',b'InternalSkillID',st(b'2')))
+    assert wt.audit_candidate_kind('Skill Point')=='short'
+    assert wt.audit_candidate_kind(r'\f[20]Skill Point')=='formatted'
+    assert wt.audit_candidate_kind(r'\s[23]') is None
+    assert wt.audit_candidate_kind(r'Picture\Save.png') is None
+    assert wt.audit_candidate_kind('This is visible prose.')=='prose'
+    assert wt.database_role('Unrelated','┣ レベル1 説明文') is None
+    root=Path(d)/'v20-bank';root.mkdir()
+    bank=WolfBank(root,root,'neutral-v20',collections.defaultdict(int));bank.my_ui=True
+    bank.names.update(('self-care','skill point'))
+    assert bank.lookup('choice','Self-Care')=='Autocuidado'
+    assert bank.lookup('choice','Skill Point')=='Puntos hab.'
+    print('WOLF_V20_SKILL_UI_TYPED_COLUMNS_AND_HIDDEN_AUDIT_OK',flush=True)
+
 def run():
     with tempfile.TemporaryDirectory() as d:
         # Match lectura.py: its executable directory is already resolved.
@@ -1376,6 +1406,7 @@ def run():
         v17_indirect_and_storage_tests(d)
         v18_my_tests(d)
         v19_queue_coverage_tests(d)
+        v20_ui_audit_tests(d)
         stats=collections.defaultdict(int);bank=WolfBank(d,d,'neutral',stats)
         assert bank.lookup('choice','Start')=='Jugar'
         assert bank.lookup('choice','Continue')=='Seguir'

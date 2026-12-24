@@ -42,12 +42,34 @@ def inventory_field(review,start,raw,encoding):
         kind='empty' if not value.strip() else 'probable' if probable_display_text(value) else 'other'
     review.field_inventory[start]=kind
 
+def audit_candidate_kind(value):
+    """Metadata-only evidence, not authorization to localize a field.
+    Short labels and formatted strings are otherwise invisible to the
+    conservative three-word prose heuristic. Keep paths/IDs out where possible.
+    """
+    if probable_display_text(value):return 'prose'
+    if not 2<=len(value)<=1200:return None
+    if re.search(r'(?i)\.(?:png|jpe?g|bmp|wav|ogg|mp3|dat|mps|txt|csv|exe|dll)\s*$',value):return None
+    if ESCAPE.search(value):
+        visible=ESCAPE.sub('',value).strip()
+        if (not re.search(r'[\\/{}<>=$@|_\x00]',visible)
+                and (re.search(r'[ぁ-ヿ一-鿿]',visible) or
+                     re.search(r'[A-Za-zÀ-ÿ]{2,}',visible))):
+            return 'formatted'
+        return None
+    value=value.strip()
+    if re.fullmatch(r"[A-Za-zÀ-ÿぁ-ヿ一-鿿][A-Za-zÀ-ÿぁ-ヿ一-鿿 '’–-]{1,49}",value):
+        return 'short'
+    return None
+
 def audit_field(review,start,kind,raw,encoding):
     if not isinstance(review,Slots):return
     try:value=raw.decode(encoding)
     except UnicodeError:return
-    if probable_display_text(value):
-        if len(review.audit_fields)<50000:review.audit_fields[start]=kind
+    candidate=audit_candidate_kind(value)
+    if candidate:
+        if len(review.audit_fields)<100000:
+            review.audit_fields[start]=kind if candidate=='prose' else (candidate,*kind)
         else:review.audit_limited=True
 
 # Two inspected common-event menu renderers. Fingerprints include every
@@ -286,12 +308,14 @@ MY_HEADING_NAMES={
 }
 MY_DB_PROOF=('95a92e8dcce336cc4e5873bd3ac48051b3053c509ad8a91d2aebe328d4a86f29','0bc9c3cce98b3c1fad5449323138e18be6600343af4e6cc764127ddf253dd5ad')
 # Typed presentation columns only. Name/ID/asset fields stay untouched.
-MY_DB_VISIBLE={(26,1):'choice',(26,2):'dialogue',(28,2):'dialogue',
+MY_DB_VISIBLE={(26,1):'choice',(26,2):'dialogue',(27,6):'dialogue',(28,2):'dialogue',
     (29,6):'dialogue',(43,0):'choice',(45,0):'choice',(47,0):'choice',
     (76,1):'dialogue',(77,0):'choice',(79,0):'choice',(85,1):'dialogue'}
-MY_DB_PRIORITY={(29,6),(45,0)}
-def my_display_fields(profile,event,line,op,args,fields,route):
+MY_DB_PRIORITY={(27,6),(29,6),(45,0),(47,0),(47,3),(47,5),(47,7)}
+def my_display_fields(profile,event,line,op,args,fields,route,common=False):
     if profile!='my-v210' or route:return {}
+    if common and op==122 and event==1332 and line==210 and tuple(args)==(1600009,0) and len(fields)==1:
+        return {0:'choice'}
     if op==122 and event==558 and line==104 and tuple(args)==(1600009,0) and len(fields)==1:
         return {0:'dialogue'}
     if op!=300 or len(args)<2 or args[0]!=0 or len(fields)<2 or not fields[1][2]:return {}
@@ -395,7 +419,7 @@ def commands(r,counts,encoding,extra=False,review=None):
             require(op==121 and args in ([9000003,16,1600088,8192],[9000003,0xffffffff,0,0]) and not fields,'LAYOUT_CONTRATO')
             review.layout[argument_at+4]=struct.pack('<III',0xffffffff,0,0)
         role=None;selected=fields
-        my_fields=my_display_fields(getattr(review,'indirect_display_profile',None),getattr(review,'event',-1),line,op,args,fields,route)
+        my_fields=my_display_fields(getattr(review,'indirect_display_profile',None),getattr(review,'event',-1),line,op,args,fields,route,common=getattr(review,'common_event',False))
         if my_fields and isinstance(review,Slots):
             for index,kind in sorted(my_fields.items()):
                 start,end,raw=fields[index]
@@ -741,6 +765,11 @@ def database_role(table,field,row=None):
     if table_norm=='クエストデータ':
         if field in ('クエスト名','場所','報酬内容'):return 'choice'
         if field in ('クエスト説明','クエストクリア条件'):return 'dialogue'
+    # Dedicated skill-tree columns: names and level descriptions are
+    # presentation, but the adjacent flag, numeric costs, and IDs are not.
+    if table_norm=='スキル':
+        if field=='スキル名':return 'choice'
+        if re.fullmatch(r'┣\s*レベル[1-3]\s*説明文',field):return 'dialogue'
     if table_norm=='技能' and field in ('使用時文章[移動](人名~','使用時文章[戦闘](人名~','失敗時文章[(対象)～]'):return 'dialogue'
     if table_norm=='目標テキスト' and field in ('目標','期限'):return 'dialogue'
     if table_norm=='探索ふきだし' and field in ('開始','ポジティブ','ネガティブ','取得'):return 'dialogue'
@@ -942,6 +971,7 @@ def database(body,project,codec,fmt,review,evidence=None):
                 inventory_field(review,start,raw,codec)
                 if role:
                     counts[role]+=1;review.append((start,r.p,role,source))
+                    if unicodedata.normalize('NFKC',table).strip()=='スキル' and database_role(table,field,row):review.priority.add(start)
                     if table=='【Txt13】イベント会話' and 90<=row<=150 and fields[i]=='英語':review.priority.add(start)
                     # Typed game menu/system labels: translate before the
                     # long item and dialogue lists, without touching IDs.

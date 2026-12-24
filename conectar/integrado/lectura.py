@@ -42,7 +42,7 @@ class Session:
         self.live=dict(connected=False,resource_replacements=0,resource_choices=0,native_replacements=0,native_choices=0,
                        skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
         self.worker=dict(state='starting',reason='',last_error='',messages=0,choices=0,indexed=0,pending=0)
-        if self.slug=='WOLF':self.worker['build_revision']='V19-WOLF-QueueCoverage'
+        if self.slug=='WOLF':self.worker['build_revision']='V20-WOLF-UIAudit'
         self.opus=dict(ready=False,state='standby',translated=0,cached=0,rejected=0,dictionary=0,errors=0)
         self.detail=False;self.startup_deadline=self.t0+15.0;self.wolf_persist_lock=threading.Lock()
     def persist(self,force=False):

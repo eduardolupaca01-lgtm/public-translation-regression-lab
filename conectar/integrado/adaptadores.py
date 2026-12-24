@@ -722,9 +722,14 @@ class Adapter:
                            npc_script_disk_verified=sum(p in self.wolf_disk_verified for p,d in scripts))
         if csv_docs:self.worker.update(event_csv_applied=sum(self.ready.get(p,(0,0))[0] for p in csv_docs),event_csv_disk_verified=sum(p in self.wolf_disk_verified for p in csv_docs),event_csv_runtime_verified=False)
         limited_resources=sum(bool(r['inventory_limited']) for r in resources)
-        self.worker.update(field_inventory=dict(inventory),inventory_limited_resources=limited_resources,
+        audit_limited_resources=sum(bool(r['scan_limited']) for r in resources)
+        self.worker.update(field_inventory=dict(inventory),inventory_limited_resources=limited_resources,audit_limited_resources=audit_limited_resources,
                            parsed_resource_gap=max(0,self.worker.get('files',len(resources))-len(resources)),
-                           unclassified_text_fields=sum(audit.values()),display_references=dict(refs),
+                           unclassified_text_fields=sum(audit.values()),
+                           unclassified_prose_fields=sum(n for k,n in audit.items() if not k.startswith(('short:','formatted:'))),
+                           unclassified_short_fields=sum(n for k,n in audit.items() if k.startswith('short:')),
+                           unclassified_formatted_fields=sum(n for k,n in audit.items() if k.startswith('formatted:')),
+                           display_references=dict(refs),
                            coverage_report='wolf-coverage-v1.json',coverage_resources=len(resources),coverage_audit_only=len(getattr(self,'wolf_audit_only',{})),presentation_verified=False)
         pending_signals={
             'queue':self.worker.get('pending',0),
@@ -745,7 +750,7 @@ class Adapter:
             'disk_readback_failures':self.worker.get('disk_readback_failures',0),
             'resource_write_errors':self.worker.get('resource_write_errors',0),
             'parsed_resource_gap':self.worker['parsed_resource_gap'],
-            'limited_inventory':bool(limited_resources or self.worker.get('metadata_inventory',{}).get('limited',False)),
+            'limited_inventory':bool(limited_resources or audit_limited_resources or self.worker.get('metadata_inventory',{}).get('limited',False)),
         }
         # Signals use different units; do not sum them into a fake percentage.
         self.worker['coverage_status']='incomplete_or_unclassified' if any(pending_signals.values()) else 'selected_scope_only'
@@ -754,9 +759,10 @@ class Adapter:
                     content_sha=self.worker.get('content_sha',''),candidate_keys=len(self.wolf_keys),
                     resolved_keys=sum(bool(known.get(k)) for k in self.wolf_keys),unresolved_keys=len(missing),rejected_keys=rejected_now,
                     static_pending=self.worker['static_pending'],unclassified=dict(audit.most_common(80)),
+                    unclassified_categories={k:self.worker['unclassified_'+k+'_fields'] for k in ('prose','short','formatted')},
                     display_references=dict(refs),resources=resources,presentation_verified=False,resources_audited=len(resources),resources_without_verified_slots=len(getattr(self,'wolf_audit_only',{})),
                     field_inventory=dict(inventory),inventory_scope='parsed command string arguments and database row string fields; excludes metadata, catalogs, images, runtime-generated text and unparsed resources',
-                    inventory_limited_resources=limited_resources,parsed_resource_gap=self.worker['parsed_resource_gap'],
+                    inventory_limited_resources=limited_resources,audit_limited_resources=audit_limited_resources,parsed_resource_gap=self.worker['parsed_resource_gap'],
                     skipped_resources=self.worker.get('skipped',0),skip_reasons=self.worker.get('skip_reasons',{}),native_core_files=self.worker.get('native_core_files',{}),native_core_validation=self.worker.get('native_core_validation','unverified'),native_csv_state=self.worker.get('native_csv_state','absent'),native_csv_runtime_verified=False,native_basic_mode=self.worker.get('native_basic_mode','default'),metadata_inventory=self.worker.get('metadata_inventory',{}),coverage_status=self.worker['coverage_status'],coverage_signals=pending_signals,disk_verified_resources=self.worker.get('disk_verified_resources',0))
         report['event_csv']={k:self.worker.get('event_csv_'+k,False if k=='runtime_verified' else 'absent' if k=='state' else 0) for k in ('state','files','slots','applied','disk_verified','runtime_verified')}
         report['redundant_alternatives_skipped']=self.worker.get('redundant_alternatives_skipped',0)
