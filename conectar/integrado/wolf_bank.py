@@ -63,11 +63,19 @@ _NEUTRAL_SHORT_NOTICES={
     'excuse me':'Disculpa','okay':'De acuerdo','all right':'De acuerdo',
     'of course':'Por supuesto','got it':'Entendido','take care':'Cuídate',
     'good luck':'Buena suerte','nice to meet you':'Mucho gusto',
+    'sorry':'Lo siento',
 }
 NEUTRAL_SHORT_NOTICES={
     src+end:('¡' if end=='!' else '')+dst+end
     for src,dst in _NEUTRAL_SHORT_NOTICES.items() for end in ('','.','!','...','…')
 }
+# A fixed set of independently intelligible everyday confirmation questions.
+# Keep the source closing punctuation verbatim, use Spanish opening marks,
+# and leave all other phrases, names and page guards unchanged.
+for _src,_dst in {'okay':'De acuerdo','all right':'De acuerdo','got it':'Entendido'}.items():
+    for _end in ('?', '?!', '!!?', '...?', '…?', '...!', '…!'):
+        _prefix='¿¡' if _end=='?!' else '¡¿' if _end=='!!?' else '¿' if _end.endswith('?') else '¡'
+        NEUTRAL_SHORT_NOTICES[_src+_end]=_prefix+_dst+_end
 
 # A standalone speaker line followed by quoted speech is not dialogue.
 ACTOR=re.compile(r"^((?:[A-ZÀ-Ü][A-Za-zÀ-ÿ'-]{1,23}(?: [A-ZÀ-Ü][A-Za-zÀ-ÿ'-]{1,23}){0,2}|[ぁ-ヿ一-鿿]{1,12}))(\r?\n)(?=[\t ]*[“\"「『])")

@@ -1776,6 +1776,37 @@ def v28_neutral_short_notice_tests(d):
     out,n,_=doc.build(Lookup());assert n==0 and out==raw
     print('WOLF_V28_NEUTRAL_SHORT_NOTICES_PUNCTUATION_AND_PAGE_GUARD_OK',flush=True)
 
+def v29_neutral_question_punctuation_tests(d):
+    # Exact standalone ordinary confirmations and apologies, including the
+    # native punctuation. Existing memory, unrecognized text, commands,
+    # names and all-or-nothing page guards retain their existing behavior.
+    bank=WolfBank(d,d,'neutral-v29-confirmation',collections.defaultdict(int))
+    expected={'Okay?':'¿De acuerdo?', 'OKAY?!':'¿¡DE ACUERDO?!',
+              'Okay!!?':'¡¿De acuerdo!!?', 'Okay...?':'¿De acuerdo...?',
+              'Okay...!':'¡De acuerdo...!', 'All right?':'¿De acuerdo?',
+              'Got it?':'¿Entendido?', 'Sorry.':'Lo siento.'}
+    for src,dst in expected.items():
+        assert bank.lookup('dialogue',src)==dst,(src,bank.last_lookup_reason)
+    assert bank.lookup('dialogue','Alice?')=='Alice?'
+    assert bank.lookup('dialogue','Unknown question?')=='Unknown question?'
+    assert bank.lookup('dialogue','Hmm...?')=='Hmm...?'
+    assert bank.lookup('dialogue',r'\c[1]Okay?')==r'\c[1]¿De acuerdo?'
+    raw=b'/wait\r\nOkay?\r\n/wait\r\nSorry.\r\n'
+    doc=ExternalCatalog(raw,'legacy_evtext')
+    output,n,_=doc.build(bank.lookup)
+    assert n==2 and doc.same_structure(doc.reopen(output))
+    assert output.count(b'/wait\r\n')==2
+    class Lookup:
+        def __call__(self,role,text):return bank.lookup(role,text)
+        def needs_translation(self,role,text):return bank.needs_translation(role,text)
+    raw=b'/wait\r\nOkay?\r\nUnknown ordinary test question?\r\n'
+    doc=ExternalCatalog(raw,'legacy_evtext')
+    assert doc.build(Lookup())==(raw,0,0)
+    bank.known['dialogue','Okay?']='¿Está bien?'
+    assert bank.lookup('dialogue','Okay?')=='¿Está bien?'
+    bank.close()
+    print('WOLF_V29_NEUTRAL_CONFIRMATION_PUNCTUATION_AND_GUARDS_OK',flush=True)
+
 def run():
     with tempfile.TemporaryDirectory() as d:
         # Match lectura.py: its executable directory is already resolved.
@@ -1796,6 +1827,7 @@ def run():
         v26_plain_drawn_menu_tests(d)
         v27_neutral_interface_catalog_audit_tests(d)
         v28_neutral_short_notice_tests(d)
+        v29_neutral_question_punctuation_tests(d)
         stats=collections.defaultdict(int);bank=WolfBank(d,d,'neutral',stats)
         assert bank.lookup('choice','Start')=='Jugar'
         assert bank.lookup('choice','Continue')=='Seguir'
