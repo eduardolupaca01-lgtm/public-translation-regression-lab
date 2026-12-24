@@ -12,7 +12,7 @@ PREFIX = "conectar/integrado/"
 SHARED = {
     "adaptadores.py": "39a61f581601df2af18a5c40f94d4beda44fd6cd",
     "lanzador.go": "ef9b1bb5d48d13577d2eb3b3e187d43b9619c7f8",
-    "lectura.py": "d9e53092661ffe442cfa55bc2c967b058de69a21",
+    "lectura.py": "6f6f5d25134bd24f1c01560a14b99e2b1cccef8c",
     "panel_windows.go": "116ef1becd3f364d9fb10ba764bd964efdc95797",
     "integrar.py": "100b7e7a758d7898775651917d9afc0cff54f8ac",
     "verificar_test.go": "6328e10fedcbff8a36eaa4c7704c35a9e311477a",

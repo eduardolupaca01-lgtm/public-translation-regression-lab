@@ -1746,6 +1746,36 @@ def v27_neutral_interface_catalog_audit_tests(d):
     assert compact_worker_report({'motor':18,'coverage_by_catalog_family':a})['coverage_by_catalog_family']==a
     print('WOLF_V27_NEUTRAL_INTERFACE_CATALOG_AUDIT_OK',flush=True)
 
+def v28_neutral_short_notice_tests(d):
+    from wolf_bank import WolfBank
+    # Exact ordinary phrases, including punctuation and case. Retain control
+    # and physical page delimiters; never assemble an incomplete mixed page.
+    bank=WolfBank(d,d,'neutral-v28',collections.defaultdict(int))
+    expected={'Okay!':'¡De acuerdo!','OF COURSE!':'¡POR SUPUESTO!',
+              'Thank you very much.':'Muchas gracias.','Excuse me...':'Disculpa...',
+              'See you tomorrow!':'¡Hasta mañana!','Good luck…':'Buena suerte…'}
+    for src,dst in expected.items():
+        assert bank.lookup('dialogue',src)==dst,(src,bank.last_lookup_reason)
+        assert bank.segments('dialogue',src) and bank.prior('dialogue',src)==dst
+    for source in ('Hmm...','Ah...','Ah...!!','Alice'):
+        assert bank.lookup('dialogue',source)==source
+    raw=b'/wait\r\nOkay!\r\n/wait\r\nOf course!\r\n/wait\r\nThank you very much.\r\n/wait\r\nUnknown ordinary test phrase.\r\n'
+    doc=ExternalCatalog(raw,'legacy_evtext');out,n,_=doc.build(bank.lookup)
+    assert n==3 and doc.same_structure(doc.reopen(out))
+    assert b'De acuerdo!\r\n' in out and b'Por supuesto!\r\n' in out and b'Muchas gracias.\r\n' in out
+    assert b'Unknown ordinary test phrase.\r\n' in out and out.count(b'/wait\r\n')==4
+    # A valid cached version wins over the neutral fallback.
+    bank.known['dialogue','Okay!']='¡Está bien!'
+    assert bank.lookup('dialogue','Okay!')=='¡Está bien!'
+    # Unresolved adjacent line retains the whole original page.
+    raw=b'/wait\r\nOkay!\r\nUnknown ordinary test phrase.\r\n'
+    doc=ExternalCatalog(raw,'legacy_evtext')
+    class Lookup:
+        def __call__(self,role,text):return bank.lookup(role,text)
+        def needs_translation(self,role,text):return bank.needs_translation(role,text)
+    out,n,_=doc.build(Lookup());assert n==0 and out==raw
+    print('WOLF_V28_NEUTRAL_SHORT_NOTICES_PUNCTUATION_AND_PAGE_GUARD_OK',flush=True)
+
 def run():
     with tempfile.TemporaryDirectory() as d:
         # Match lectura.py: its executable directory is already resolved.
@@ -1765,6 +1795,7 @@ def run():
         v25_resource_scope_and_budget_tests(d)
         v26_plain_drawn_menu_tests(d)
         v27_neutral_interface_catalog_audit_tests(d)
+        v28_neutral_short_notice_tests(d)
         stats=collections.defaultdict(int);bank=WolfBank(d,d,'neutral',stats)
         assert bank.lookup('choice','Start')=='Jugar'
         assert bank.lookup('choice','Continue')=='Seguir'

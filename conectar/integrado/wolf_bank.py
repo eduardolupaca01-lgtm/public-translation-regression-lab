@@ -55,6 +55,20 @@ SYSTEM_NOTICES={
     'there is no saved game.':'No hay ninguna partida guardada.',
     'return to the main menu.':'Vuelve al menú principal.',
 }
+# Exact ordinary short phrases, used only as fallback after existing memory
+# and its normal validation. This does not change page guards or name rules.
+_NEUTRAL_SHORT_NOTICES={
+    'see you later':'Hasta luego','see you tomorrow':'Hasta mañana',
+    'see you':'Hasta luego','thank you':'Gracias','thank you very much':'Muchas gracias',
+    'excuse me':'Disculpa','okay':'De acuerdo','all right':'De acuerdo',
+    'of course':'Por supuesto','got it':'Entendido','take care':'Cuídate',
+    'good luck':'Buena suerte','nice to meet you':'Mucho gusto',
+}
+NEUTRAL_SHORT_NOTICES={
+    src+end:('¡' if end=='!' else '')+dst+end
+    for src,dst in _NEUTRAL_SHORT_NOTICES.items() for end in ('','.','!','...','…')
+}
+
 # A standalone speaker line followed by quoted speech is not dialogue.
 ACTOR=re.compile(r"^((?:[A-ZÀ-Ü][A-Za-zÀ-ÿ'-]{1,23}(?: [A-ZÀ-Ü][A-Za-zÀ-ÿ'-]{1,23}){0,2}|[ぁ-ヿ一-鿿]{1,12}))(\r?\n)(?=[\t ]*[“\"「『])")
 COLON_ACTOR=re.compile(r"^([A-ZÀ-Üぁ-ヿ一-鿿][A-Za-zÀ-ÿぁ-ヿ一-鿿 ・.'’-]{0,34})[:：][ \t]*(?:\r\n|\n|\r)")
@@ -493,6 +507,13 @@ class WolfBank(Bank):
                 self.db.execute('INSERT OR IGNORE INTO traduccion VALUES (?,?)',(self.key(role,text),legacy))
                 self.stats['legacy_memory_imported']=self.stats.get('legacy_memory_imported',0)+1
                 return legacy
+        notice=NEUTRAL_SHORT_NOTICES.get(text.casefold()) if role=='dialogue' else None
+        if notice and not self.protected(text):
+            if text.isupper():notice=notice.upper()
+            if self.acceptable(text,notice) and not quality_reason(text,notice,role):
+                self.known[item]=notice;self.outputs.add(notice)
+                self.stats['dictionary']+=1
+                return notice
         return value
     def lookup(self,role,text,*,preserve_breaks=False):
         item=(role,text);self.partial_pairs.discard(item);self.incomplete_pairs.discard(item);self.last_lookup_reason="protected"
