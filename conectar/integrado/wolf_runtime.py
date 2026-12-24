@@ -180,6 +180,31 @@ def scene_names(data,allowed):
     return out
 
 
+# Exact Data/MapData and Data/Evtext folder prefixes. Read only a bounded
+# NUL-terminated name and decode strictly. CP932 may contain a byte 0x5c
+# inside a multibyte character, so never split raw filename bytes on it.
+_LEGACY_PATH_8=re.compile(rb'(?i)(?<![a-z0-9_-])data[\\/](mapdata|evtext2?)[\\/]')
+_LEGACY_PATH_16=re.compile(rb'(?i)(?<![a-z0-9_-]\x00)d\x00a\x00t\x00a\x00[\\/]\x00(m\x00a\x00p\x00d\x00a\x00t\x00a\x00|e\x00v\x00t\x00e\x00x\x00t\x00(?:2\x00)?)[\\/]\x00')
+
+def legacy_scene_names(data,allowed):
+    out=set()
+    def accept(raw,codec,folder):
+        try:name=raw.decode(codec).casefold()
+        except UnicodeError:return
+        # Validate after decoding to preserve multibyte characters and
+        # deny path traversal, filename suffix tricks, and unknown files.
+        if (name in allowed and 1<=len(name)<=180 and '/' not in name and '\\' not in name
+                and name.endswith('.mps' if folder=='mapdata' else '.txt')):out.add(name)
+    for m in _LEGACY_PATH_8.finditer(data):
+        at=m.end();end=data.find(b'\0',at,min(len(data),at+361))
+        if end<0:continue
+        for codec in ('cp932','utf8'):
+            accept(data[at:end],codec,m[1].decode('ascii').lower())
+    for m in _LEGACY_PATH_16.finditer(data):
+        at=m.end();end=next((j for j in range(at,min(len(data)-1,at+722),2) if data[j:j+2]==b'\0\0'),-1)
+        if end>=0:accept(data[at:end],'utf-16-le',m[1].decode('utf-16-le').lower())
+    return out
+
 def scene_observation(pid,exe,targets,byte_limit=48<<20,seconds=0.9,resident=True,cursor=None,profile=None):
     """Sample only the exact launched private process. An exact handle is
     stronger than a resident path; a bare name is only a weak queue hint.
@@ -196,9 +221,16 @@ def scene_observation(pid,exe,targets,byte_limit=48<<20,seconds=0.9,resident=Tru
         allowed={k:v[0] for k,v in names.items() if len(v)==1}
         try:
             paths={Path(f.path).resolve() for f in proc.open_files()}
-            hit={n for n,p in allowed.items() if p in paths}
+            # A handle identifies its actual private path even if two event
+            # directories share the same basename. Preserve that distinction.
+            hit={p for ps in names.values() for p in ps if p in paths}
         except (OSError,psutil.Error):hit=set()
-        if len(hit)==1:return 'open_file',next(iter(hit))
+        if len(hit)==1:
+            p=next(iter(hit));name=p.name.casefold()
+            if name in allowed:return 'open_file',name
+            root=Path(exe).resolve().parent
+            if p.is_relative_to(root):return 'open_file',p.relative_to(root).as_posix()
+            return 'ambiguous',None
         if len(hit)>1:return 'ambiguous',None
         if not resident:return 'handles_only',None
         profile=profile or executable_profile(exe)
@@ -210,7 +242,9 @@ def scene_observation(pid,exe,targets,byte_limit=48<<20,seconds=0.9,resident=Tru
             strong=set();weak=set()
             def visit(chunk):
                 strong.update(scene_names(chunk,allowed))
-                if profile.get('family')=='wolf_2x':weak.update(bare_scene_names(chunk,allowed))
+                if profile.get('family')=='wolf_2x':
+                    strong.update(legacy_scene_names(chunk,allowed))
+                    weak.update(bare_scene_names(chunk,allowed))
                 return len(strong)>1
             used,next_at=scan_committed(k,handle,MBI(),ctypes.create_string_buffer(1<<20),ctypes.c_size_t(),visit,position,address_limit(profile),byte_limit,seconds)
             if cursor is not None:cursor.update(identity=identity,next=next_at)

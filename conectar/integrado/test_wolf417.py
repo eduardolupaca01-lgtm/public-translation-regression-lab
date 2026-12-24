@@ -2212,8 +2212,8 @@ def v33_verified_mixed_scene_pipeline_tests(d):
 def v34_legacy_native_read_path_tests(d):
     import ctypes
     from wolf_runtime import (executable_profile,address_limit,scan_committed,
-                              bare_scene_names,patterns,match_chunk)
-    from wolf_export_runtime import evtext_accept_observation
+                              bare_scene_names,patterns,match_chunk,legacy_scene_names)
+    from wolf_export_runtime import evtext_accept_observation,observed_target,legacy_map_targets
     from wolf_legacy_native_lab import append_neutral_reader,append_neutral_common_reader,native_read_command
     path=Path(d)/'neutral-pe32.exe'
     # Authored PE headers only; not an executable program.
@@ -2247,6 +2247,15 @@ def v34_legacy_native_read_path_tests(d):
     assert bare_scene_names(b'\0scene_42.txt\0',{'scene_42.txt'})=={'scene_42.txt'}
     assert bare_scene_names('scene_42.txt\0'.encode('utf-16-le'),{'scene_42.txt'})=={'scene_42.txt'}
     assert not bare_scene_names(b'Other/scene_42.txt\0 scene_42.txt.bak\0',{'scene_42.txt'})
+    japanese='ソの公園.mps';allowed={japanese,'escena uno.txt'}
+    assert legacy_scene_names(('Data/MapData/'+japanese+'\0').encode('cp932'),allowed)=={japanese}
+    assert legacy_scene_names(('Data\\Evtext2\\escena uno.txt\0').encode('utf-16-le'),allowed)=={'escena uno.txt'}
+    assert not legacy_scene_names(('Data/MapData/'+japanese+'.bak\0').encode('cp932'),allowed)
+    root=Path(d)/'neutral-private';one=root/'Data/Evtext/scene.txt';two=root/'Data/Evtext2/scene.txt'
+    assert observed_target({one:[],two:[]},'scene.txt',root) is None
+    assert observed_target({one:[],two:[]},'Data/Evtext2/scene.txt',root)==two
+    assert observed_target({one:[],two:[]},'../Data/Evtext2/scene.txt',root) is None
+
     last=(None,0)
     for i in range(3):
         last,hit=evtext_accept_observation(last,'resident_basename','scene_42.txt')
@@ -2270,6 +2279,10 @@ def v34_legacy_native_read_path_tests(d):
     changed=append_neutral_reader(raw,relative,3)
     assert Resource(changed).counts['map_events']==1 and Resource(changed).counts['commands']==3
     assert relative.encode() in changed and br'\s[0]' in changed
+    visual_map=Resource(changed);mp=root/'Data/MapData'/japanese
+    assert legacy_map_targets(profile,root,{mp:visual_map})=={mp}
+    assert legacy_map_targets({'family':'wolf_3x','architecture':'x86'},root,{mp:visual_map})==set()
+
     new_common,new_id=append_neutral_common_reader(resource(rows),relative)
     assert new_id==1 and Resource(new_common).counts['events']==2
     assert br'\cself[5]' in new_common

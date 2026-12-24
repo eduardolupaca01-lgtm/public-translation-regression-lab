@@ -914,7 +914,7 @@ class Adapter:
         recent=getattr(self,'wolf_recent_dirty',set())
         focus=getattr(self,'wolf_active_target',None) or getattr(self,'evtext_focus_target',None)
         def write_order(p):
-            if verified_queue:
+            if verified_queue or self.slug=='WOLF' and self.worker.get('legacy_live_map_queue'):
                 return (0 if p==focus else 1 if p in recent else 2,
                         getattr(self.docs[p],'opening_rank',1),len(self.docs[p].slots),p.as_posix())
             return (getattr(self.docs[p],'opening_rank',1) if my_queue else 1,len(self.docs[p].slots))
@@ -1285,7 +1285,7 @@ class Adapter:
                     for item in batch:
                         affected={p for p in self.slots.get(item,()) if not isinstance(self.docs[p],Visible)}
                         self.dirty.update(affected)
-                        if self.slug=='WOLF' and self.worker.get('verified_mixed_page_queue'):
+                        if self.slug=='WOLF' and (self.worker.get('verified_mixed_page_queue') or self.worker.get('legacy_live_map_queue')):
                             self.wolf_recent_dirty.update(affected)
                 self.worker.update(pending=len(self.pending)+len(self.waiting),indexed=len(self.bank.known))
                 if warm and self.slug=='WOLF':self.s.persist()
@@ -1298,7 +1298,7 @@ class Adapter:
                 if self.java_profile:
                     self.worker.update(pending_visible=len(self.waiting & self.java_presented),pending_background=len(self.pending)+len(self.waiting-self.java_presented),pending_ahead=len(self.java_ahead))
                     self.bank.flush_presentation()
-                active=(getattr(self,'wolf_active_target',None) or getattr(self,'evtext_focus_target',None)) if self.slug=='WOLF' and self.worker.get('verified_mixed_page_queue') else None
+                active=(getattr(self,'wolf_active_target',None) or getattr(self,'evtext_focus_target',None)) if self.slug=='WOLF' and (self.worker.get('verified_mixed_page_queue') or self.worker.get('legacy_live_map_queue')) else None
                 if self.dirty and not offline and not (startup and self.slug=='WOLF' and self.wolf_full) and (time.monotonic()>=refresh or not batch or active in self.dirty and active in getattr(self,'wolf_recent_dirty',())):
                     self.flush(8);refresh=time.monotonic()+2
                 if not batch and not fit_batch:

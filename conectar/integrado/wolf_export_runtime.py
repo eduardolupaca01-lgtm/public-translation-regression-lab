@@ -388,11 +388,21 @@ def evtext_move_to_front(pending,focus_keys,known,rejected,primary=None):
     selected=set(first)
     return first+[k for k in pending if k not in selected]
 
-def observed_target(by_file,name):
-    if not isinstance(name,str) or not 1<=len(name)<=180 or '/' in name or chr(92) in name:return None
+def observed_target(by_file,name,root=None):
+    if not isinstance(name,str) or not 1<=len(name)<=512 or chr(92) in name:return None
     if Path(name).suffix.casefold() not in ('.txt','.mps'):return None
-    matches=[p for p in by_file if p.name.casefold()==name.casefold()]
+    if '/' in name:
+        # Exact open-handle identity only; never resolve or open a supplied
+        # path. Select from the already indexed private targets.
+        if root is None or any(part in ('','.','..') for part in name.split('/')):return None
+        matches=[p for p in by_file if p.is_relative_to(root) and p.relative_to(root).as_posix().casefold()==name.casefold()]
+    else:matches=[p for p in by_file if p.name.casefold()==name.casefold()]
     return matches[0] if len(matches)==1 else None
+
+def legacy_map_targets(profile,copy,docs):
+    if profile.get('family')!='wolf_2x' or profile.get('architecture')!='x86':return set()
+    return {p for p,d in docs.items() if p.parent==copy/'Data'/'MapData' and p.suffix.casefold()=='.mps'
+            and isinstance(d,Resource) and d.counts.get('maps')==1 and d.slots}
 
 def evtext_accept_observation(last,method,name):
     # An exact open handle is stronger than a resident path. Require two
@@ -425,7 +435,11 @@ class WolfExportAdapter(Adapter):
         from wolf_runtime import executable_profile
         self.wolf_exe_profile=executable_profile(self.game)
         self.worker['native_executable_profile']=dict(self.wolf_exe_profile)
-        self.worker['native_presentation_state']='legacy_bridge_pending_validation' if self.wolf_exe_profile.get('family')=='wolf_2x' else 'not_validated'
+        self.worker['native_presentation_state']='legacy_lab_verified_runtime_not_enabled' if self.wolf_exe_profile.get('family')=='wolf_2x' else 'not_validated'
+        if self.wolf_exe_profile.get('family')=='wolf_2x':
+            self.worker.update(native_legacy_lab_profile='2.2961.2022.808/x86',
+                               native_legacy_lab_modes=['map_picture','local_picture','local_dialogue'],
+                               native_legacy_live_bridge_enabled=False)
         self.evtext_observer_stats={}
         self.wolf_probe_cursor={}
 
@@ -535,9 +549,12 @@ class WolfExportAdapter(Adapter):
             verified=self.worker.get('verified_mixed_page_queue')
             order,self.evtext_by_file=evtext_queue(self.pending,self.slots,self.docs,self.wolf_start_priority,self.evtext_focus_target,getattr(self,'wolf_interaction_keys',()),self.wolf_page_primary if verified else None)
             self.wolf_live_by_file=dict(self.evtext_by_file)
-            if verified:
+            legacy_maps=legacy_map_targets(self.wolf_exe_profile,self.copy,self.docs)
+            self.worker['legacy_live_map_queue']=bool(legacy_maps)
+            self.worker['legacy_live_map_targets']=len(legacy_maps)
+            if verified or legacy_maps:
                 waiting=set(self.pending)
-                map_targets={p for p in self.docs if p.suffix.casefold()=='.mps' and p.parent==self.copy/'Data'/'MapData'}
+                map_targets={p for p in self.docs if p.suffix.casefold()=='.mps' and p.parent==self.copy/'Data'/'MapData'} if verified else legacy_maps
                 self.wolf_live_by_file.update({p:[] for p in map_targets})
                 for key,targets in self.slots.items():
                     if key in waiting:
@@ -568,7 +585,7 @@ class WolfExportAdapter(Adapter):
     def start_evtext_observer(self):
         if os.name!='nt' or not self.wolf_live_by_file or self.evtext_focus_source=='manual' or self.evtext_observer is not None:return
         if not getattr(self.s,'session',{}).get('pid',0) or self.procgame==self.game:return
-        targets=tuple(self.wolf_live_by_file);verified=bool(self.worker.get('verified_mixed_page_queue'))
+        targets=tuple(self.wolf_live_by_file);verified=bool(self.worker.get('verified_mixed_page_queue') or self.worker.get('legacy_live_map_queue'))
         profile=getattr(self,'wolf_exe_profile',{})
         def watch():
             from wolf_runtime import scene_observation
@@ -616,7 +633,7 @@ class WolfExportAdapter(Adapter):
         except queue.Empty:return
         self.worker['evtext_observer_state']=method
         if name is None or self.evtext_focus_source=='manual':return
-        target=observed_target(self.wolf_live_by_file,name)
+        target=observed_target(self.wolf_live_by_file,name,self.copy if method=='open_file' else None)
         if target is None:return
         # A weak filename must not displace a confirmed handle/path. It may
         # seed the queue only when no stronger observation has been accepted.
@@ -637,7 +654,7 @@ class WolfExportAdapter(Adapter):
             self.pending.clear();self.pending.extend(order)
             self.worker.update(active_resource_kind='map' if target.suffix.casefold()=='.mps' else 'script',
                                active_observation=method,active_resource_pending=sum(not self.bank.known.get(k) and k not in self.bank.rejected for k in priority))
-            if target in self.evtext_by_file and method!='resident_basename':
+            if target in self.evtext_by_file and method!='resident_basename' and evtext_target(self.docs,target.name)==target:
                 try:
                     from adaptadores import atom
                     path=self.side/'wolf-evtext-active-v1.json'
@@ -648,7 +665,15 @@ class WolfExportAdapter(Adapter):
             self.evtext_report(force=True)
 
     def evtext_report(self,force=False):
-        if not self.evtext_by_file:return
+        if not self.evtext_by_file:
+            target=self.wolf_active_target
+            if target in self.wolf_live_by_file and self.bank:
+                now=time.monotonic()
+                if force or now>=self.evtext_report_next:
+                    self.evtext_report_next=now+2
+                    self.worker.update(active_resource_pending=sum(k not in self.bank.rejected and not self.bank.known.get(k) for k in self.wolf_live_by_file[target]),
+                                       active_resource_applied=self.ready.get(target,(0,0))[0])
+            return
         now=time.monotonic()
         if not force and now<self.evtext_report_next:return
         self.evtext_report_next=now+2

@@ -58,3 +58,26 @@ confirmed after Return. The following dialogue test therefore uses two
 explicit sequential native read/show pairs and tests WOLF's neutral decision
 keys with a foreground-window check. It separately reports whether the old
 message persists and whether the target reaches process memory.
+
+Run 158 passed all three actual native-window presentation trials: map
+text picture, common-event local-variable text picture, and a normal
+common-event message after native decision input (Z). Both phrases were
+confirmed from the rendered window in the same process, not just memory.
+
+## V34 pilot packaging scope
+
+The Windows packaging job is gated on passing the visual lab for this pilot,
+then runs the existing WOLF regressions and the authentic integrated build.
+The runtime observer now includes structurally parsed legacy x86 map
+resources even without a title-specific mixed-page contract, recognizes
+strict CP932/UTF-8/UTF-16 paths, and distinguishes same-basename files when
+a handle provides an exact private path. The writer prioritizes only these
+already indexed candidates; loaded static databases remain deferred and
+original assets remain untouched. Map and resource observations are not
+counted as native replacements.
+
+This test build contains the production observer/classification corrections;
+the experimental late-binding reader is **not enabled** in arbitrary games.
+The official 2.2961 x86 proof is not an end-to-end verification of 2.291,
+custom choice renderers, dynamic database strings, or every menu/notification.
+An installer or game-specific compatibility failure must remain explicit.
