@@ -352,6 +352,30 @@ def verified_indirect_display(profile,op,args,fields,route):
         return 'dialogue'
     return None
 
+class EvtextLoaderProbe:
+    """Evidence only: same event reads a Data/Evtext route, tests a slash
+    control and presents a local string. Never collect payload text."""
+    def __init__(self):
+        self.events=set();self.event=-1;self.reset()
+    def reset(self):
+        self.path_read=False;self.control=False;self.display=False
+    def observe(self,op,args,fields,route,codec):
+        if route or op not in (101,112,122):return
+        # Decode only the few fields participating in the reader contract.
+        try:values=[v.decode(codec) for _,_,v in fields]
+        except UnicodeError:return
+        if op==122 and len(args)==2 and args[1]==1280 and len(values)==1:
+            value=values[0]
+            if re.match(r'(?i)^Data[/\\]Evtext[/\\]',value) and re.search(r'\\cself\[\d{1,3}\]',value):
+                self.path_read=True
+        elif op==112 and self.path_read and any(v.startswith('/') and len(v)<=80 for v in values):
+            self.control=True
+        elif op==101 and self.control and len(values)==1 and re.search(r'\\cself\[\d{1,3}\]',values[0]):
+            self.display=True
+    def finish(self):
+        if self.path_read and self.control and self.display:self.events.add(self.event)
+        self.reset()
+
 def commands(r,counts,encoding,extra=False,review=None):
     pending=None;scene_pending=None
     menu_rows=[] if isinstance(review,Slots) and getattr(review,'common_event',False) else None
@@ -377,6 +401,8 @@ def commands(r,counts,encoding,extra=False,review=None):
         if extra:r.take(extra_n)
         if menu_rows is not None:menu_rows.append((op,tuple(args),indent,fields,route,extra_n))
         counts['commands']+=1
+        if isinstance(review,EvtextLoaderProbe):
+            review.observe(op,args,fields,route,encoding);continue
         # Metadata only: 251 is CSV I/O, not proof of import direction or execution.
         # Record literal references to existing data paths; never synthesize commands.
         if isinstance(review,Slots) and op==251 and len(args)==5 and len(fields)==4:
@@ -612,7 +638,9 @@ def common_events(data,review=None):
         r.take(11)
         metadata_string(r,review,'common_event_name')
         if isinstance(review,Slots):review.event=event;review.common_event=True
+        if isinstance(review,EvtextLoaderProbe):review.event=event
         commands(r,counts,encoding,data[10] in (147,204),review)
+        if isinstance(review,EvtextLoaderProbe):review.finish()
         r.expect(b'\x01\0\0\0\0')
         metadata_string(r,review,'common_event_metadata');r.expect(b'\x8f')
         metadata_strings(r,review,'common_event_metadata');r.take(r.count(4096))
@@ -826,8 +854,15 @@ def interaction_database_role(table,field):
     if t in ('道具','アイテム','技能','武器','防具','ステート','items','item','skills','weapons','armor','armour','equipment','states'):
         if f in ('名前','name','item name','skill name','weapon name','armor name','armour name','equipment name','state name','display name'):
             return 'choice','shop_labels'
-        if f in ('説明','説明文','description','help text','使用時文章','発動時文章','付与時文章','解除時文章','use message','activation message','apply message','remove message'):
+        if f in ('説明','説明文','説明(1行)','解説(2行)','description','help text','使用時文章','発動時文章','付与時文章','解除時文章','use message','activation message','apply message','remove message'):
             return 'dialogue','shop_help'
+    # Explicit typed presentation fields used by older WOLF databases.
+    # Do not accept generic item indices, numeric values, resource paths or NPC names.
+    if t in ('コンフィグ','configuration','config','settings'):
+        if re.fullmatch(r'項目(?:[0-9]|10)',f) or re.fullmatch(r'option (?:[0-9]|10)',f):return 'choice','menu_labels'
+        if f in ('説明','説明文','description','help text'):return 'dialogue','menu_help'
+    if t in ('npc','npcs') and f in ('盗み失敗時台詞','失敗時台詞','failure dialogue','failure message'):return 'dialogue','conversation'
+    if t in ('採取','gathering','harvesting') and f in ('失敗台詞した時の台詞','失敗時台詞','failure dialogue','failure message'):return 'dialogue','conversation'
     if t in ('敵','enemies','enemy'):
         if f in ('登場時台詞','敵が敗北した時の台詞','敵が勝利した時の台詞','攻撃を受けた時の台詞1','攻撃を受けた時の台詞2','弱点つかれた時の台詞','appearance message','defeat message','victory message','hit message','weakness message'):
             return 'dialogue','battle'

@@ -2031,6 +2031,86 @@ def v31_interaction_tests(d):
     assert requested_queue_pass(side,lambda:-32768)
     print('WOLF_V31_NPC_SHOP_BATTLE_QUIZ_STRUCTURAL_AND_AUTOMATIC_PREPARATION_OK',flush=True)
 
+def v32_verified_catalog_and_diagnostics_tests(d):
+    import hashlib,threading,types
+    from wolf_catalog import catalog_kind,verified_evtext_contract
+    from wolf_export_runtime import WolfExportAdapter,evtext_queue
+    from wolf_launch import automatic_queue_pass
+    from wolf_diagnostics import write_fallos
+    root=Path(d).resolve()/'v32-neutral'
+    data=root/'Data';basic=data/'BasicData';basic.mkdir(parents=True)
+    game=root/'Game.exe';game.write_bytes(b'neutral fixture, never executed')
+    h=hashlib.sha256(game.read_bytes()).hexdigest()
+    def common_with(rows):
+        e=b'\x8e'+u(0)+bytes(11)+st(b'Neutral reader')+u(len(rows))+b''.join(rows)+b'\x01'+u(0)+st(b'')+b'\x8f'+u(0)*5+b'\x90'+u(0)+st(b'')*100+b'\x91'+st(b'')+b'\x91'
+        return b'\0W\0\0OL\0FC\0\x8f'+u(1)+e+b'\x8f'
+    route=cmd(122,[br'Data/Evtext/\cself[5]'],[3000001,1280])
+    control=cmd(112,[b'/',b'',b'',b''],[17,1600005])
+    display=cmd(101,[br'\cself[9]'])
+    native=basic/'CommonEvent.dat'
+    native.write_bytes(common_with([route,control]))
+    assert not verified_evtext_contract(root,'BasicData')
+    native.write_bytes(common_with([route,control,display]))
+    assert verified_evtext_contract(root,'BasicData')
+    from wolf_text import interaction_database_role
+    assert interaction_database_role('道具','説明(1行)')==('dialogue','shop_help')
+    assert interaction_database_role('道具','解説(2行)')==('dialogue','shop_help')
+    assert interaction_database_role('コンフィグ','項目10')==('choice','menu_labels')
+    assert interaction_database_role('コンフィグ','数値10') is None
+    assert interaction_database_role('NPC','盗み失敗時台詞')==('dialogue','conversation')
+    assert interaction_database_role('NPC','名前') is None
+    assert catalog_kind(Path('Evtext/scene_a.txt')) is None
+    assert catalog_kind(Path('Evtext/scene_a.txt'),verified_reader=True)=='verified_evtext'
+    assert catalog_kind(Path('Other/scene_a.txt'),verified_reader=True) is None
+    assert catalog_kind(Path('Evtext/sub/scene_a.txt'),verified_reader=True) is None
+    raw=b'/wait\r\nJordan:\r\nPlease open the window.\r\n\r\n\x81\r\n\r\nRead the book.\r\n* internal marker\r\n'
+    doc=ExternalCatalog(raw,'verified_evtext')
+    assert doc.bad_lines==[5] and len(doc.slots)==2
+    dst,n,c=doc.build(lambda role,text:{'Please open the window.':'Abre la ventana.','Read the book.':'Lee el libro.'}.get(text,text))
+    assert n==2 and c==0 and len(doc.applied_offsets)==2
+    assert b'\x81\r\n' in dst and b'Jordan:\r\n' in dst and b'* internal marker\r\n' in dst and b'/wait\r\n' in dst
+    assert doc.same_structure(doc.reopen(dst)) and b'Abre la ventana.' in dst
+    try:ExternalCatalog(b'Plain documentation with no control.','verified_evtext');raise AssertionError('non-script recognized')
+    except ValueError:pass
+    try:ExternalCatalog(b'/wait\n\x81\n\x81\n\x81\n','verified_evtext');raise AssertionError('ambiguous damaged file recognized')
+    except ValueError:pass
+    # Imported and loose use the same safe reader. Source stays byte-identical.
+    pack=data/'Evtext.wolf';pack.write_bytes(b'neutral archive identity')
+    side=root/'IA Traductora'/'.local'/'WOLF';side.mkdir(parents=True)
+    private=side/'juego';(private/'Data').mkdir(parents=True);(private/'Data'/pack.name).write_bytes(pack.read_bytes())
+    with zipfile.ZipFile(side/'wolf-aux-Evtext.zip','w') as z:
+        z.writestr('Evtext/scene_a.txt',raw)
+        z.writestr('Evtext/notes.txt',b'Ordinary documentation.')
+    (side/'wolf-aux-receipt-v1.json').write_text(json.dumps({'Evtext':{'identity':{'archive':sha(pack)},'status':{'state':'catalog_unverified','files':2}}}))
+    w={};source=install_catalogs(root,private,side,w,verified_reader=True)
+    assert source and w['catalog_imports']['Evtext']['slots']==2 and w['catalog_imports']['Evtext']['encoding_lines_isolated']==1
+    assert (source/'Data/Evtext/scene_a.txt').read_bytes()==raw and pack.read_bytes()==b'neutral archive identity'
+    # Use a real adapter and bank against the private imported catalog,
+    # without launching any executable or obtaining an external model.
+    (private/'Data'/'BasicData').mkdir();shutil.copyfile(native,private/'Data'/'BasicData'/'CommonEvent.dat')
+    session=types.SimpleNamespace(slug='WOLF',worker=w,live={},opus=collections.defaultdict(int),common={'revision':'neutral'},done=threading.Event())
+    session.persist=lambda *args:None
+    ad=WolfExportAdapter(session,game,side,h,side/'exchange')
+    ad.wolf_catalog_source=source
+    ad.bank=WolfBank(root,side,h,ad.s.opus,h)
+    ad.bank.known['dialogue','Please open the window.']='Abre la ventana.'
+    ad.index()
+    target=private/'Data/Evtext/scene_a.txt'
+    assert w['verified_evtext_reader'] and w['verified_evtext_files']==1 and w['verified_evtext_slots']==2,w
+    assert target in ad.docs and w['evtext_encoding_lines_isolated']==1
+    assert not automatic_queue_pass(side,dict(w,pending=30000,interaction_pending_keys=50))
+    report=root/'IA Traductora'/'Fallos'/'WOLF'/h[:12]
+    assert (report/'Resumen.txt').is_file() and (report/'Campos.jsonl').is_file() and (report/'Recursos.json').is_file(),w.get('local_diagnostics_error')
+    result=json.loads((report/'Recursos.json').read_text('utf8'))
+    row=next(x for x in result['resources'] if x['path']=='Data/Evtext/scene_a.txt')
+    assert row['reason_counts']['encoding_invalid_line_preserved']==1 and row['reason_counts']['translation_pending']>=1
+    assert any(x['path']=='Data/Evtext/notes.txt' and x.get('parse_error')=='CATALOGO_EVENTO' for x in result['resources'])
+    fields=(report/'Campos.jsonl').read_text('utf8')
+    assert 'Please open the window.' not in fields and 'Read the book.' not in fields
+    assert '"line":5' in fields and 'encoding_invalid_line_preserved' in fields
+    ad.bank.close()
+    print('WOLF_V32_VERIFIED_READER_PARTIAL_ENCODING_ARCHIVE_AND_LOCAL_DIAGNOSTICS_OK',flush=True)
+
 def run():
     with tempfile.TemporaryDirectory() as d:
         # Match lectura.py: its executable directory is already resolved.
@@ -2055,6 +2135,7 @@ def run():
         v30_queue_preparation_tests(d)
         v30_rejection_tests(d)
         v31_interaction_tests(d)
+        v32_verified_catalog_and_diagnostics_tests(d)
         v30_windows_local_opus(d)
         stats=collections.defaultdict(int);bank=WolfBank(d,d,'neutral',stats)
         assert bank.lookup('choice','Start')=='Jugar'

@@ -281,7 +281,7 @@ def evtext_queue(pending, slot_targets, docs, native_priority=(), focus=None, in
     """
     from wolf_catalog import ExternalCatalog
     waiting=set(pending)
-    targets={p for p,d in docs.items() if isinstance(d,ExternalCatalog) and d.kind in ('evtext','legacy_evtext')}
+    targets={p for p,d in docs.items() if isinstance(d,ExternalCatalog) and d.kind in ('evtext','legacy_evtext','verified_evtext')}
     by_file={p:[] for p in targets}
     for key,paths in slot_targets.items():
         if key in waiting:
@@ -295,11 +295,25 @@ def evtext_queue(pending, slot_targets, docs, native_priority=(), focus=None, in
     ranked=sorted((p for p in targets if by_file[p]),key=lambda p:(
         0 if p==focus else 1 if getattr(docs[p],'opening_priority',()) else 2,
         len(by_file[p])/max(1,len(docs[p].slots)),p.as_posix().casefold()))
-    legacy=any(docs[p].kind=='legacy_evtext' for p in targets)
+    legacy=any(docs[p].kind in ('legacy_evtext','verified_evtext') for p in targets)
     heads=[] if focus in targets else [k for k in native_priority if k in waiting and k not in evkeys][:24]
     if legacy and focus not in targets:
         heads.extend(k for k in list(pending)[:256] if k[0]=='choice' and k not in evkeys)
     interactive=[k for k in interaction_priority if k in waiting] if focus not in targets else []
+    if focus not in targets and any(docs[p].kind=='verified_evtext' for p in targets):
+        native=[k for k in pending if k not in evkeys]
+        native_priority=[k for k in native_priority if k in waiting and k not in evkeys]
+        # Reserve native menu/interaction work before catalogs, and then
+        # interleave native blocks with complete external files.
+        native_head=list(dict.fromkeys((*interactive,*native_priority[:128],*(k for k in native[:256] if k[0]=='choice'))))
+        native_head_set=set(native_head)
+        remaining=iter(k for k in native if k not in native_head_set)
+        from itertools import islice
+        ordered=list(native_head)
+        for p in ranked:
+            ordered.extend(by_file[p]);ordered.extend(islice(remaining,64))
+        ordered.extend(remaining);ordered.extend(pending)
+        return list(dict.fromkeys(ordered)),by_file
     ordered=list(dict.fromkeys((*interactive,*heads,*(k for p in ranked for k in by_file[p]),*pending)))
     return ordered,by_file
 
@@ -311,7 +325,7 @@ def evtext_focus(side,docs):
         if not ordinary(path) or not path.is_file() or path.stat().st_size>256:return None
         name=path.read_text('utf-8-sig').strip()
         if not re.fullmatch(r'[A-Za-z0-9_-]{1,80}\.txt',name,re.I):return None
-        matches=[p for p,d in docs.items() if isinstance(d,ExternalCatalog) and d.kind in ('evtext','legacy_evtext') and p.name.casefold()==name.casefold()]
+        matches=[p for p,d in docs.items() if isinstance(d,ExternalCatalog) and d.kind in ('evtext','legacy_evtext','verified_evtext') and p.name.casefold()==name.casefold()]
         return matches[0] if len(matches)==1 else None
     except (OSError,UnicodeError):return None
 
@@ -328,7 +342,7 @@ EVTEXT_REPRO_FOCUS={
 def evtext_target(docs,name):
     from wolf_catalog import ExternalCatalog
     if not isinstance(name,str) or not 1<=len(name)<=180 or '/' in name or '\\' in name or Path(name).suffix.casefold()!='.txt':return None
-    matches=[p for p,d in docs.items() if isinstance(d,ExternalCatalog) and d.kind in ('evtext','legacy_evtext') and p.name.casefold()==name.casefold()]
+    matches=[p for p,d in docs.items() if isinstance(d,ExternalCatalog) and d.kind in ('evtext','legacy_evtext','verified_evtext') and p.name.casefold()==name.casefold()]
     return matches[0] if len(matches)==1 else None
 
 def evtext_read_hint(side,docs,sha,identity):
@@ -386,13 +400,24 @@ class WolfExportAdapter(Adapter):
         self.evtext_observation_count=0
 
     def prepare(self):
-        super().prepare()
+        try:super().prepare()
+        except (OSError,ValueError,RuntimeError):
+            # A failed preparation must still leave a metadata-only inventory.
+            self._failure_report()
+            raise
+        if self.worker.get('state') in ('error','unsupported'):self._failure_report()
         folder=getattr(self,"wolf_basic_folder","BasicData")
         if folder!="BasicData":
             self.open_export=ExportPrefetch(self.home,self.worker,folder)
         if self.worker.get("state") not in ("error","unsupported") and self.procgame!=self.game:
             from wolf_native_startup import NativeStartup
             self.native_startup=NativeStartup(self,self.open_export.folder)
+
+    def _failure_report(self):
+        try:
+            from wolf_diagnostics import write_fallos
+            write_fallos(self)
+        except (OSError,ValueError,TypeError,KeyError,AttributeError):pass
 
     def prepare_fast(self,deadline):
         from wolf_fast_start import restore_ready
@@ -480,7 +505,7 @@ class WolfExportAdapter(Adapter):
                 self.pending.clear();self.pending.extend(order)
                 # Use the existing bounded CPU batch path for large verified
                 # TXT queues. No extra threads, relaxed checks or new slots.
-                if (self.wolf_running or getattr(self,'wolf_offline',False)) and len(self.pending)>=256:
+                if (self.wolf_running or getattr(self,'wolf_offline',False) or self.worker.get('verified_evtext_reader')) and len(self.pending)>=256:
                     self.bank.bulk_profile=True
                     self.worker['evtext_batch_size']=16
                 # Only the WOLF Evtext startup changes. Warm installs and

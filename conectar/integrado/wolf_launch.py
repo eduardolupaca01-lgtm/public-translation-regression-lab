@@ -37,6 +37,7 @@ def automatic_queue_pass(side,worker):
     # scripts before play because it can retain loaded pages/aliases.
     # Ordinary nonlegacy titles keep their original startup policy unless
     # newly discovered typed interaction keys still need preparation.
+    if worker.get('verified_evtext_reader'):return False
     if worker.get('legacy_evtext_state')!='validated_reader' and not worker.get('interaction_pending_keys',0):return False
     if not (worker.get('pending',0) or worker.get('interaction_scan_revision')!=31 or worker.get('interaction_pending_keys',0)):return False
     from wolf_memory import ordinary

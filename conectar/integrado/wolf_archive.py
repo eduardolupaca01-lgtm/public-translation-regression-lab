@@ -638,7 +638,7 @@ def prepare_map_alias_update(copy,side,canonical,raw):
         return changed
     return apply
 
-def install_catalogs(home,copy,side,worker):
+def install_catalogs(home,copy,side,worker,verified_reader=False):
     """Materialize complete auxiliary archives as loose, verified local files."""
     from wolf_catalog import catalog_kind,ExternalCatalog
     root=side/'wolf-catalog-source-v1';receipt=side/'wolf-aux-receipt-v1.json'
@@ -661,11 +661,16 @@ def install_catalogs(home,copy,side,worker):
                         raise ValueError('CATALOGO_RUTA')
                     seen.add(i.filename.casefold());total+=i.file_size
                     if total>48<<20:raise ValueError('CATALOGO_LIMITE')
-                    raw=z.read(i);kind=catalog_kind(rel)
+                    raw=z.read(i);kind=catalog_kind(rel,verified_reader=verified_reader)
                     if kind:
-                        try:doc=ExternalCatalog(raw,kind);selected+=len(doc.slots)
+                        try:
+                            doc=ExternalCatalog(raw,kind);selected+=len(doc.slots)
+                            report['encoding_lines_isolated']=report.get('encoding_lines_isolated',0)+len(getattr(doc,'bad_lines',()))
+                            report['recognized_files']=report.get('recognized_files',0)+1
                         except (ValueError,UnicodeError):report['unrecognized']=report.get('unrecognized',0)+1
+                    else:report['not_selected']=report.get('not_selected',0)+1
                     entries.append((rel,raw))
+                if not selected:raise ValueError('CATALOGO_SIN_CAMPOS_VERIFICADOS')
                 # Stage all languages, not just ENG. Original archive remains
                 # in the original game and is removed from private copy only
                 # after every exact file is present at its expected path.

@@ -234,7 +234,9 @@ class Adapter:
                     if pair and self.wolf_basic_folder in ('BasicData',*pair):
                         try:remember_native_folder(self.home,self.copy,self.side,self.sha,self.wolf_basic_folder,self.wolf_locale_sources)
                         except (ValueError,OSError):self.worker['native_locale_receipt']='unavailable'
-                    self.wolf_catalog_source=install_catalogs(self.home,self.copy,self.side,self.worker)
+                    from wolf_catalog import verified_evtext_contract
+                    verified_reader=(self.home/'Data'/'Evtext.wolf').is_file() and verified_evtext_contract(self.wolf_source,self.wolf_basic_folder)
+                    self.wolf_catalog_source=install_catalogs(self.home,self.copy,self.side,self.worker,verified_reader=verified_reader)
                     self.worker.update(archive_phase='private_resources',native_status='archive_render_unverified')
                 except (OSError,ValueError,subprocess.TimeoutExpired,RuntimeError) as ex:
                     if isinstance(ex,ValueError) and str(ex).startswith('ALMACEN_'):raise
@@ -404,10 +406,14 @@ class Adapter:
         if self.slug=='WOLF':
             roots=list(dict.fromkeys([self.home,source]+([self.wolf_catalog_source] if self.wolf_catalog_source else [])))
             catalogs={}
-            from wolf_catalog import legacy_evtext_contract,legacy_evtext_directories
+            from wolf_catalog import legacy_evtext_contract,legacy_evtext_directories,verified_evtext_contract
             legacy_reader=legacy_evtext_contract(self.home,basic_folder)
             self.worker['legacy_evtext_state']='validated_reader' if legacy_reader else 'absent'
             self.worker['legacy_evtext_files']=0;self.worker['legacy_evtext_slots']=0
+            # Only a fully parsed reader plus an actual catalog directory
+            # permits the filename-independent script grammar.
+            verified_reader=not legacy_reader and any((root/'Data'/'Evtext').is_dir() for root in roots) and verified_evtext_contract(source,basic_folder)
+            self.worker.update(verified_evtext_reader=bool(verified_reader),verified_evtext_files=0,verified_evtext_slots=0,evtext_encoding_lines_isolated=0)
             for root in roots:
                 data=root/'Data'
                 for name in ('Text','Evtext','AddLanguage'):
@@ -415,7 +421,7 @@ class Adapter:
                     if not directory.is_dir() or not safe(directory):continue
                     if root==self.wolf_catalog_source and self.worker.get('catalog_imports',{}).get(name,{}).get('state')!='loose_verified':continue
                     for p in sorted(directory.rglob('*'))[:3000]:
-                        rel=p.relative_to(data);kind=catalog_kind(rel)
+                        rel=p.relative_to(data);kind=catalog_kind(rel,verified_reader=verified_reader)
                         if kind and p.is_file() and safe(p) and p.resolve().is_relative_to(directory.resolve()):
                             catalogs[rel]=(root,p,kind)
             if legacy_reader:
@@ -444,10 +450,15 @@ class Adapter:
             selected={p.relative_to(root).as_posix() for root,p,_ in paths}
             selected.update(p.relative_to(root).with_suffix('.project').as_posix() for root,p,kind in paths if kind is None and p.suffix.lower()=='.dat' and p.with_suffix('.project').is_file())
             self.worker['metadata_inventory']=metadata_inventory(self.home,selected,probe_unselected=True,audit_maps=True,audit_json=True)
+        if self.slug=='WOLF':
+            self.wolf_diag_sources={self.copy/p.relative_to(root):(root,p) for root,p,_ in paths}
+            self.wolf_diag_errors={};self.wolf_diag_keys={};self.wolf_diag_audits={};self.wolf_diag_writes={}
         for root,path,kind in paths:
             if self.s.done.is_set():return
             try:
-                if not path.is_file() or not safe(path) or not path.resolve().is_relative_to(root):continue
+                if not path.is_file() or not safe(path) or not path.resolve().is_relative_to(root):
+                    if self.slug=='WOLF':self.wolf_diag_errors[self.copy/path.relative_to(root)]='RUTA_O_ARCHIVO_NO_VALIDADO'
+                    continue
                 size=path.stat().st_size
                 if size>32<<20 or total+size>160<<20:raise ValueError('LIMITE')
                 data=path.read_bytes();total+=size
@@ -465,6 +476,10 @@ class Adapter:
                             doc.opening_priority={a for a,_,_,_ in doc.slots[:24]}
                     self.worker['external_catalog_files']=self.worker.get('external_catalog_files',0)+1
                     self.worker['external_catalog_slots']=self.worker.get('external_catalog_slots',0)+len(doc.slots)
+                    if kind=='verified_evtext':
+                        self.worker['verified_evtext_files']+=1
+                        self.worker['verified_evtext_slots']+=len(doc.slots)
+                        self.worker['evtext_encoding_lines_isolated']+=len(doc.bad_lines)
                     if kind=='legacy_evtext':
                         self.worker['legacy_evtext_files']+=1;self.worker['legacy_evtext_slots']+=len(doc.slots)
                     if kind=='event_csv':
@@ -523,12 +538,13 @@ class Adapter:
                 if self.slug=='WOLF' and path.parent in cores and path.name in cores[path.parent]:cores[path.parent][path.name]='parsed'
                 if not doc.slots and not (self.slug=='WOLF' and (getattr(doc.slots,'layout',{}) or getattr(doc.slots,'calls',{}))):
                     if self.slug=='WOLF':
+                        self.wolf_diag_audits[self.copy/path.relative_to(root)]=dict(getattr(doc.slots,'audit_fields',{}))
                         self.wolf_audit_only[self.copy/path.relative_to(root)]=(dict(getattr(doc,'audit',{})),dict(getattr(doc,'references',{})),bool(getattr(doc.slots,'audit_limited',False)),dict(getattr(doc,'field_inventory',{})),bool(getattr(doc,'inventory_limited',False)),dict(getattr(doc,'metadata_fields',{})),dict(getattr(doc,'reference_routes',{})))
                     continue
                 target=self.copy/path.relative_to(root)
                 if not target.resolve().is_relative_to(self.copy) or not safe(target):raise ValueError('DESTINO')
                 self.docs[target]=doc
-                if self.slug=='WOLF' and getattr(doc,'kind',None)=='legacy_evtext':
+                if self.slug=='WOLF' and getattr(doc,'kind',None) in ('legacy_evtext','verified_evtext'):
                     self.bank.names.update(n.casefold() for n in doc.actor_names if not actor_name_is_generic(n))
                 for _,_,role,text in doc.slots:
                     self.worker['messages' if role=='dialogue' else 'choices']+=1
@@ -544,6 +560,7 @@ class Adapter:
                 if self.slug=='WOLF':
                     code=str(exc) if isinstance(exc,ValueError) and re.fullmatch(r'[A-Z_Ñ]{2,40}',str(exc)) else type(exc).__name__
                     reasons=self.worker.setdefault('skip_reasons',{});reasons[code]=reasons.get(code,0)+1
+                    self.wolf_diag_errors[self.copy/path.relative_to(root)]=code
                     if path.parent in cores and path.name in cores[path.parent]:cores[path.parent][path.name]='unsupported'
         if self.slug=='WOLF':
             from wolf_inventory import summarize_map_registry
@@ -640,6 +657,7 @@ class Adapter:
                     # translation; maintain its affected-file index too.
                     if not known or self.slug=='WOLF' and k[0]=='choice':
                         if not self.slots[k] or self.slots[k][-1]!=target:self.slots[k].append(target)
+            if self.slug=='WOLF':self.wolf_diag_keys[target]=slot_keys
             if self.slug=='WOLF' and isinstance(doc,ExternalCatalog):
                 for group in doc.groups():
                     keys=list(dict.fromkeys(k for start,_,_,_ in group for k in slot_keys.get(start,())))
@@ -647,7 +665,7 @@ class Adapter:
                         for k in keys:
                             if not self.bank.prior(*k):completions.setdefault(k,None)
             if not isinstance(doc,Visible):self.dirty.add(target)
-        self.wolf_interaction_keys=list(dict.fromkeys(k for category in ('shop_labels','shop_help','npc','conversation','battle','quiz') for k in interaction_keys.get(category,{})))
+        self.wolf_interaction_keys=list(dict.fromkeys(k for category in ('menu_labels','menu_help','shop_labels','shop_help','npc','conversation','battle','quiz') for k in interaction_keys.get(category,{})))
         self.worker['indexed']=len(self.bank.known)
         if self.slug=='WOLF':
             self.ready={p:v for p,v in self.ready.items() if p in self.docs}
@@ -718,6 +736,7 @@ class Adapter:
                                page_alternate_pending=len(missing-self.wolf_page_primary))
         self.worker['interaction_pending_keys']=sum(k in missing and k not in rejected for k in getattr(self,'wolf_interaction_keys',()))
         self.worker['interaction_rejected_keys']=sum(k in missing and k in rejected for k in getattr(self,'wolf_interaction_keys',()))
+        if not force and self.wolf_running and now>=getattr(self,'wolf_local_report_next',float('inf')):force=True
         if not force:return
         audit=Counter();refs=Counter();inventory=Counter();metadata=Counter();routes=Counter();resources=[]
         for target,doc in self.docs.items():
@@ -726,7 +745,7 @@ class Adapter:
             meta=getattr(doc,'metadata_fields',{});rt=getattr(doc,'reference_routes',{})
             metadata.update(meta);routes.update(rt)
             n,c=self.ready.get(target,(0,0))
-            family=target.parent.name.casefold() if isinstance(doc,ExternalCatalog) and getattr(doc,'kind',None) in ('evtext','legacy_evtext') and target.parent.name.casefold() in ('evtext','evtext2') else 'other'
+            family=target.parent.name.casefold() if isinstance(doc,ExternalCatalog) and getattr(doc,'kind',None) in ('evtext','legacy_evtext','verified_evtext') and target.parent.name.casefold() in ('evtext','evtext2') else 'other'
             resources.append(dict(path_id=hashlib.sha256(target.relative_to(self.copy).as_posix().encode()).hexdigest()[:16],
                                   kind='catalog' if isinstance(doc,ExternalCatalog) else 'map' if target.suffix.lower()=='.mps' else 'database' if getattr(doc,'project',None) is not None else 'common',
                                   catalog_family=family,slots=len(doc.slots),applied=n,choices=c,disk_verified=target in getattr(self,'wolf_disk_verified',set()),unmodified=self.wolf_doc_misses.get(target,{}),
@@ -830,6 +849,13 @@ class Adapter:
         report['npc_scripts']={k:self.worker.get('npc_script_'+k,0) for k in ('fields','pages','pages_applied','pages_pending','disk_verified')}
         try:atom(self.side/'wolf-coverage-v1.json',json.dumps(report,ensure_ascii=True,separators=(',',':')).encode())
         except (OSError,ValueError):self.worker['coverage_report']='unavailable'
+        self.wolf_local_report_next=time.monotonic()+60.0
+        if hasattr(self,'wolf_diag_sources'):
+            try:
+                from wolf_diagnostics import write_fallos
+                write_fallos(self)
+            except (OSError,ValueError,TypeError,KeyError,AttributeError) as exc:
+                self.worker['local_diagnostics_error']=type(exc).__name__
 
     def scan_java(self,limit=256):
         if self.java_scan is None:return
@@ -915,6 +941,7 @@ class Adapter:
                             self.worker['my_live_alias_errors']=self.worker.get('my_live_alias_errors',0)+1
                             raise PermissionError('ALIAS_EN_USO')
                     self.wolf_disk_verified.add(target)
+                    if target in getattr(self,'wolf_diag_writes',{}):self.wolf_diag_writes[target]['recovered']=True
                     self.ready[target]=(count,options)
                     if getattr(self,'wolf_retired_alts',None):
                         # Bounded to alternatives previously retired; a rare
@@ -939,13 +966,20 @@ class Adapter:
             except PermissionError:
                 if self.slug=='WOLF':
                     self.ready.pop(target,None);self.wolf_disk_verified.discard(target)
+                    if hasattr(self,'wolf_diag_writes'):
+                        record=self.wolf_diag_writes.setdefault(target,{'attempts':0})
+                        record.update(attempts=record['attempts']+1,last='ARCHIVO_EN_USO',recovered=False)
                 if getattr(self,'wolf_retired_alts',None):
                     for k in self.wolf_retired_alts.intersection(self.wolf_alt_by_target.get(target,())):
                         self.wolf_retired_alts.discard(k);self.pending.appendleft(k)
                 self.worker['reason']='ARCHIVO_EN_USO'
-            except (OSError,ValueError,IndexError):
+            except (OSError,ValueError,IndexError) as exc:
                 if self.slug=='WOLF':
                     self.ready.pop(target,None);self.wolf_disk_verified.discard(target)
+                    if hasattr(self,'wolf_diag_writes'):
+                        record=self.wolf_diag_writes.setdefault(target,{'attempts':0})
+                        cause=str(exc) if isinstance(exc,ValueError) and re.fullmatch(r'[A-Z_]{2,60}',str(exc)) else type(exc).__name__
+                        record.update(attempts=record['attempts']+1,last=cause,recovered=False)
                     self.worker['resource_write_errors']=self.worker.get('resource_write_errors',0)+1
                 if getattr(self,'wolf_retired_alts',None):
                     for k in self.wolf_retired_alts.intersection(self.wolf_alt_by_target.get(target,())):

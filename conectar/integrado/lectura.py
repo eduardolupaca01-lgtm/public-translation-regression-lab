@@ -42,7 +42,7 @@ class Session:
         self.live=dict(connected=False,resource_replacements=0,resource_choices=0,native_replacements=0,native_choices=0,
                        skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
         self.worker=dict(state='starting',reason='',last_error='',messages=0,choices=0,indexed=0,pending=0)
-        if self.slug=='WOLF':self.worker['build_revision']='V31-WOLF-Interactions'
+        if self.slug=='WOLF':self.worker['build_revision']='V32-WOLF-VerifiedCatalogDiagnostics'
         self.opus=dict(ready=False,state='standby',translated=0,cached=0,rejected=0,dictionary=0,errors=0)
         self.detail=False;self.startup_deadline=self.t0+15.0;self.wolf_persist_lock=threading.Lock()
     def persist(self,force=False):
@@ -73,7 +73,7 @@ class Session:
     def panel(self):
         l,o,w=self.live,self.opus,self.worker
         return '\n'.join(t for t in (
-            'IA Traductora | '+self.worker.get('engine_family',self.slug)+(' V31' if self.slug=='WOLF' else '')+' | F10',
+            'IA Traductora | '+self.worker.get('engine_family',self.slug)+(' V32' if self.slug=='WOLF' else '')+' | F10',
             'OPUS '+o['state']+' · '+w['state'],
             ('Bakin '+w['runtime_version']+' · '+w.get('language_hint','')+'→ES') if w.get('runtime_version') else '',
             ('JVM · '+w.get('runtime_mode','')+' · Catálogo '+str(w.get('catalog_entries',0))) if w.get('engine_family')=='Java/libGDX' else '',
@@ -110,6 +110,8 @@ class Session:
             f"Imagen fija: {w.get('image_text_assets',0)} · Mem. migrada {o.get('legacy_memory_imported',0)}" if self.slug=='WOLF' and (w.get('image_text_assets',0) or o.get('legacy_memory_imported',0)) else '',
             f"RAM: original {w['native_memory_probe'].get('source',0)} · ES {w['native_memory_probe'].get('target',0)}" if self.slug=='WOLF' and 'native_memory_probe' in w else '',
             f"Sin resolver: {w.get('unresolved_keys',0)} · rechazo {w.get('rejected_keys',0)}" if self.slug=='WOLF' else '',
+            f"Evtext verificado: {w.get('verified_evtext_files',0)} · Líneas aisladas {w.get('evtext_encoding_lines_isolated',0)}" if self.slug=='WOLF' and w.get('verified_evtext_reader') else '',
+            f"Fallos local: {w.get('local_diagnostics_fields',0)} campos" if self.slug=='WOLF' and w.get('local_diagnostics') else '',
             f"Campos no clasificados {w.get('unclassified_text_fields',0)}" if self.slug=='WOLF' else '', 
             f"Export v1: {w.get('export_state','absent')} · {w.get('export_files',0)} JSON" if self.slug=='WOLF' and w.get('export_state') not in (None,'absent') else '',
             f"Mem. export {w.get('export_memory_keys',0)}/{w.get('export_keys',0)} · sin coincidencia {w.get('export_source_without_match',0)}" if self.slug=='WOLF' and w.get('export_files') else '', 
