@@ -397,9 +397,12 @@ def observed_target(by_file,name):
 def evtext_accept_observation(last,method,name):
     # An exact open handle is stronger than a resident path. Require two
     # consecutive unique residency samples; an ambiguity resets the streak.
-    if not name or method not in ('open_file','resident_path'):return (None,0),None
+    if not name or method not in ('open_file','resident_path','resident_basename'):return (None,0),None
     count=last[1]+1 if last[0]==name else 1
-    return (name,count),name if method=='open_file' or count>=2 else None
+    # A standalone filename can be a database entry rather than the active
+    # read. Require a longer streak and never elevate it to a handle proof.
+    required=1 if method=='open_file' else 3 if method=='resident_basename' else 2
+    return (name,count),name if count>=required else None
 
 
 class WolfExportAdapter(Adapter):
@@ -419,6 +422,12 @@ class WolfExportAdapter(Adapter):
         self.evtext_observation_count=0
         self.wolf_active_target=None
         self.wolf_live_by_file={}
+        from wolf_runtime import executable_profile
+        self.wolf_exe_profile=executable_profile(self.game)
+        self.worker['native_executable_profile']=dict(self.wolf_exe_profile)
+        self.worker['native_presentation_state']='legacy_bridge_pending_validation' if self.wolf_exe_profile.get('family')=='wolf_2x' else 'not_validated'
+        self.evtext_observer_stats={}
+        self.wolf_probe_cursor={}
 
     def prepare(self):
         try:super().prepare()
@@ -558,25 +567,33 @@ class WolfExportAdapter(Adapter):
 
     def start_evtext_observer(self):
         if os.name!='nt' or not self.wolf_live_by_file or self.evtext_focus_source=='manual' or self.evtext_observer is not None:return
-        pid=getattr(self.s,'session',{}).get('pid',0)
-        if not pid or self.procgame==self.game:return
+        if not getattr(self.s,'session',{}).get('pid',0) or self.procgame==self.game:return
         targets=tuple(self.wolf_live_by_file);verified=bool(self.worker.get('verified_mixed_page_queue'))
+        profile=getattr(self,'wolf_exe_profile',{})
         def watch():
             from wolf_runtime import scene_observation
-            last=(None,0);next_resident=0.0
+            last=(None,0);next_resident=0.0;cursor={};previous_pid=None
             while not self.s.done.is_set():
                 try:
+                    # lectura may replace session.pid after a native restart.
+                    # Don't keep inspecting the terminated launcher forever.
+                    pid=getattr(self.s,'session',{}).get('pid',0)
+                    if pid!=previous_pid:
+                        last=(None,0);cursor.clear();next_resident=0.0
+                        if previous_pid is not None:self.worker['evtext_pid_changes']=self.worker.get('evtext_pid_changes',0)+1
+                        previous_pid=pid
+                    if not pid:
+                        if self.s.done.wait(.65):break
+                        continue
                     now=time.monotonic();resident=not verified or now>=next_resident
                     if resident:next_resident=now+3.0
-                    # Faster exact file-handle polling, bounded read-only
-                    # memory fallback at the original cadence. No process writes.
-                    method,name=scene_observation(pid,self.procgame,targets,resident=resident)
+                    method,name=scene_observation(pid,self.procgame,targets,resident=resident,cursor=cursor,profile=profile)
+                    self.evtext_observer_stats[method]=self.evtext_observer_stats.get(method,0)+1
+                    self.worker['evtext_sample_counts']=dict(self.evtext_observer_stats)
                     if method=='handles_only' and not name:
                         if self.s.done.wait(.65):break
                         continue
                     last,accepted=evtext_accept_observation(last,method,name)
-                    # Never overwrite an accepted observation with an empty
-                    # sample before the translation worker can consume it.
                     if accepted is not None:
                         try:self.evtext_observer_queue.get_nowait()
                         except queue.Empty:pass
@@ -585,7 +602,10 @@ class WolfExportAdapter(Adapter):
                     elif self.evtext_observer_queue.empty():
                         try:self.evtext_observer_queue.put_nowait((method,None))
                         except queue.Full:pass
-                except (OSError,ValueError,RuntimeError,AttributeError,ImportError):break
+                except (OSError,ValueError,RuntimeError,AttributeError,ImportError) as exc:
+                    self.worker['evtext_observer_error']=type(exc).__name__
+                    if self.s.done.wait(1.0):break
+                    continue
                 if self.s.done.wait(.65 if verified else 3.0):break
         self.evtext_observer=threading.Thread(target=watch,daemon=True,name='wolf-evtext-observe')
         self.evtext_observer.start()
@@ -598,12 +618,17 @@ class WolfExportAdapter(Adapter):
         if name is None or self.evtext_focus_source=='manual':return
         target=observed_target(self.wolf_live_by_file,name)
         if target is None:return
+        # A weak filename must not displace a confirmed handle/path. It may
+        # seed the queue only when no stronger observation has been accepted.
+        if method=='resident_basename' and self.evtext_focus_source in ('open_file','resident_path'):return
         # Persist only the verified filename and resource identity. Never
         # export process memory or infer that a resident path was rendered.
         if self.evtext_focus_source=='verified_profile' and method!='open_file' and target!=self.evtext_focus_target:
             if any(not self.bank.known.get(k) and k not in self.bank.rejected for k in self.evtext_by_file.get(self.evtext_focus_target,())):return
         self.evtext_observation_count+=1
-        if target!=self.wolf_active_target or self.evtext_focus_source not in ('open_file','resident_path'):
+        if (target!=self.wolf_active_target or self.evtext_focus_source not in ('open_file','resident_path','resident_basename') or
+                self.evtext_focus_source=='resident_basename' and method in ('open_file','resident_path') or
+                self.evtext_focus_source=='resident_path' and method=='open_file'):
             self.wolf_active_target=target;self.evtext_focus_source=method
             if target in self.evtext_by_file:self.evtext_focus_target=target
             priority=self.wolf_live_by_file[target]
@@ -612,7 +637,7 @@ class WolfExportAdapter(Adapter):
             self.pending.clear();self.pending.extend(order)
             self.worker.update(active_resource_kind='map' if target.suffix.casefold()=='.mps' else 'script',
                                active_observation=method,active_resource_pending=sum(not self.bank.known.get(k) and k not in self.bank.rejected for k in priority))
-            if target in self.evtext_by_file:
+            if target in self.evtext_by_file and method!='resident_basename':
                 try:
                     from adaptadores import atom
                     path=self.side/'wolf-evtext-active-v1.json'
@@ -647,7 +672,8 @@ class WolfExportAdapter(Adapter):
                                active_resource_applied=self.ready.get(active,(0,0))[0])
     def coverage(self, force=False):
         # Only counts, never original scripts, paths or translated dialogue.
-        if self.bank:
+        if self.bank and (force or time.monotonic()>=getattr(self,'wolf_native_summary_next',0)):
+            self.wolf_native_summary_next=time.monotonic()+2
             native=[d for d in self.docs.values() if hasattr(d,'bare_e_fields')]
             self.worker.update(wolf_control_revision='bare-e-v1',
                 bare_e_visible_fields=sum(d.bare_e_fields for d in native),

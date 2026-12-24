@@ -2209,6 +2209,80 @@ def v33_verified_mixed_scene_pipeline_tests(d):
     assert w['catalog_imports']['Evtext']['preserved_localized_files']==1 and pack.read_bytes()==b'neutral pack identity'
     print('WOLF_V33_MIXED_PRIMARY_ACTIVE_WRITE_PRESERVATION_AND_LOCAL_SESSION_OK',flush=True)
 
+def v34_legacy_native_read_path_tests(d):
+    import ctypes
+    from wolf_runtime import (executable_profile,address_limit,scan_committed,
+                              bare_scene_names,patterns,match_chunk)
+    from wolf_export_runtime import evtext_accept_observation
+    from wolf_legacy_native_lab import append_neutral_reader,native_read_command
+    path=Path(d)/'neutral-pe32.exe'
+    # Authored PE headers only; not an executable program.
+    data=bytearray(2048);data[:2]=b'MZ';struct.pack_into('<I',data,60,128)
+    data[128:132]=b'PE\0\0';struct.pack_into('<HHIIIHH',data,132,0x14c,1,0,0,0,224,0)
+    struct.pack_into('<H',data,152,0x10b)
+    at=152+224;data[at:at+8]=b'.rsrc\0\0\0';struct.pack_into('<II',data,at+16,512,1024)
+    struct.pack_into('<13I',data,1050,0xfeef04bd,0x10000,(2<<16)|291,(2022<<16)|402,*([0]*9))
+    path.write_bytes(data);profile=executable_profile(path)
+    assert profile['file_version']=='2.291.2022.402' and profile['family']=='wolf_2x' and profile['architecture']=='x86'
+    assert address_limit(profile)==0x100000000 and profile['presentation']=='not_validated'
+    path.write_bytes(b'bad');assert executable_profile(path)['state']=='unavailable'
+    # Bounded rotation: a second pass must visit the next committed region,
+    # not keep reading the same low-address bytes.
+    class MBI(ctypes.Structure):
+        _fields_=[('BaseAddress',ctypes.c_void_p),('RegionSize',ctypes.c_size_t),
+                  ('State',ctypes.c_uint32),('Type',ctypes.c_uint32),('Protect',ctypes.c_uint32)]
+    class FakeKernel:
+        def VirtualQueryEx(self,h,addr,m,n):
+            if addr>=24:return 0
+            z=m._obj;z.BaseAddress=addr//8*8;z.RegionSize=8
+            z.State=0x1000;z.Type=0x20000;z.Protect=4;return n
+        def ReadProcessMemory(self,h,addr,buf,n,got):
+            ctypes.memmove(buf,bytes([65+addr//8])*n,n);got._obj.value=n;return 1
+    k=FakeKernel();seen=[]
+    for pos,expected in ((0,8),(8,16),(16,0)):
+        used,next_at=scan_committed(k,1,MBI(),ctypes.create_string_buffer(8),ctypes.c_size_t(),
+            lambda b:seen.append(b) or False,pos,24,8,1)
+        assert used==8 and next_at==expected
+    assert seen==[b'A'*8,b'B'*8,b'C'*8]
+    assert bare_scene_names(b'\0scene_42.txt\0',{'scene_42.txt'})=={'scene_42.txt'}
+    assert bare_scene_names('scene_42.txt\0'.encode('utf-16-le'),{'scene_42.txt'})=={'scene_42.txt'}
+    assert not bare_scene_names(b'Other/scene_42.txt\0 scene_42.txt.bak\0',{'scene_42.txt'})
+    last=(None,0)
+    for i in range(3):
+        last,hit=evtext_accept_observation(last,'resident_basename','scene_42.txt')
+        assert bool(hit)==(i==2)
+    sig=patterns([('Inventory','Inventario')]);src=set();dst=set()
+    match_chunk(b'InventoryPlus\0Inventario\0',sig,src,dst);assert not src and dst=={0}
+    # General legacy closed local flow: only a verified visible value is
+    # selected, not the control variable name or an unknown comparison.
+    def resource(rows):
+        body=b'\x8e'+u(0)+bytes(11)+st(b'Neutral')+u(len(rows))+b''.join(rows)+b'\x01'+u(0)+st(b'')+b'\x8f'+u(0)*5+b'\x90'+u(0)+st(b'')*100+b'\x91'+st(b'')+b'\x91'
+        return b'\0W\0\0OL\0FC\0\x8f'+u(1)+body+b'\x8f'
+    rows=[cmd(122,[b'Please open the library.'],[1600005,0]),cmd(101,[br'\cself[5]']),cmd(0,[])]
+    doc=Resource(resource(rows))
+    assert any(x[3]=='Please open the library.' for x in doc.slots)
+    out,n,c=doc.build(lambda role,t:'Abre la biblioteca.' if t=='Please open the library.' else t)
+    assert n==1 and doc.same_structure(doc.reopen(out)) and br'\cself[5]' in out
+    bad=Resource(resource(rows[:1]+[cmd(112,[b'Please open the library.',b'',b'',b''],[17,1600005])]+rows[1:]))
+    assert not any(x[3]=='Please open the library.' for x in bad.slots)
+    raw=bytes(10)+b'WOLFM\0'+u(0)+u(100)+bytes([101])+st(b'Neutral')+u(0)+u(3)+u(3)+u(0)+u(0xffffffff)+b'f'
+    relative='Data/IaWolfLegacyLab/'+'a'*32+'.txt'
+    changed=append_neutral_reader(raw,relative,3)
+    assert Resource(changed).counts['map_events']==1 and Resource(changed).counts['commands']==3
+    assert relative.encode() in changed and br'\s[0]' in changed
+    try:native_read_command('../outside.txt');raise AssertionError('path allowed')
+    except ValueError:pass
+    from wolf_legacy_runtime_plan import plan_plain_message,payload
+    plan=plan_plain_message('Please read the notice.',5,'b'*32)
+    assert plan['initial']==b'Please read the notice.' and len(plan['commands'])==2
+    original_commands=plan['commands']
+    assert payload(plan,'Lee el aviso, por favor.')==b'Lee el aviso, por favor.'
+    assert payload(plan,r'\cself[8]') is None and plan['commands']==original_commands
+    try:plan_plain_message('Data/hidden.txt',5,'b'*32);raise AssertionError('path became a message')
+    except ValueError:pass
+    print('WOLF_V34_LEGACY_PE_ROTATING_READ_CLOSED_DISPLAY_AND_NEUTRAL_EVENT_OK',flush=True)
+
+
 def run():
     with tempfile.TemporaryDirectory() as d:
         # Match lectura.py: its executable directory is already resolved.
@@ -2235,6 +2309,7 @@ def run():
         v31_interaction_tests(d)
         v32_verified_catalog_and_diagnostics_tests(d)
         v33_verified_mixed_scene_pipeline_tests(d)
+        v34_legacy_native_read_path_tests(d)
         v30_windows_local_opus(d)
         stats=collections.defaultdict(int);bank=WolfBank(d,d,'neutral',stats)
         assert bank.lookup('choice','Start')=='Jugar'

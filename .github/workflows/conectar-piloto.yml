@@ -45,6 +45,32 @@ jobs:
             echo "WOLF_NEUTRAL_CHECK_$attempt"
             python -B test_wolf417.py
           done
+  wolf-legacy-native-lab:
+    if: github.ref == 'refs/heads/feature/engine-18-wolf-rpg' && contains(github.event.head_commit.message, '[wolf-legacy-lab]')
+    needs: base
+    runs-on: windows-2022
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Validar lector nativo WOLF 2.x en muestra oficial aislada
+        working-directory: conectar/integrado
+        run: |
+          $ErrorActionPreference = "Stop"
+          python -m pip install --disable-pip-version-check lz4==4.4.5 psutil==6.1.1
+          if ($LASTEXITCODE -ne 0) { throw "LEGACY_LAB_DEPENDENCIES" }
+          $archive = Join-Path $env:RUNNER_TEMP "wolf-official-22961.zip"
+          Invoke-WebRequest -Uri "https://www.silversecond.com/WolfRPGEditor/Data/WolfRPGEditor_22961.zip" -OutFile $archive
+          if ((Get-Item $archive).Length -gt 128MB) { throw "LEGACY_LAB_ARCHIVE_LIMIT" }
+          Get-FileHash $archive -Algorithm SHA256
+          python -B wolf_legacy_native_lab.py $archive
+          if ($LASTEXITCODE -ne 0) { throw "LEGACY_NATIVE_READBACK_UNCONFIRMED" }
   windows:
     if: success() && !contains(github.event.head_commit.message, '[solo-regresion]') && !contains(github.event.head_commit.message, '[solo-wolf-neutral]') && github.ref == 'refs/heads/feature/engine-18-wolf-rpg' && !contains(github.event.head_commit.message, '[solo-android]')
     needs: base
@@ -225,7 +251,7 @@ jobs:
           Get-FileHash Servidor.7z
       - uses: actions/upload-artifact@v4
         with:
-          name: Servidor-20-WOLF-Native-v33-ActiveResources-x64
+          name: Servidor-20-WOLF-Native-v34-LegacyReadPath-x64
           path: Servidor.7z
           if-no-files-found: error
           retention-days: 21

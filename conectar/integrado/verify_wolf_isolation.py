@@ -12,13 +12,13 @@ PREFIX = "conectar/integrado/"
 SHARED = {
     "adaptadores.py": "9bea565e118c6f0feca9c8f17fb3c279a6ac8fad",
     "lanzador.go": "ef9b1bb5d48d13577d2eb3b3e187d43b9619c7f8",
-    "lectura.py": "99e1a62731503492bc692e878f5f716a4b35f1e0",
+    "lectura.py": "a88c28b27722584b8820486359c73443869360fc",
     "panel_windows.go": "116ef1becd3f364d9fb10ba764bd964efdc95797",
     "integrar.py": "100b7e7a758d7898775651917d9afc0cff54f8ac",
     "verificar_test.go": "6328e10fedcbff8a36eaa4c7704c35a9e311477a",
 }
 # A limited, explicitly owned set for this release. New modules need review.
-OWNED = {"wolf_diagnostics.py", "wolf_fast_start.py", "wolf_storage.py", "wolf_runtime.py", "wolf_preparation.py", "wolf_memory.py", "wolf_export_runtime.py", "wolf_native_startup.py", "WOLF_3396_NATIVE_CSV_LAB.md", "wolf_translatorpp.py", "wolf_translation_list.py", "wolf_text.py", "wolf_bank.py", "wolf_launch.py", "wolf_inventory.py", "wolf_catalog.py", "wolf_archive.py", "wolf_dx8.py", "test_wolf_dx8.py", "test_wolf417.py", "verify_wolf_isolation.py"}
+OWNED = {"wolf_diagnostics.py", "wolf_legacy_native_lab.py", "wolf_legacy_runtime_plan.py", "WOLF_2X_V34_NATIVE_LAB.md", "wolf_fast_start.py", "wolf_storage.py", "wolf_runtime.py", "wolf_preparation.py", "wolf_memory.py", "wolf_export_runtime.py", "wolf_native_startup.py", "WOLF_3396_NATIVE_CSV_LAB.md", "wolf_translatorpp.py", "wolf_translation_list.py", "wolf_text.py", "wolf_bank.py", "wolf_launch.py", "wolf_inventory.py", "wolf_catalog.py", "wolf_archive.py", "wolf_dx8.py", "test_wolf_dx8.py", "test_wolf417.py", "verify_wolf_isolation.py"}
 WORKFLOW = ".github/workflows/conectar-piloto.yml"
 
 

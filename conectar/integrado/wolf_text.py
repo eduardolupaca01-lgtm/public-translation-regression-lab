@@ -198,6 +198,34 @@ def visible_local_assignments(rows,encoding):
             result.append((a,b,role,source))
     return result
 
+def legacy_closed_display_assignments(rows,encoding):
+    """A small general contract, independent of title-specific hashes.
+    Prove a closed straight-line presentation event. No script, call,
+    comparison, DB operation, jump, variable indirection or file read.
+    Only local string variables 5..9 can be eligible.
+    """
+    if encoding!='cp932' or not 1<=len(rows)<=128:return []
+    for op,args,indent,fields,route,extra in rows:
+        if route or extra or indent:return []
+        if op==0:
+            if args or fields:return []
+        elif op==101:
+            if args or len(fields)!=1:return []
+        elif op==150:
+            if len(args)!=11 or args[0]&255!=32 or len(fields)!=1:return []
+        elif op==122:
+            if args not in tuple((1600000+i,0) for i in range(5,10))+tuple((1600000+i,0,0) for i in range(5,10)) or len(fields)!=1:return []
+        else:return []
+        # Dynamic or unknown control expressions invalidate the proof.
+        for _,_,raw in fields:
+            try:value=raw.decode(encoding)
+            except UnicodeError:return []
+            for token in ESCAPE.findall(value):
+                if re.match(r'\\cself\[',token,re.I) and not re.fullmatch(r'\\cself\[[5-9]\]',token):return []
+                if not re.fullmatch(r'\\(?:cself\[[5-9]\]|[fc]\[[0-9]{1,3}\])',token):return []
+            if op==122 and ESCAPE.search(value):return []
+    return [(a,b,role,src) for a,b,role,src in visible_local_assignments(rows,encoding) if role in ('dialogue','picture')]
+
 # Exact original common resources whose 505 renderer appends the string
 # parameter to its local text and displays it via picture opcode 150.
 # Named call operand 0 is a command identifier, never a translation slot.
@@ -575,7 +603,7 @@ def commands(r,counts,encoding,extra=False,review=None):
         # Generic promotion only when every use is known and no local value
         # participates in a comparison or script/data operation.
         already={a for a,_,_,_ in review[start_idx:]}
-        for a,b,role,source in (visible_local_assignments(menu_rows,encoding) if fingerprint in VISUAL_LOCAL_SHAPES else ()):
+        for a,b,role,source in (visible_local_assignments(menu_rows,encoding) if fingerprint in VISUAL_LOCAL_SHAPES else legacy_closed_display_assignments(menu_rows,encoding)):
             if a in already:continue
             already.add(a);review.append((a,b,role,source));review.events[a]=review.event
             counts[role]+=1;counts['variable_choice' if role=='choice' else 'variable_dialogue']+=1
@@ -1442,7 +1470,7 @@ class Resource:
             require(value==changed.get(p,source),'LITERAL')
             # These are actual complete field values after encoding and
             # geometry, not the bank's fragments or proposed alternatives.
-            if p in changed and role in ('dialogue','picture') and 18<=len(source)<=240 and 18<=len(value)<=240:
+            if p in changed and ((role in ('dialogue','picture') and 18<=len(source)<=240 and 18<=len(value)<=240) or (self.codec=='cp932' and role in ('choice','picture','hud') and 6<=len(source)<=32 and 6<=len(value)<=48 and not ESCAPE.search(source+value) and re.fullmatch(r'[A-Za-zÀ-ÿぁ-ヿ一-鿿][A-Za-zÀ-ÿぁ-ヿ一-鿿 ]+',source) and re.fullmatch(r'[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ ]+',value))):
                 group=preferred if p in self.slots.priority else other
                 if len(group)<64:group.append((source,value))
         self.probe_pairs=list(dict.fromkeys(preferred+other))[:64]

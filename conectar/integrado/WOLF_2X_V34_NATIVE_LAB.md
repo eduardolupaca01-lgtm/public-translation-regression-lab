@@ -1,0 +1,39 @@
+# WOLF V34 — legacy native read path (development)
+
+V33 materialized text in private resources but a persisted value, a memory
+match, or an open file handle does not establish native presentation. This
+revision separates executable identification, read-only resource observation,
+and the actual native reader/rendering contract. It does not activate a
+binary patch or inject code into any game.
+
+## Confirmed structural changes
+
+- Parse x86/x64 PE and version-resource metadata; no game-specific offsets.
+- Read-only memory scans rotate across committed regions and bind to the
+  exact executable and process generation. Keep totals by observation method.
+- An exact handle, a resident path, and an isolated basename are different
+  strengths of evidence. Weak names never supersede a confirmed active path.
+- A closed straight-line legacy common-event flow may expose a local literal
+  only when its uses are proven to be direct dialogue/text-picture presentation.
+  Unknown commands, branching, calls, file reads, comparisons, indirect
+  operands, and unknown controls exclude the flow.
+- Short verified CP932 labels may be sampled for residency; no claim of draw.
+- A neutral late-binding planner can construct a reader/presentation pair
+  and a bounded fallback/translation payload. It is not wired into production.
+
+## Windows laboratory
+
+The isolated CI job uses the official WOLF RPG Editor 2.2961 archive,
+https://www.silversecond.com/WolfRPGEditor/Data/WolfRPGEditor_22961.zip.
+The package is used only in a temporary test directory, not redistributed
+with the product and not downloaded by end users. A neutral event is
+appended only to a fully parsed sample map, with byte-exact reversal checks.
+The test attempts native consumption of two unique marker files in the
+same process. A successful readback proves the file reader, **not** the
+rendered message or an arbitrary game's compatibility. A failure is a
+failed/unconfirmed lab, not a reason to activate the bridge.
+
+Release gate: verify actual native presentation and layout on a supported
+WOLF 2.x profile, including choices, text pictures and database-backed
+notifications. No production late binding or success metric until proven.
+Original game resources, other engines, and NEXUS are out of scope.
