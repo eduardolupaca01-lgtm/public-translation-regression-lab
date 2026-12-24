@@ -405,7 +405,45 @@ class WolfExportAdapter(Adapter):
         if self.native_startup.profile:raise ValueError('WOLF_LISTO_PERFIL')
         return True
 
+    def prepare_all_indexed(self):
+        '''Explicit pre-game pass on the same validated private copy.
+        Reuse the normal parser, OPUS, per-batch commits and read-back.
+        The session lock is held. No game process or observer is running.
+        '''
+        from wolf_archive import legacy_aliases,legacy_script_aliases
+        from wolf_fast_start import save_ready
+        if (self.wolf_running or not getattr(self,'fast_launch',False)
+                or self.procgame!=self.copy/self.game.name or self.copy==self.home
+                or getattr(self.native_startup,'profile',None)):
+            raise ValueError('WOLF_PREPARACION_COPIA')
+        self.wolf_offline=True
+        w=self.worker
+        w.update(offline_phase='indexing',offline_requested=True,offline_initial=0)
+        self.s.persist(True)
+        try:
+            self.work(warm=True)
+        finally:
+            self.wolf_offline=False
+        if w.get('state') in ('error','unsupported'):
+            w['offline_phase']='error'
+            return
+        self.wolf_alias_sources=legacy_aliases(self.wolf_source,self.copy,self.side,w,basic_folder=self.wolf_basic_folder)
+        self.wolf_script_alias_sources=legacy_script_aliases(self.home,self.copy,self.side,w,self.wolf_basic_folder)
+        if self.dirty or not save_ready(self):
+            raise ValueError('WOLF_PREPARACION_ESCRITURA')
+        w.update(offline_remaining=len(self.pending),offline_rejected=w.get('rejected_keys',0),
+                 offline_translated=self.s.opus.get('translated',0),offline_cached=self.s.opus.get('cached',0),
+                 offline_rejection_causes=dict(w.get('rejection_causes',{})),
+                 offline_applied=self.live['resource_replacements'],
+                 offline_phase='paused' if self.pending else 'processed',
+                 state='launch_ready')
+        self.s.persist(True)
+
     def work(self,warm=False,startup=False):
+        # The background bank re-indexes prepared rows as cache hits and
+        # retries rejects. Keep that pass separate from pre-game counters.
+        if not warm and self.worker.get('offline_phase') in ('paused','processed'):
+            self.s.opus.update(ready=False,state='standby',cached=0,translated=0,rejected=0,dictionary=0)
         self.native_warm_launch=bool(warm and startup)
         policy=self.wolf_policy
         try:super().work(warm,startup)
@@ -439,6 +477,11 @@ class WolfExportAdapter(Adapter):
             order,self.evtext_by_file=evtext_queue(self.pending,self.slots,self.docs,self.wolf_start_priority,self.evtext_focus_target)
             if any(self.evtext_by_file.values()):
                 self.pending.clear();self.pending.extend(order)
+                # Use the existing bounded CPU batch path for large verified
+                # TXT queues. No extra threads, relaxed checks or new slots.
+                if (self.wolf_running or getattr(self,'wolf_offline',False)) and len(self.pending)>=256:
+                    self.bank.bulk_profile=True
+                    self.worker['evtext_batch_size']=16
                 # Only the WOLF Evtext startup changes. Warm installs and
                 # other WOLF catalog types retain the original policy.
                 if self.native_warm_launch and self.wolf_policy=='auto':self.wolf_policy='evtext'

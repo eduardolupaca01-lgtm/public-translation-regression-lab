@@ -342,6 +342,49 @@ class WolfBank(Bank):
                 self.stats['fit_retry_error']='REINTENTO_AJUSTE_OMITIDO'
         self.stats['fit_retried']=self.stats.get('fit_retried',0)+len(done)
         return done
+    def rejected_reason(self,item,values):
+        """One reason per unresolved key, never the text or any hypothesis."""
+        role,source=item
+        if not values:return 'empty'
+        v=values[0]
+        if not v:return 'empty'
+        if v.casefold()==source.casefold():return 'unchanged'
+        if not wolf_plain(v):return 'format'
+        if numeric_signature(source)!=numeric_signature(v) or price_display_tokens(source)!=price_display_tokens(v):return 'numbers'
+        if lost_names(source,v,self.names):return 'name'
+        if english_residual(source,v,self.names):return 'residual'
+        if len(v)>max(24,len(source)*2+5):return 'length'
+        return 'quality'
+    def retry_terminal_marks(self,failed,model,src,dst,eos):
+        # A final bounded retry only for already rejected dialogue with
+        # repeated terminal marks. Never remove a word, number or command.
+        attempts=[]
+        for item in failed:
+            role,source=item
+            if item not in self.rejected or role!='dialogue' or self.protected(source):continue
+            m=re.fullmatch(r"([A-Za-z][A-Za-z ',’\-]{1,196}[A-Za-z])([.?!…]{2,8})",source)
+            if not m or len(m[1].split())<2:continue
+            end='?' if '?' in m[2] else '!' if '!' in m[2] else '.'
+            attempts.append((item,m[1]+end,m[2]))
+        if not attempts:return
+        inputs=[src.encode(short,out_type=str)+eos for _,short,_ in attempts]
+        answers=model.translate_batch(inputs,beam_size=4,num_hypotheses=4,max_decoding_length=192,
+                                      no_repeat_ngram_size=3,repetition_penalty=1.06,max_batch_size=4)
+        if len(answers)!=len(inputs):raise RuntimeError('WOLF_BATCH_LENGTH')
+        for (item,short,marks),result in zip(attempts,answers):
+            self.stats['terminal_retries']=self.stats.get('terminal_retries',0)+1
+            for h in result.hypotheses:
+                text=dst.decode(h).strip()
+                if not self.acceptable(short,text):continue
+                body=text.rstrip('.!?…').rstrip()
+                if not body or body.lstrip('¡¿').casefold()==short[:-1].casefold():continue
+                final=body+marks
+                if not self.acceptable(item[1],final) or quality_reason(item[1],final,item[0]):continue
+                self.rejected.discard(item);self.rejected_reasons.pop(item,None)
+                self.stats['rejected']=max(0,self.stats.get('rejected',0)-1)
+                self.stats['terminal_recovered']=self.stats.get('terminal_recovered',0)+1
+                self.save_recovery(item,final)
+                break
     def infer(self,items):
         items=list(items);before=set(self.rejected)
         if getattr(self,'bulk_profile',False) and len(items)>6:
@@ -374,10 +417,15 @@ class WolfBank(Bank):
             model,src,dst,eos=self.load('en')
             try:
                 decoded=model.translate_batch([src.encode(k[1],out_type=str)+eos for k in failed],beam_size=5,num_hypotheses=5,max_decoding_length=192,no_repeat_ngram_size=3,repetition_penalty=1.06,max_batch_size=2)
+                if len(decoded)!=len(failed):raise RuntimeError('WOLF_BATCH_LENGTH')
                 for item,result in zip(failed,decoded):
-                    value=candidates(item[1],(dst.decode(h).strip() for h in result.hypotheses),self.acceptable,item[0])
+                    values=[dst.decode(h).strip() for h in result.hypotheses]
+                    value=candidates(item[1],values,self.acceptable,item[0])
                     if value:
                         self.rejected.discard(item);self.stats['rejected']=max(0,self.stats.get('rejected',0)-1);self.save_recovery(item,value)
+                    else:self.rejected_reasons[item]=self.rejected_reason(item,values)
+                self.db.commit()
+                self.retry_terminal_marks(failed,model,src,dst,eos)
                 self.db.commit()
             except (ValueError,RuntimeError,OSError):self.stats['english_retry_error']='REINTENTO_OMITIDO'
         if self.vault:self.vault.checkpoint()

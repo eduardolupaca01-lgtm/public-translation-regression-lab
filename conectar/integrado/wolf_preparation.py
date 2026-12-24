@@ -27,16 +27,24 @@ class PreparationWindow:
         try:
             cls=gui.WNDCLASS();cls.hInstance=api.GetModuleHandle(None)
             cls.lpszClassName='IA_WOLF_Preparacion_v21_'+str(id(self))
+            interactive=bool(self.session.worker.get('offline_requested') and self.session.session.get('state')=='preparing')
             def proc(h,m,w,l):
+                if interactive and (m==wc.WM_CLOSE or (m==wc.WM_COMMAND and (w&65535)==101)):
+                    self.session.preparation_early.set()
+                    return 0
                 if m==wc.WM_CLOSE:gui.ShowWindow(h,wc.SW_HIDE);return 0
                 return gui.DefWindowProc(h,m,w,l)
             cls.lpfnWndProc=proc;gui.RegisterClass(cls)
-            width,height=540,190
+            width,height=540,235 if interactive else 190
             x=max(0,(api.GetSystemMetrics(0)-width)//2);y=max(0,(api.GetSystemMetrics(1)-height)//2)
             hwnd=gui.CreateWindow(cls.lpszClassName,TITLE,wc.WS_OVERLAPPED|wc.WS_CAPTION|wc.WS_SYSMENU|wc.WS_MINIMIZEBOX,
                                   x,y,width,height,0,0,cls.hInstance,None)
             label=gui.CreateWindow('STATIC','Preparando recursos...',wc.WS_CHILD|wc.WS_VISIBLE,
                                    16,12,width-45,126,hwnd,0,cls.hInstance,None)
+            if interactive:
+                play=gui.CreateWindow('BUTTON','Jugar ahora',wc.WS_CHILD|wc.WS_VISIBLE|wc.WS_TABSTOP,
+                                       16,148,165,32,hwnd,101,cls.hInstance,None)
+                self.play_button=play
             # SS_LEFT and default GUI font constants differ between pywin32 builds.
             self.session.session['preparation_ui_ready']=True
             gui.ShowWindow(hwnd,wc.SW_SHOW);gui.UpdateWindow(hwnd)
@@ -46,6 +54,20 @@ class PreparationWindow:
                 elapsed=int(time.monotonic()-getattr(self.session,'t0',time.monotonic()))
                 if self.session.session.get('state')=='finalizing':
                     msg='Guardando traducciones y preparando el próximo arranque.\r\nNo vuelvas a pulsar: se conservarán los cambios.\r\nSe está creando el diagnóstico sin archivos multimedia.'
+                elif interactive:
+                    phase=w.get('offline_phase')
+                    if self.session.preparation_early.is_set() or phase in ('writing','processed','paused'):
+                        gui.ShowWindow(play,wc.SW_HIDE)
+                        msg='Guardando y verificando la copia antes de jugar.'
+                    elif phase=='translating':
+                        total=w.get('offline_initial',0)
+                        left=w.get('pending',0)
+                        msg=(f'Preparando traducciones antes de jugar.\r\n'
+                             f'Cola inicial {total}    Pendientes {left}\r\n'
+                             f'Nuevas {o.get("translated",0)}    Rechazos {o.get("rejected",0)}\r\n'
+                             'Jugar ahora guarda el avance y continúa en segundo plano.')
+                    else:
+                        msg='Verificando la copia y leyendo los textos pendientes.'
                 elif w.get('fast_ready_state')=='special_recovery':
                     msg='Restaurando recursos necesarios para esta copia.\r\nEsto es una recuperación excepcional, no una espera de OPUS.'
                 elif w.get('fast_ready_state')=='reused' or w.get('state')=='launch_ready':

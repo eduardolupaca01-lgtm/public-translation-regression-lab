@@ -32,6 +32,19 @@ def session_lock(path,locking=None,seconds=12,onretry=lambda n:None):
 class SessionActive(Exception):
     """The lock belongs to a verified live launch of this same game."""
 
+def requested_queue_pass(side,key_state):
+    # One explicit Shift launch, or an opt-in text setting for accessibility.
+    # Ordinary boot and earlier policy values never select a long pass.
+    from wolf_memory import ordinary
+    try:
+        if key_state() & 0x8000:return True
+    except (OSError,AttributeError):pass
+    p=side/'wolf-preparation.txt'
+    try:
+        return bool(ordinary(p) and p.is_file() and p.stat().st_size<64 and
+                    p.read_bytes().strip().lower()==b'complete')
+    except OSError:return False
+
 def startup_mode(config,pending,variable_dialogues,opening_pending=0,static_pending=0):
     """Default: apply cached resources, then translate asynchronously."""
     if config in ('evtext','event-page'):return config

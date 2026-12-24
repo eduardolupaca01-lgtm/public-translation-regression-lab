@@ -42,7 +42,7 @@ class Session:
         self.live=dict(connected=False,resource_replacements=0,resource_choices=0,native_replacements=0,native_choices=0,
                        skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
         self.worker=dict(state='starting',reason='',last_error='',messages=0,choices=0,indexed=0,pending=0)
-        if self.slug=='WOLF':self.worker['build_revision']='V29-WOLF-NeutralQuestions'
+        if self.slug=='WOLF':self.worker['build_revision']='V30-WOLF-PrepareQueue'
         self.opus=dict(ready=False,state='standby',translated=0,cached=0,rejected=0,dictionary=0,errors=0)
         self.detail=False;self.startup_deadline=self.t0+15.0;self.wolf_persist_lock=threading.Lock()
     def persist(self,force=False):
@@ -73,7 +73,7 @@ class Session:
     def panel(self):
         l,o,w=self.live,self.opus,self.worker
         return '\n'.join(t for t in (
-            'IA Traductora | '+self.worker.get('engine_family',self.slug)+' | F10',
+            'IA Traductora | '+self.worker.get('engine_family',self.slug)+(' V30' if self.slug=='WOLF' else '')+' | F10',
             'OPUS '+o['state']+' · '+w['state'],
             ('Bakin '+w['runtime_version']+' · '+w.get('language_hint','')+'→ES') if w.get('runtime_version') else '',
             ('JVM · '+w.get('runtime_mode','')+' · Catálogo '+str(w.get('catalog_entries',0))) if w.get('engine_family')=='Java/libGDX' else '',
@@ -84,7 +84,8 @@ class Session:
             f"Antes de abrir {w.get('prelaunch_applied',0)} · Ajuste {l.get('skipped_fit',0)}" if self.slug=='WOLF' else '',
             f"BD {w.get('database_files',0)} · Imágenes de texto {w.get('picture_texts',0)}" if self.slug=='WOLF' else '',
             f"Mensajes por variable {w.get('variable_dialogues',0)}" if w.get('variable_dialogues') else '',
-            f"Guiones TXT {w.get('legacy_evtext_files',0)} · Campos {w.get('legacy_evtext_slots',0)}" if w.get('legacy_evtext_files') else '',
+            f"TXT aplicados {w['evtext_applied']}/{w.get('legacy_evtext_slots',0)}" if w.get('legacy_evtext_files') and 'evtext_applied' in w else '',
+            ('Mayús al iniciar: preparar cola' if w.get('pending',0) else 'Cola procesada') if self.slug=='WOLF' and w.get('legacy_evtext_files') else '',
             f"Avisos indirectos {w.get('notification_dialogues',0)}" if w.get('notification_dialogues') else '',
             f"Opciones por BD {w.get('variable_choices',0)}" if w.get('variable_choices') else '',
             "Paquete · "+w.get('archive_phase','') if w.get('archive_phase') else '',
@@ -95,14 +96,14 @@ class Session:
             f"Bloques {w.get('page_primary_pending',0)} · Alternativas {w.get('page_alternate_pending',0)}" if self.slug=='WOLF' and w.get('page_queue_enabled') else '', 
             f"Reflujo {w.get('dialogue_wrapped',0)} · Bloques incompletos {w.get('dialogue_incomplete',0)}" if self.slug=='WOLF' else '',
             f"Rutas multimedia {w.get('legacy_asset_aliases',0)} · No resueltas {w.get('legacy_asset_unresolved',0)}" if self.slug=='WOLF' and (w.get('legacy_asset_aliases') or w.get('legacy_asset_unresolved')) else '',
-            f"Catálogos {w.get('external_catalog_files',0)} · Textos {w.get('external_catalog_slots',0)}" if w.get('external_catalog_files') else '',
+            f"Catálogos {w.get('external_catalog_files',0)} · Textos {w.get('external_catalog_slots',0)}" if w.get('external_catalog_files') and not w.get('legacy_evtext_files') else '',
             f"CSV eventos {w.get('event_csv_files',0)} · Escritos {w.get('event_csv_applied',0)}" if w.get('event_csv_files') else '',
             f"Arranque IA: {w.get('process_started_ms',0)/1000:.1f}s · Ventana: {w.get('game_window_ready_ms',0)/1000:.1f}s" if self.slug=='WOLF' and 'process_started_ms' in w else '',
             f"Cola: altern. evitadas {w.get('redundant_alternatives_skipped',0)} · reparaciones {w.get('assembly_repair_batches',0)}" if self.slug=='WOLF' and w.get('indirect_display_contract')=='my-v210' else '',
             f"MY: alias mapas {w.get('my_live_alias_updates',0)} · errores {w.get('my_live_alias_errors',0)}" if self.slug=='WOLF' and w.get('indirect_display_contract')=='my-v210' else '',
             f"Avisos/diálogos indirectos {w.get('indirect_display_dialogues',0)}" if self.slug=='WOLF' and w.get('indirect_display_dialogues') else '',
             f"NPC BD: {w.get('npc_script_pages_applied',0)}/{w.get('npc_script_pages',0)} págs." if self.slug=='WOLF' and w.get('npc_script_pages') else '',
-            f"En segundo plano {w.get('background_applied',0)} · BD al reiniciar {w.get('deferred_static_files',0)}" if self.slug=='WOLF' else '',
+            f"En segundo plano {w.get('background_applied',0)} · Diferidos {w.get('deferred_static_files',0)}" if self.slug=='WOLF' else '',
             f"Inicio: {w.get('opening_pending',0)} · BD pendientes {w.get('static_pending',0)}" if self.slug=='WOLF' else '',
             f"Ajustes: {w.get('fit_alternatives',0)+w.get('picture_fit_recovered',0)} · Reintentos {w.get('fit_retried',0)}" if self.slug=='WOLF' and (w.get('fit_retried') or w.get('picture_fit_recovered') or w.get('fit_alternatives')) else '',
             f"Imagen fija: {w.get('image_text_assets',0)} · Mem. migrada {o.get('legacy_memory_imported',0)}" if self.slug=='WOLF' and (w.get('image_text_assets',0) or o.get('legacy_memory_imported',0)) else '',
@@ -131,6 +132,10 @@ class Session:
             ad=Adapter(self,game,side,sha,exchange)
         status=None
         if self.slug=='WOLF' and not warm:
+            # Sample the launch modifier once, before the progress window.
+            # Old 'full'/'30s' configuration still keeps the fast path.
+            from wolf_launch import requested_queue_pass
+            self.worker['offline_requested']=requested_queue_pass(side,lambda: user.GetAsyncKeyState(0x10))
             self.session['state']='preparing';self.persist(True)
             status=PreparationWindow(self)
         try:
@@ -163,6 +168,17 @@ class Session:
                         self.worker.update(fast_ready_state='needs_installation',preparation_failure=code)
                         raise ValueError(code) from exc
                     checkpoint(self.startup_deadline)
+                if (self.worker.get('offline_requested') and getattr(ad,'fast_launch',False)
+                        and self.worker.get('state') not in ('unsupported','error')):
+                    t=time.monotonic()
+                    ad.prepare_all_indexed()
+                    self.worker['offline_elapsed_ms']=int((time.monotonic()-t)*1000)
+                    # A deliberate wait is outside the normal fast-launch
+                    # clock. Still revalidate the prepared copy before play.
+                    if self.worker.get('state')=='launch_ready':
+                        self.startup_deadline=time.monotonic()+15.0
+                        ad.prepare_fast(self.startup_deadline)
+                        self.worker['startup_policy']='all-indexed'
                 self.persist(True)
             else:
                 ad.prepare()
@@ -443,6 +459,9 @@ class Session:
                         self.worker['fast_ready_state']='reused'
                     elif not save_ready(ad):self.worker['fast_ready_state']='not_eligible'
                 except (OSError,ValueError,TypeError,KeyError) as e:self.worker['fast_ready_state']='needs_installation'
+                # The support ZIP snapshots the files on disk. Persist the
+                # actual worker/exit counts first, after the final join.
+                self.persist(True)
                 try:
                     if ad.docs:self.worker.update(support_bundle(ad,side))
                 except (OSError,ValueError,UnicodeError,RuntimeError) as e:self.worker['diagnostic_bundle_state']='unavailable_'+type(e).__name__

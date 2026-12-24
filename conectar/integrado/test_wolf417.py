@@ -76,6 +76,19 @@ def prep_window_smoke():
         assert session.session.get('preparation_ui_ready') and not session.session.get('preparation_ui_error'),session.session
     finally:window.close()
     assert not window.thread.is_alive()
+    import win32gui,win32con
+    session=TestSession();session.session={'state':'preparing'}
+    session.worker={'offline_requested':True,'offline_phase':'translating','offline_initial':100,'pending':35}
+    window=PreparationWindow(session)
+    try:
+        limit=time.monotonic()+8
+        while not hasattr(window,'play_button') and time.monotonic()<limit:time.sleep(.05)
+        assert hasattr(window,'play_button'),session.session
+        win32gui.PostMessage(window.play_button,win32con.BM_CLICK,0,0)
+        assert session.preparation_early.wait(5),session.session
+    finally:window.close()
+    assert not window.thread.is_alive() and not session.session.get('preparation_ui_error')
+    print('WOLF_V30_WINDOWS_PLAY_EARLY_BUTTON_OK',flush=True)
 
 def catalog_tests(d):
     import csv,io,hashlib
@@ -1813,6 +1826,152 @@ def v29_neutral_question_punctuation_tests(d):
     bank.close()
     print('WOLF_V29_NEUTRAL_CONFIRMATION_PUNCTUATION_AND_GUARDS_OK',flush=True)
 
+def v30_queue_preparation_tests(d):
+    from unittest.mock import patch
+    from wolf_export_runtime import WolfExportAdapter
+    from wolf_launch import requested_queue_pass
+    import hashlib,types,time,threading
+    root=Path(d).resolve()/'queue-v30';home=root/'original';side=root/'private'
+    for directory in ('BasicData','MapData','EVtext','EVtext2'):
+        (home/'Data'/directory).mkdir(parents=True)
+    side.mkdir()
+    assert not requested_queue_pass(side,lambda:0)
+    assert requested_queue_pass(side,lambda:-32768)
+    cfg=side/'wolf-preparation.txt'
+    for name in ('full','30s','fast','cached'):
+        cfg.write_text(name,'ascii')
+        assert not requested_queue_pass(side,lambda:1)
+    cfg.write_bytes(b'complete\r\n')
+    assert requested_queue_pass(side,lambda:0)
+    cfg.unlink()
+    game=home/'Game.exe';game.write_bytes(b'neutral v30 fixture, never executed')
+    sha=hashlib.sha256(game.read_bytes()).hexdigest()
+    core=common(143)
+    (home/'Data/BasicData/CommonEvent.dat').write_bytes(core)
+    (home/'Data/MapData/Map001.mps').write_bytes(bytes(10)+b'WOLFM\0'+u(85)+u(100)+bytes([101])+st(b'Neutral')+u(0)+u(1)+u(1)+u(0)+b'\xa0')
+    paths=[]
+    for i in range(12):
+        path=home/'Data'/('EVtext' if i<8 else 'EVtext2')/(f'{i:02d}_開始_01.txt' if not i else f'{i:02d}_test.txt')
+        paths.append(path)
+        path.write_bytes(b''.join((f'/wait\r\nJordan:\r\nOpen the window in room {i*24+j}.\r\n\r\n').encode() for j in range(24)))
+    originals={p:p.read_bytes() for p in home.rglob('*') if p.is_file()}
+    calls=[]
+    def make():
+        session=types.SimpleNamespace(slug='WOLF',worker={},live={},session={},opus=collections.defaultdict(int),
+                        common={'revision':'neutral'},done=threading.Event(),preparation_early=threading.Event())
+        session.persist=lambda *args:None
+        def fail(phase,e):raise e
+        session.error=fail
+        return WolfExportAdapter(session,game,side,sha,side/'exchange')
+    class Codec:
+        def encode(self,s,out_type=None):return [s]
+        def decode(self,h):return h[0]
+    class Model:
+        def translate_batch(self,inputs,**kw):
+            if kw['beam_size']!=6:calls.append([row[0] for row in inputs])
+            def translate(v):
+                if v.startswith('Open the window in room '):return v.replace('Open the window in room ','Abre la ventana del cuarto ')
+                return 'Abre la puerta.'
+            return [types.SimpleNamespace(hypotheses=[[translate(row[0])]]) for row in inputs]
+    model=Model();codec=Codec()
+    def decode(b):return b.decode('cp1252',errors='replace')
+    with patch('wolf_catalog.LEGACY_EVTEXT_CORE',hashlib.sha256(core).hexdigest()),patch('wolf_archive.ansi_codec',return_value=(1252,decode)),patch.object(WolfBank,'load',lambda self,lang:(model,codec,codec,[])),patch('adaptadores.preparation_budget',return_value=0.0):
+        # Ordinary zero-budget install stays bounded. Explicit mode works
+        # regardless of that budget. Test interruption after one real batch.
+        ad=make();ad.prepare();ad.work(warm=True)
+        from wolf_fast_start import save_ready
+        assert not calls and ad.worker['pending']>=288 and save_ready(ad)
+        early=make();early.prepare_fast(time.monotonic()+15)
+        def interrupt(*args):
+            if calls:early.s.preparation_early.set()
+        early.s.persist=interrupt
+        early.prepare_all_indexed()
+        assert len(calls)==1 and len(calls[0])==16 and early.worker['offline_phase']=='paused',(list(map(len,calls)),early.worker['offline_phase'],early.worker.get('offline_initial'),early.worker.get('evtext_files'))
+        assert 0<early.worker['offline_remaining']<early.worker['offline_initial']
+        old=set(calls[0]);calls.clear()
+        final=make();final.prepare_fast(time.monotonic()+15);final.prepare_all_indexed()
+        assert final.worker['offline_remaining']==0 and final.worker['offline_phase']=='processed'
+        assert final.worker['evtext_applied']==288 and final.worker['evtext_pending_keys']==0
+        assert final.worker['offline_translated']>=272
+        final.prepare_fast(time.monotonic()+15)
+        assert final.worker['prelaunch_applied']==final.worker['offline_applied']
+        with patch('adaptadores.Adapter.work') as background:
+            final.work()
+            assert background.called and final.s.opus['translated']==0 and final.s.opus['cached']==0
+        assert not old.intersection(v for group in calls for v in group)
+        assert not final.worker['presentation_verified']
+        for i,path in enumerate(paths):
+            target=final.copy/path.relative_to(home);data=target.read_bytes()
+            doc=ExternalCatalog(originals[path],'legacy_evtext')
+            assert doc.same_structure(doc.reopen(data)) and data.count(b'Abre la ventana del cuarto ')==24
+            assert data.count(b'Jordan:\r\n')==24 and data.count(b'/wait\r\n')==24
+            if not i:assert target.with_name(decode(path.name.encode('cp932'))).read_bytes()==data
+        assert final.worker['legacy_script_aliases']==1
+        assert all(path.read_bytes()==raw for path,raw in originals.items())
+        reload=make();reload.prepare_fast(time.monotonic()+15)
+        assert reload.worker['prelaunch_applied']==final.worker['offline_applied']
+        reload.wolf_running=True
+        try:reload.prepare_all_indexed()
+        except ValueError:pass
+        else:raise AssertionError('offline pass accepted a running game')
+    print('WOLF_V30_QUEUE_FULL_EARLY_RESUME_CACHE_ALIASES_READBACK_OK',flush=True)
+
+
+def v30_rejection_tests(d):
+    import types
+    class Codec:
+        def encode(self,text,out_type=None):return [text]
+        def decode(self,h):return h[0]
+    class Model:
+        def translate_batch(self,inputs,**kwargs):
+            fixed={'Open the window!':'¡Abre la ventana!', 'Where is the train?':'¿Dónde está el tren?',
+                   'Wait for Jordan!':'Espera un momento!', 'Read page 32!!':'Lee la página 33!!'}
+            return [types.SimpleNamespace(hypotheses=[[fixed.get(row[0],row[0])]]) for row in inputs]
+    with closing(WolfBank(d,d,'v30-rejections',collections.defaultdict(int))) as bank:
+        model=Model();codec=Codec()
+        bank.load=lambda lang:(model,codec,codec,[])
+        bank.names.add('jordan')
+        a,b,c,e=[('dialogue',k) for k in ('Open the window!!','Where is the train...?','Wait for Jordan!!','Read page 32!!')]
+        bank.infer([a,b,c,e])
+        assert bank.stats['terminal_recovered']==2 and bank.stats['rejected']==2
+        assert bank.prior(*a)=='¡Abre la ventana!!' and bank.prior(*b)=='¿Dónde está el tren...?'
+        assert bank.rejected=={c,e} and bank.rejected_reasons[e]=='numbers'
+        assert not bank.prior(*c) and not bank.prior(*e)
+    print('WOLF_V30_RETRY_MARKS_KEEP_NAMES_AND_NUMBERS_OK',flush=True)
+
+def v30_windows_local_opus(d):
+    # The Windows build already provides this verified local reference.
+    # No downloads, real game data, original resources or other engines.
+    if os.name!='nt' or not os.environ.get('CN_SERVER'):return
+    import hashlib
+    base=Path(os.environ['CN_SERVER'])
+    with base.open('rb') as source:
+        assert hashlib.file_digest(source,'sha256').hexdigest()=='371a7008581ca712b42a2f1ac669ac8d2af8534ec924ea507b10d2d295384cd8'
+        source.seek(0)
+        with zipfile.ZipFile(source) as z:
+            root=Path(d)/'v30-local-model';folder=root/'models'/'opus_en_es'
+            folder.mkdir(parents=True)
+            for name in ('model.bin','config.json','shared_vocabulary.json','source_vocabulary.json','target_vocabulary.json','vocabulary.json',
+                         'shared_vocabulary.txt','source_vocabulary.txt','target_vocabulary.txt','source.spm','target.spm'):
+                key='models/opus_en_es/'+name
+                if key in z.namelist():(folder/name).write_bytes(z.read(key))
+    rows=['Please open the window.', 'The shop is closed.', 'Where is the station?', 'Save the game.',
+          'I need a map.', 'The house is blue.', 'The train is late.', 'The village is safe.',
+          'The door is locked.', 'Go to the castle.', 'Take the key.', 'Talk to the guard.',
+          'Choose a destination.', 'Press the button.', 'Read the book.', 'Wait for the bus.']
+    raw=''.join('/wait\r\n'+t+'\r\n' for t in rows).encode('cp932')
+    with closing(WolfBank(root,root,'neutral-v30-real',collections.defaultdict(int))) as bank:
+        bank.bulk_profile=True
+        bank.infer([('dialogue',t) for t in rows])
+        doc=ExternalCatalog(raw,'legacy_evtext')
+        data,n,_=doc.build(bank.lookup)
+        assert bank.stats['bulk_items']>=7 and n>=8 and doc.same_structure(doc.reopen(data))
+        assert data.count(b'/wait\r\n')==len(rows)
+        print('WOLF_V30_LOCAL_OPUS_VERIFIED_TXT',n,'OF',len(rows),flush=True)
+    del bank
+    shutil.rmtree(root)
+
+
 def run():
     with tempfile.TemporaryDirectory() as d:
         # Match lectura.py: its executable directory is already resolved.
@@ -1834,6 +1993,9 @@ def run():
         v27_neutral_interface_catalog_audit_tests(d)
         v28_neutral_short_notice_tests(d)
         v29_neutral_question_punctuation_tests(d)
+        v30_queue_preparation_tests(d)
+        v30_rejection_tests(d)
+        v30_windows_local_opus(d)
         stats=collections.defaultdict(int);bank=WolfBank(d,d,'neutral',stats)
         assert bank.lookup('choice','Start')=='Jugar'
         assert bank.lookup('choice','Continue')=='Seguir'

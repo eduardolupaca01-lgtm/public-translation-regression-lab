@@ -798,6 +798,11 @@ class Adapter:
         report['coverage_by_catalog_family']=self.worker['coverage_by_catalog_family']
         self.worker['coverage_by_kind']=summarize_resource_kinds(resources)
         report['coverage_by_kind']=self.worker['coverage_by_kind']
+        # Count reasons only for the current unresolved keys. No source,
+        # candidate, script filename or translated data in these counters.
+        reject_causes=getattr(self.bank,'rejected_reasons',{})
+        self.worker['rejection_causes']=dict(Counter(reject_causes.get(k,'other') for k in missing&rejected))
+        report['rejection_causes']=self.worker['rejection_causes']
         report['event_csv']={k:self.worker.get('event_csv_'+k,False if k=='runtime_verified' else 'absent' if k=='state' else 0) for k in ('state','files','slots','applied','disk_verified','runtime_verified')}
         report['redundant_alternatives_skipped']=self.worker.get('redundant_alternatives_skipped',0)
         report['notification_dialogues']=self.worker.get('notification_dialogues',0)
@@ -1083,6 +1088,10 @@ class Adapter:
             if self.slug=='WOLF':
                 self.docs.clear();self.slots.clear();self.pending.clear();self.dirty.clear();self.wolf_audit_only.clear()
                 self.worker.update(files=0,skipped=0,indexed=0,messages=0,choices=0,filtered=0,compressed_maps=0,database_files=0,picture_texts=0,image_text_assets=0,variable_dialogues=0,notification_dialogues=0,variable_choices=0,external_catalog_files=0,external_catalog_slots=0,skip_reasons={})
+            # Only the explicit, interactive WOLF pass may process the
+            # full queue. Never extend an install, a normal play or a
+            # special native startup deadline.
+            offline=self.slug=='WOLF' and warm and not startup and getattr(self,'wolf_offline',False)
             self.index()
             if self.slug=='WOLF' and not warm:
                 # The warm bank is closed before the game starts. Retain
@@ -1099,6 +1108,9 @@ class Adapter:
             if self.slug=='WOLF':
                 self.worker['pending']=len(self.pending)
                 mode=startup_mode(self.wolf_policy,len(self.pending),self.worker.get('variable_dialogues',0),self.worker.get('startup_pending',0),self.worker.get('static_pending',0)) if warm else self.worker.get('startup_policy','cached')
+                if offline:
+                    mode='all-indexed'
+                    self.worker.update(offline_phase='translating',offline_initial=len(self.pending))
                 self.wolf_full=mode=='full';self.worker['startup_policy']=mode
                 self.worker['preparation_complete']=False
                 self.s.persist(True)
@@ -1131,8 +1143,9 @@ class Adapter:
                     elif not warm and len(self.pending)<12:self.scan_java(16)
                 if warm and startup and self.slug=='WOLF' and self.s.preparation_early.is_set():
                     self.worker['startup_policy']='manual-early';break
-                if warm and (time.monotonic()>=until or (not self.pending and self.java_scan is None and not (self.slug=='WOLF' and self.wolf_full and fit_budget and self.bank.fit_requests)) or (startup and mode=='opening' and not any(not self.bank.prior(*k) and k not in self.bank.rejected for k in self.wolf_start_priority))):break
-                bulk_batch=self.slug=='WOLF' and not startup and not warm and getattr(self.bank,'bulk_profile',False)
+                if offline and (self.s.preparation_early.is_set() or self.s.session.get('preparation_ui_error')):break
+                if warm and ((not offline and time.monotonic()>=until) or (not self.pending and self.java_scan is None and not (self.slug=='WOLF' and self.wolf_full and fit_budget and self.bank.fit_requests)) or (startup and mode=='opening' and not any(not self.bank.prior(*k) and k not in self.bank.rejected for k in self.wolf_start_priority))):break
+                bulk_batch=self.slug=='WOLF' and not startup and (not warm or offline) and getattr(self.bank,'bulk_profile',False)
                 ids=[]
                 for queue in (self.foreground,self.visible,self.priority,self.urgent,self.layouts):
                     # No mezclar textos ya visibles con un lote largo de fondo.
@@ -1184,7 +1197,7 @@ class Adapter:
                         self.dirty.update(p for p in self.slots.get(item,()) if not isinstance(self.docs[p],Visible))
                 self.worker.update(pending=len(self.pending)+len(self.waiting),indexed=len(self.bank.known))
                 if warm and self.slug=='WOLF':self.s.persist()
-                if self.slug=='WOLF' and (warm or not batch):
+                if self.slug=='WOLF' and ((warm and not offline) or not batch):
                     self.worker['opening_pending']=sum(not self.bank.prior(*k) for k in self.wolf_opening)
                     self.worker['startup_pending']=sum(not self.bank.prior(*k) for k in self.wolf_start_priority)
                     self.worker['repair_pending']=sum(not self.bank.prior(*k) for k in self.wolf_repair)
@@ -1193,7 +1206,7 @@ class Adapter:
                 if self.java_profile:
                     self.worker.update(pending_visible=len(self.waiting & self.java_presented),pending_background=len(self.pending)+len(self.waiting-self.java_presented),pending_ahead=len(self.java_ahead))
                     self.bank.flush_presentation()
-                if self.dirty and not (startup and self.slug=='WOLF' and self.wolf_full) and (time.monotonic()>=refresh or not batch):
+                if self.dirty and not offline and not (startup and self.slug=='WOLF' and self.wolf_full) and (time.monotonic()>=refresh or not batch):
                     self.flush(8);refresh=time.monotonic()+2
                 if not batch and not fit_batch:
                     if self.java_profile and self.live['connected'] and not self.s.opus.get('ready') and not self.s.done.is_set():
@@ -1205,6 +1218,9 @@ class Adapter:
                     elif self.worker['state']=='prefetch':self.worker['state']='resources'
                     self.s.done.wait(.065 if self.bridge else .4)
             if warm:
+                if offline:
+                    self.worker.update(offline_phase='writing',pending=len(self.pending))
+                    self.s.persist(True)
                 self.flush()
                 if self.slug=='WOLF' and startup and self.wolf_full and not self.s.preparation_early.is_set() and not self.s.done.is_set():
                     while fit_budget>0 and self.bank.fit_requests and not self.s.preparation_early.is_set():
