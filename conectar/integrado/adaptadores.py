@@ -557,7 +557,7 @@ class Adapter:
             self.worker['opening_resources']=opening_priority(self.docs)
         ordered={};all_keys=set();all_static=set()
         # Un primer bloque de cada mapa antes de completar los guiones largos.
-        heads={};labels={};openers={};opening_all={};completions={};static_keys={};scene_heads={};visible_misses={}
+        heads={};labels={};openers={};opening_all={};completions={};static_keys={};scene_heads={};visible_misses={};ui_keys={}
         if not self.wolf_running:self.wolf_probe_pairs=[]
         # Native large-event games need complete dialogue assemblies rather
         # than all alternate fragmentations mixed into the opening queue.
@@ -622,6 +622,9 @@ class Adapter:
                     if self.slug=='WOLF' and priority:opening_all.setdefault(k,None)
                     known=self.bank.prior(*k)
                     if not known:
+                        if static and k in primary and active_resource(target):
+                            category=getattr(doc.slots,'ui_priority',{}).get(start)
+                            if category:ui_keys.setdefault(category,{}).setdefault(k,None)
                         if self.slug=='WOLF' and start in getattr(doc.slots,'visible_miss_priority',()):visible_misses.setdefault(k,None)
                         if priority:(openers if active_resource(target) else secondary_openers).setdefault(k,None)
                         if first<(24 if self.slug=='WOLF' else 8):heads.setdefault(k,None);first+=1
@@ -645,6 +648,10 @@ class Adapter:
         if self.slug=='WOLF':
             self.ready={p:v for p,v in self.ready.items() if p in self.docs}
             self.wolf_disk_verified.intersection_update(self.docs)
+        # Bounded fair UI share in the background queue only. Leave
+        # startup preparation and other engines unchanged.
+        ui_order=list(dict.fromkeys(k for category in ('help','price','labels') for k in list(ui_keys.get(category,{}))[:64]))
+        if self.slug=='WOLF':self.worker['ui_reference_pending']=sum(len(keys) for keys in ui_keys.values());self.worker['ui_reference_priority']=len(ui_order)
         if page_mode:
             from wolf_launch import event_page_queue
             primary_pending=page_primary.intersection(ordered)
@@ -653,7 +660,7 @@ class Adapter:
             # First active language/map pages and UI, then the other language
             # and fallback fragmentations. No double work for shared keys.
             from wolf_launch import active_page_queue
-            self.pending.extend(active_page_queue(primary_pending,active_pending,active_groups.values(),page_groups.values(),priority_order,secondary_openers,completions,labels,ordered))
+            self.pending.extend(active_page_queue(primary_pending,active_pending,active_groups.values(),page_groups.values(),priority_order,secondary_openers,completions,labels,ordered,ui_order))
             self.worker['active_primary_pending']=len(active_pending)
             self.worker.update(page_queue_enabled=True,page_primary_pending=len(primary_pending),page_alternate_pending=len(ordered)-len(primary_pending),page_priority_groups=len(page_groups))
             self.wolf_page_primary=page_primary
@@ -663,9 +670,9 @@ class Adapter:
             if self.slug=='WOLF' and (self.worker.get('legacy_evtext_state')=='validated_reader' or large_map_catalog):
                 # Put small UI/choice pages ahead of the thousands of map
                 # heads. Do not force every static key before gameplay.
-                self.pending.extend(dict.fromkeys((*visible_misses,*list(openers)[:64],*list(labels)[:128],*openers,*list(completions)[:128],*scene_heads,*heads,*static_keys,*labels,*completions,*ordered)))
+                self.pending.extend(dict.fromkeys((*visible_misses,*list(openers)[:64],*ui_order,*list(labels)[:128],*openers,*list(completions)[:128],*scene_heads,*heads,*static_keys,*labels,*completions,*ordered)))
                 self.worker['large_map_ui_priority']=large_map_catalog
-            else:self.pending.extend(dict.fromkeys((*openers,*list(completions)[:128],*scene_heads,*heads,*static_keys,*labels,*completions,*ordered)))
+            else:self.pending.extend(dict.fromkeys((*openers,*ui_order,*list(completions)[:128],*scene_heads,*heads,*static_keys,*labels,*completions,*ordered)))
             if self.slug=='WOLF':self.worker['page_queue_enabled']=False;self.wolf_page_primary=set()
         if self.slug=='WOLF':
             self.worker['reviewed_full_preparation']=False

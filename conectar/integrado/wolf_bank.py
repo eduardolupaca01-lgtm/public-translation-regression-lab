@@ -1,7 +1,7 @@
 """WOLF presentation and local OPUS; no changes to logic or game process."""
 import re,json,collections
 from memoria import Bank,plain,SPEAKER,BAD,literal
-from wolf_text import ESCAPE,LANGUAGE_IDS,visible_payload
+from wolf_text import ESCAPE,LANGUAGE_IDS,visible_payload,ordinary_price_context
 from calidad_ja import JP,reflow_context,context_parts,join_visible,quality_reason,numeric_signature
 
 LABELS={
@@ -73,8 +73,19 @@ def prose_punctuation(text):
     # A semicolon followed by a word in a verified display field is prose,
     # not a command delimiter. Keep it in the actual source and result.
     return re.sub(r'(?<=\w);(?=\s+[A-Za-zÀ-ÿぁ-ヿ一-鿿])',',',text)
+# The generic code filter rejects slash, percent and backslash. In
+# ordinary price prose they may instead be visible fractions or amounts.
+# Match only bounded numbers; paths and WOLF controls remain untouched.
+PRICE_DISPLAY_TOKEN=re.compile(r"(?<![\w/\\])(?:\d+/\d+|\d+(?:[.,]\d+)?%|[\\$¥]\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|[$¥]\d+(?:\.\d{1,2})?)(?![\w/\\])")
+def price_display_tokens(text):
+    return tuple(PRICE_DISPLAY_TOKEN.findall(ESCAPE.sub('',text))) if ordinary_price_context(text) else ()
+
+def price_filter_view(text):
+    if not ordinary_price_context(text):return text
+    return PRICE_DISPLAY_TOKEN.sub(lambda m:re.sub(r'[^0-9]','',m[0]),text)
+
 def wolf_plain(text):
-    return (2<=len(text)<=400 or bool(literal(text))) and not WOLF_BAD.search(prose_punctuation(text)) and bool(re.search('[a-zA-Zぁ-ヿ一-鿿]',text))
+    return (2<=len(text)<=400 or bool(literal(text))) and not WOLF_BAD.search(prose_punctuation(price_filter_view(text))) and bool(re.search('[a-zA-Zぁ-ヿ一-鿿]',text))
 
 def speaker(text):
     # Preserve optional leading formatting and speaker line together.
@@ -230,7 +241,7 @@ class WolfBank(Bank):
     def acceptable(self,src,dst):
         return (isinstance(dst,str) and wolf_plain(dst) and not quality_reason(src,dst)
                 and src.casefold()!=dst.casefold() and len(dst)<=max(24,len(src)*(4 if JP.search(src) else 2)+5)
-                and numeric_signature(src)==numeric_signature(dst) and not re.search(r'(\b\w+\b)(?:\s+\1){3,}',dst,re.I)
+                and numeric_signature(src)==numeric_signature(dst) and price_display_tokens(src)==price_display_tokens(dst) and not re.search(r'(\b\w+\b)(?:\s+\1){3,}',dst,re.I)
                 and not english_residual(src,dst,self.names) and not lost_names(src,dst,self.names))
     def remember_alternatives(self,item,values):
         # Fit alternatives only for short, single-slot UI strings; never
@@ -483,6 +494,7 @@ class WolfBank(Bank):
             if preserve_breaks and value and BREAKS.findall(value)!=BREAKS.findall(text):
                 reasons.add('line_layout');return False
             if not (value and value!=text and ESCAPE.findall(value)==ESCAPE.findall(text) and
+                    price_display_tokens(text)==price_display_tokens(value) and
                     (not actor or value.startswith(actor)) and
                     (not visible_payload(text[len(actor):]) or visible_payload(value[len(actor):])) and
                     (not lost_names(text,value,self.names) or text.casefold() in self.choice_labels() and value.casefold()==self.choice_labels()[text.casefold()].casefold()) and

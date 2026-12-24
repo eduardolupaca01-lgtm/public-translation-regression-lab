@@ -697,7 +697,7 @@ LANGUAGE_IDS=frozenset({'ENG','JPN','KOR','CHS','CHT','ZH-cn','ZH-tw','EN','JA',
 
 class Slots(list):
     def __init__(self,character_message=False,center_choices=False,variable_dialogue=False):
-        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set();self.calls={};self.events={};self.slot_pages={};self.native_dialogue={};self.picture_geometry={};self.audit_fields={};self.audit_limited=False;self.field_inventory={};self.field_count=0;self.metadata_fields=collections.Counter();self.map_registry_ids=set();self.map_registry_counts=collections.Counter();self.inventory_limited=False;self.csv_io_refs=set();self.csv_input_refs={};self.csv_input_count=0;self.csv_input_limited=False;self.menu_groups={};self.menu_members={};self.npc_scripts=set();self.preserve_breaks=set()
+        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set();self.ui_priority={};self.calls={};self.events={};self.slot_pages={};self.native_dialogue={};self.picture_geometry={};self.audit_fields={};self.audit_limited=False;self.field_inventory={};self.field_count=0;self.metadata_fields=collections.Counter();self.map_registry_ids=set();self.map_registry_counts=collections.Counter();self.inventory_limited=False;self.csv_io_refs=set();self.csv_input_refs={};self.csv_input_count=0;self.csv_input_limited=False;self.menu_groups={};self.menu_members={};self.npc_scripts=set();self.preserve_breaks=set()
 def dialogue_geometry(slots):
     # Inference from original, plain direct message commands in the same
     # event. A custom renderer or control sequence is not assumed to wrap.
@@ -949,6 +949,34 @@ def npc_script_value(source,lookup,codec,ascii_compat=False):
     require(npc_script_shape(source)==npc_script_shape(target),'NPC_SCRIPT_CONTROL')
     return target,applied,pending,normalized
 
+# Scheduling hint only: never promote an unverified database field to a
+# translatable slot. Ordinary reference pages and price information are
+# separate from narrative and arbitrary mail bodies.
+UI_PRICE_CONTEXT=re.compile(r"\b(?:price(?:d|s)?|cost(?:s)?|discount(?:s)?|yen|precio(?:s)?|coste(?:s)?|costo(?:s)?|descuento(?:s)?|cuesta(?:n)?|valor(?:es)?)\b",re.I)
+def ordinary_price_context(text):
+    return bool(UI_PRICE_CONTEXT.search(ESCAPE.sub('',text)))
+
+def database_ui_priority(table,field,source,role,row=None):
+    if role not in ('choice','dialogue') or database_role(table,field,row)!=role:return None
+    t=unicodedata.normalize('NFKC',table).strip().casefold()
+    f=unicodedata.normalize('NFKC',field).strip().casefold()
+    if role=='choice':
+        if t in ('menu labels','system labels','ui labels','interface labels'):return 'labels'
+        return None
+    lines=[line.strip(' \t■○●・-') for line in ESCAPE.sub('',source).splitlines() if line.strip()]
+    if not lines:return None
+    heading=lines[0]
+    if t in ('menu labels','system labels','ui labels','interface labels'):return 'help'
+    # No priority for arbitrary personal text. Require an ordinary
+    # reference/help heading in a known visible description/body field.
+    if (re.search(r"\b(?:manual|tutorial|instructions)\b",heading,re.I) and
+        re.search(r"\b(?:game|controls|basics|menu|settings|movement)\b",heading,re.I)):return 'help'
+    if (len(lines)>=3 and re.search(r"\b(?:lifestyle|travel|transport|shopping|town|map|location|public services)\b",heading,re.I)
+        and re.search(r"\b(?:information|guide|directory)\b",heading,re.I)
+        and sum(line.lstrip().startswith(('○','●','■','・')) for line in source.splitlines())>=2):return 'help'
+    if ordinary_price_context(source) and re.search(r"\d+\s*(?:/\s*\d+|%)",source):return 'price'
+    return None
+
 def database(body,project,codec,fmt,review,evidence=None):
     r=Reader(body)
     schema=project.tables if isinstance(project,_BoundDatabaseSchema) else read_project(project,codec,review)
@@ -1020,6 +1048,8 @@ def database(body,project,codec,fmt,review,evidence=None):
                 inventory_field(review,start,raw,codec)
                 if role:
                     counts[role]+=1;review.append((start,r.p,role,source))
+                    hint=database_ui_priority(table,field,source,role,row)
+                    if hint and isinstance(review,Slots):review.ui_priority[start]=hint
                     if unicodedata.normalize('NFKC',table).strip()=='スキル' and database_role(table,field,row):review.priority.add(start)
                     if table=='【Txt13】イベント会話' and 90<=row<=150 and fields[i]=='英語':review.priority.add(start)
                     # Typed game menu/system labels: translate before the

@@ -322,7 +322,7 @@ def locale_observation(root,active,worker):
     if changed:worker['presentation_verified']=False
     return changed
 
-def event_page_queue(primary,groups,opening,repair,labels,ordered):
+def event_page_queue(primary,groups,opening,repair,labels,ordered,ui=()):
     """Prioritize complete primary assemblies, then alternatives. Each
     group's first pages advance before a very large event monopolizes OPUS.
     Input and output are translation keys, not resource bytes."""
@@ -333,6 +333,7 @@ def event_page_queue(primary,groups,opening,repair,labels,ordered):
         for key in keys:
             if key in primary:result.setdefault(key,None)
     add(opening)
+    add(list(ui)[:192])
     add(list(repair)[:128])
     add(list(labels)[:128])
     queues=deque(deque(dict.fromkeys(keys)) for keys in groups if keys)
@@ -345,12 +346,12 @@ def event_page_queue(primary,groups,opening,repair,labels,ordered):
     result.update((key,None) for key in ordered if key not in result)
     return list(result)
 
-def active_page_queue(primary,active,active_groups,all_groups,opening,secondary,repair,labels,ordered):
+def active_page_queue(primary,active,active_groups,all_groups,opening,secondary,repair,labels,ordered,ui=()):
     # Retain the existing round-robin within each active page. A secondary
     # locale must not consume half the first translation batches.
     active=set(active);primary=set(primary)
     a=event_page_queue(active,active_groups,opening,repair,labels,
-                       {k:None for k in ordered if k in active})
+                       {k:None for k in ordered if k in active},ui)
     remaining=primary-active
     b=event_page_queue(remaining,all_groups,secondary,repair,labels,
                        {k:None for k in ordered if k in remaining})

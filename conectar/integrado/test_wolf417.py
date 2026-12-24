@@ -1472,6 +1472,47 @@ def v211_map_registry_tests(d):
     assert doc.build(lambda role,text:text)[0]==raw
     print('WOLF_V211_TYPED_MAP_REGISTRY_NO_WRITE_OK',flush=True)
 
+def v22_ui_queue_tests(d):
+    from wolf_bank import wolf_plain,price_display_tokens
+    from wolf_text import database_ui_priority
+    from wolf_launch import active_page_queue,event_page_queue
+    folder=Path(d)/'neutral-ui-queue';folder.mkdir()
+    bank=WolfBank(folder,folder,'ui-queue-neutral',collections.Counter())
+    source=r'The shop price is \10,000 and the discount is 1/2.'
+    translated=r'El precio de la tienda es \10,000 y el descuento es 1/2.'
+    assert wolf_plain(source) and wolf_plain(translated)
+    assert bank.acceptable(source,translated)
+    for broken in (translated.replace('1/2','1/3'),translated.replace('1/2','12'),
+                   translated.replace('\\10,000','10,000'),translated.replace('1/2','1-2')):
+        assert not bank.acceptable(source,broken),broken
+    assert price_display_tokens(source)==('\\10,000','1/2')
+    assert wolf_plain('The original price is reduced by 25%.')
+    assert wolf_plain('The minimum is 1/4 of the original price.')
+    for code in (r'Price Data/1/2/Guide.dat',r'Price C:\Data\Guide.dat',
+                 r'Price \v[15]',r'Price %s',r'Price 1/2/3','price_id = 1/2'):
+        assert not wolf_plain(code),code
+    keys=bank.segments('dialogue',source)
+    assert keys and ('dialogue',source) in keys
+    bank.known['dialogue',source]=translated
+    assert bank.lookup('dialogue',source)==translated
+    guide='Town travel information.\n○ Library\nRead books here.\n○ Station\nBuy train tickets here.'
+    manual='A manual explaining the basics of the game.\nRead it from the menu.'
+    assert database_ui_priority('メールデータ','本文',guide,'dialogue')=='help'
+    assert database_ui_priority('アイテム','説明文[2行まで可]',manual,'dialogue')=='help'
+    assert database_ui_priority('スキル','┣ レベル3 説明文',source,'dialogue')=='price'
+    assert database_ui_priority('メールデータ','差出人',guide,'dialogue') is None
+    assert database_ui_priority('メールデータ','本文','A person wrote a personal letter.','dialogue') is None
+    assert database_ui_priority('menu labels','button text','Open map','choice')=='labels'
+    opener=('dialogue','Opening');ui=('dialogue','Help');normal=('dialogue','Page');repair=('dialogue','Repair')
+    secondary=('dialogue','Other locale')
+    ordered=[normal,secondary,repair,ui,opener]
+    primary=set(ordered);active=primary-{secondary}
+    result=active_page_queue(primary,active,[[normal]],[[secondary]],[opener],[],[repair],[],ordered,[ui,secondary])
+    assert result==[opener,ui,repair,normal,secondary],result
+    assert event_page_queue(primary,[[normal]],[opener],[repair],[],ordered)[:3]==[opener,repair,normal]
+    bank.db.close()
+    print('WOLF_V22_NEUTRAL_PRICE_AND_REFERENCE_QUEUE_OK',flush=True)
+
 def run():
     with tempfile.TemporaryDirectory() as d:
         # Match lectura.py: its executable directory is already resolved.
@@ -1484,6 +1525,7 @@ def run():
         v20_ui_audit_tests(d)
         v21_structural_audit_tests(d)
         v211_map_registry_tests(d)
+        v22_ui_queue_tests(d)
         stats=collections.defaultdict(int);bank=WolfBank(d,d,'neutral',stats)
         assert bank.lookup('choice','Start')=='Jugar'
         assert bank.lookup('choice','Continue')=='Seguir'
