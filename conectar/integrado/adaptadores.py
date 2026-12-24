@@ -577,8 +577,8 @@ class Adapter:
             first=0;scene_first=0;slot_keys={}
             static=self.slug=='WOLF' and (not isinstance(doc,ExternalCatalog) or getattr(doc,'native_static',False)) and target.suffix.lower()!='.mps'
             for start,_,role,text in doc.slots:
-                from wolf_text import status_panel_rows
-                status=status_panel_rows(text) if self.slug=='WOLF' and role=='picture' else None
+                from wolf_text import drawn_label_rows
+                status=drawn_label_rows(text) if self.slug=='WOLF' and role=='picture' else None
                 script_primary=None
                 if self.slug=='WOLF' and start in getattr(doc.slots,'npc_scripts',()):
                     keys=[];script_primary=[]
@@ -587,7 +587,7 @@ class Adapter:
                         keys.extend(self.bank.segments('dialogue',page,preserve_breaks=True))
                         script_primary.extend(self.bank.last_primary_keys)
                     keys=list(dict.fromkeys(keys));script_primary=list(dict.fromkeys(script_primary))
-                elif status:keys=list(dict.fromkeys(k for _,label,_,_ in status for k in self.bank.segments('choice',label)))
+                elif status:keys=list(dict.fromkeys(k for _,label,_,_ in status if label for k in self.bank.segments('choice',label)))
                 elif self.slug=='WOLF' and (getattr(doc,'kind',None)=='event_csv' or start in getattr(doc.slots,'preserve_breaks',())):
                     keys=self.bank.segments(translation_role(role,text),text,preserve_breaks=True)
                 else:keys=[] if role=='hud' else self.bank.segments(translation_role(role,text) if self.slug=='WOLF' else role,text)

@@ -1683,6 +1683,39 @@ def v25_resource_scope_and_budget_tests(d):
     assert compact['coverage_by_kind']==groups and len(json.dumps(compact).encode())<65536
     print('WOLF_V25_READONLY_JSON_BUDGET_AND_RESOURCE_SCOPE_TOTALS_OK',flush=True)
 
+def v26_plain_drawn_menu_tests(d):
+    from wolf_text import plain_menu_rows,drawn_label_rows,width
+    # Independently drawn neutral labels; preserve unknown title, whitespace,
+    # CRLF/LF, order, command bytes, and original geometry.
+    source='Save\r\n Equipment \nGuild\nConfig\r\nItems\nTitle\nReturn to Office'
+    rows=plain_menu_rows(source)
+    assert len(rows)==7 and rows[2]==('Guild','','','\n')
+    assert ''.join(a+b+c+e for a,b,c,e in rows)==source
+    assert not plain_menu_rows('Open the door.\nWait here.\nReturn later.\nSave')
+    assert not plain_menu_rows('Save\nLoad\nConfig\nGuild\nMarket')
+    assert not plain_menu_rows('Save\nLoad\nConfig\nSave')
+    assert not plain_menu_rows('Save\nLoad\nConfig\nItems\n\\v[1]')
+    assert not plain_menu_rows('Save\nLoad\nConfig\nItems\nPath/abc')
+    assert plain_menu_rows(source+'\n') and not plain_menu_rows(source+'\n\n')
+    bank=WolfBank(d,d,'neutral-v26',collections.defaultdict(int))
+    keys=list(dict.fromkeys(k for _,label,_,_ in drawn_label_rows(source) if label for k in bank.segments('choice',label)))
+    assert all(role=='choice' for role,_ in keys) and ('choice','Guild') not in keys and len(keys)==6
+    rows=[cmd(150,[source.encode()],[32,0,0,1,1,1,255,0,0,100,0]),
+          cmd(150,[source.encode()],[48,0,0,1,1,1,255,0,0,100,0]),
+          cmd(122,[source.encode()],[1,0,0])]
+    e=b'\x8e'+u(0)+bytes(11)+st(b'Neutral')+u(len(rows))+b''.join(rows)+b'\x01'+u(0)+st(b'')+b'\x8f'+u(0)*5+b'\x90'+u(0)+st(b'')*100+b'\x91'+st(b'')+b'\x91'
+    r=Resource(b'\0W\0\0OLUFC\0\x90'+u(1)+e+b'\x90')
+    assert len(r.slots)==1 and r.slots[0][2]=='picture'
+    localized,n,c=r.build(bank.lookup)
+    target=r.reopen(localized)
+    assert n==1 and c==0 and r.same_structure(target)
+    assert target.slots[0][3]=='Guardar\r\n Equipo \nGuild\nAjustes\r\nObjetos\nTítulo\nVolver a oficina'
+    assert width(target.slots[0][3])<=r.slots.limits[r.slots[0][0]]
+    assert r.status_rows_applied==6 and r.status_rows_pending==0
+    # Non-rendered same literal fields must remain unchanged.
+    assert localized.count(source.encode())==2
+    print('WOLF_V26_PICTURE_MENU_ROWS_OK',flush=True)
+
 def run():
     with tempfile.TemporaryDirectory() as d:
         # Match lectura.py: its executable directory is already resolved.
@@ -1700,6 +1733,7 @@ def run():
         v23_neutral_menu_and_json_inventory(d)
         v24_worker_report_budget_tests(d)
         v25_resource_scope_and_budget_tests(d)
+        v26_plain_drawn_menu_tests(d)
         stats=collections.defaultdict(int);bank=WolfBank(d,d,'neutral',stats)
         assert bank.lookup('choice','Start')=='Jugar'
         assert bank.lookup('choice','Continue')=='Seguir'

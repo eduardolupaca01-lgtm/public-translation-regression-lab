@@ -667,6 +667,38 @@ def status_panel_rows(text):
         result.append((m[1]+m[2],m[3],m[4]+m[5]+m[6],rows[2*i+1] if 2*i+1<len(rows) else ''))
     return result
 
+# A single verified text-picture can draw an entire ordinary menu. Do
+# not treat its independent lines as one dialogue or alter the row order.
+# Match a closed vocabulary of neutral navigation labels only; one unknown
+# title-cased single-word row may be retained literally, never sent to MT.
+PLAIN_MENU_LABELS=frozenset({
+    'items','item','techniques','skills','status','equipment','equip','save','load',
+    'config','settings','options','system','title','title screen','return to office',
+    'objectives','objective','map','back','go back','exit','quit','continue',
+    'new game','start','load game','save game','tutorial','help',
+})
+def plain_menu_rows(text):
+    parts=re.split(r'(\r\n|\r|\n)',text)
+    rows=parts[::2]
+    if rows and not rows[-1] and len(rows)>1:rows=rows[:-1]
+    if not 4<=len(rows)<=20:return None
+    result=[];known=set();unknown=0
+    for i,row in enumerate(rows):
+        m=re.fullmatch(r'([ \t]*)([A-Za-z][A-Za-z ]{0,39}?)([ \t]*)',row)
+        if not m:return None
+        pre,label,post=m.groups();key=label.casefold()
+        ending=parts[2*i+1] if 2*i+1<len(parts) else ''
+        if key in PLAIN_MENU_LABELS:
+            if key in known:return None
+            known.add(key);result.append((pre,label,post,ending))
+        elif re.fullmatch(r'[A-Z][a-z]{1,23}',label) and not unknown:
+            unknown+=1;result.append((row,'','',ending))
+        else:return None
+    return result if len(known)>=4 else None
+
+def drawn_label_rows(text):
+    return status_panel_rows(text) or plain_menu_rows(text)
+
 def compatible(text):
     text=text.translate(str.maketrans({'—':'-','–':'-','‑':'-','−':'-','…':'...','“':'"','”':'"','„':'"','‘':"'",'’':"'",'ʼ':"'",'‹':"'",'›':"'",'«':'"','»':'"','¿':'','¡':'',' ':' ',' ':' ','：':':'}))
     return text.translate(str.maketrans('áéíóúüñÁÉÍÓÚÜÑ','aeiouunAEIOUUN'))
@@ -1221,12 +1253,14 @@ class Resource:
             elif role=='hud':
                 terms={'Condition:':'Estado:','Affection:':'Afecto:','Interest:':'Interés:'}
                 dst=''.join(part if i%2 else re.sub(r'Condition:|Affection:|Interest:',lambda m:terms[m[0]],part) for i,part in enumerate(re.split('('+ESCAPE.pattern+')',src)))
-            elif role=='picture' and (status:=status_panel_rows(src)):
+            elif role=='picture' and (status:=drawn_label_rows(src)):
                 # These rows are separate UI labels, not a dialogue. Apply
                 # independently validated labels rather than discard the
                 # entire dashboard if one unrelated row does not fit.
                 result=[];limit=self.slots.limits.get(start,width(src))
                 for prefix,label,suffix,ending in status:
+                    if not label:
+                        result.append(prefix+suffix+ending);continue
                     translated=lookup('choice',label)
                     if translated and translated!=label:
                         try:translated,_=display_encoding(translated,self.codec,self.ascii_compat)
