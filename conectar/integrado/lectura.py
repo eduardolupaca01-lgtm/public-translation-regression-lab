@@ -42,7 +42,7 @@ class Session:
         self.live=dict(connected=False,resource_replacements=0,resource_choices=0,native_replacements=0,native_choices=0,
                        skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
         self.worker=dict(state='starting',reason='',last_error='',messages=0,choices=0,indexed=0,pending=0)
-        if self.slug=='WOLF':self.worker['build_revision']='V34-WOLF-LegacyReadPath'
+        if self.slug=='WOLF':self.worker['build_revision']='V35-WOLF-Dialogos'
         self.opus=dict(ready=False,state='standby',translated=0,cached=0,rejected=0,dictionary=0,errors=0)
         self.detail=False;self.startup_deadline=self.t0+15.0;self.wolf_persist_lock=threading.Lock()
     def persist(self,force=False):
@@ -73,7 +73,7 @@ class Session:
     def panel(self):
         l,o,w=self.live,self.opus,self.worker
         return '\n'.join(t for t in (
-            'IA Traductora | '+self.worker.get('engine_family',self.slug)+(' V34' if self.slug=='WOLF' else '')+' | F10',
+            'IA Traductora | '+self.worker.get('engine_family',self.slug)+(' V35' if self.slug=='WOLF' else '')+' | F10',
             'OPUS '+o['state']+' · '+w['state'],
             ('Bakin '+w['runtime_version']+' · '+w.get('language_hint','')+'→ES') if w.get('runtime_version') else '',
             ('JVM · '+w.get('runtime_mode','')+' · Catálogo '+str(w.get('catalog_entries',0))) if w.get('engine_family')=='Java/libGDX' else '',

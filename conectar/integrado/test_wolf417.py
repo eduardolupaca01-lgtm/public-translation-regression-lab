@@ -2223,6 +2223,50 @@ def v33_verified_mixed_scene_pipeline_tests(d):
     assert w['catalog_imports']['Evtext']['preserved_localized_files']==1 and pack.read_bytes()==b'neutral pack identity'
     print('WOLF_V33_MIXED_PRIMARY_ACTIVE_WRITE_PRESERVATION_AND_LOCAL_SESSION_OK',flush=True)
 
+def v35_mixed_reader_tests(d):
+    import hashlib,wolf_text as w
+    from unittest.mock import patch
+    from wolf_launch import automatic_queue_pass,background_wait_seconds
+    worker=dict(indirect_display_contract='mixed-v35',verified_evtext_reader=True,pending=3)
+    folder=Path(d)/'mixed35';folder.mkdir()
+    assert automatic_queue_pass(folder,worker) and background_wait_seconds(worker)==1.0
+    assert not automatic_queue_pass(folder,dict(worker,mixed_prepared_v35=True))
+    assert not automatic_queue_pass(folder,dict(worker,pending=0))
+    assert not automatic_queue_pass(folder,dict(worker,indirect_display_contract='absent'))
+    (folder/'wolf-preparation.txt').write_text('fast')
+    assert not automatic_queue_pass(folder,worker)
+    def select(profile,name=b'neutral',msg=b'Welcome to town.',mode=4114):
+        review=Slots();review.indirect_display_profile=profile
+        commands(Reader(u(1)+cmd(300,[name,msg],[0,mode,1,2,3])),collections.Counter(),'cp932',False,review)
+        return review
+    with patch.dict(w.MIXED_CALLS,{hashlib.sha256(b'neutral').hexdigest():((4114,5),)}):
+        rows=select('mixed-v35')
+        assert len(rows)==1 and rows[0][3]=='Welcome to town.' and rows[0][0] in rows.preserve_breaks
+        assert not select(None) and not select('mixed-v35',mode=4115)
+        assert not select('mixed-v35',b'other') and not select('mixed-v35',msg=b'Picture/image.png')
+    labels=Slots();labels.indirect_display_profile='mixed-v35';labels.event=159;labels.common_event=True
+    assert w.mixed_label(labels,18,122,[1600005,0],[(0,1,b'Quantity')],0)
+    assert not w.mixed_label(labels,17,122,[1600005,0],[(0,1,b'Quantity')],0)
+    labels.common_event=False
+    assert not w.mixed_label(labels,18,122,[1600005,0],[(0,1,b'Quantity')],0)
+    raw='/wait\r\nVisitor:\r\n*Knock* Open the door.\r\n/end'
+    result,n,missing,_=w.npc_script_value(raw,lambda text:'*Toc* Abre la puerta.','cp932',True,True)
+    assert (n,missing)==(1,0) and result==raw.replace('*Knock* Open the door.','*Toc* Abre la puerta.')
+    assert w.npc_script_value(raw,lambda text:'/skip','cp932',True,True)[0]==raw
+    text=b'/wait\r\nSi\r\n'
+    catalog=ExternalCatalog(text,'verified_evtext')
+    assert catalog.slots and catalog.build(lambda *a:'Sí')==(text,0,0) and not catalog.applied_offsets
+    from wolf_launch import merge_mixed_coverage,retained_slot_coverage
+    text=b'/wait\r\nOpen the gate.\r\n/wait\r\nRead the book.\r\n'
+    catalog=ExternalCatalog(text,'verified_evtext')
+    old=text.replace(b'Open the gate.',b'Abre la puerta.')
+    prior=retained_slot_coverage(catalog,old)
+    proposal=catalog.build(lambda role,s:'Lee el libro.' if 'book' in s else s)[0]
+    merged,offsets=merge_mixed_coverage(catalog,old,proposal,prior)
+    assert len(offsets)==2 and merged==old.replace(b'Read the book.',b'Lee el libro.')
+    assert not merge_mixed_coverage(catalog,old,proposal.replace(b'/wait',b'/fin'),prior)
+    print('WOLF_V35_MIXED_READER_NPC_CONTROLS_AND_READBACK_OK',flush=True)
+
 def v34_legacy_native_read_path_tests(d):
     import ctypes
     from wolf_runtime import (executable_profile,address_limit,scan_committed,
@@ -2349,6 +2393,7 @@ def run():
         v32_verified_catalog_and_diagnostics_tests(d)
         v33_verified_mixed_scene_pipeline_tests(d)
         v34_legacy_native_read_path_tests(d)
+        v35_mixed_reader_tests(d)
         v30_windows_local_opus(d)
         stats=collections.defaultdict(int);bank=WolfBank(d,d,'neutral',stats)
         assert bank.lookup('choice','Start')=='Jugar'

@@ -25,7 +25,7 @@ jobs:
           python conectar/base.py
           python conectar/integrado/verify_wolf_isolation.py
   wolf-neutral:
-    if: github.ref == 'refs/heads/feature/engine-18-wolf-rpg' && (contains(github.event.head_commit.message, '[solo-wolf-neutral]') || contains(github.event.head_commit.message, '[wolf-v34-pilot]'))
+    if: github.ref == 'refs/heads/feature/engine-18-wolf-rpg' && (contains(github.event.head_commit.message, '[solo-wolf-neutral]') || contains(github.event.head_commit.message, '[wolf-v35-pilot]'))
     needs: base
     runs-on: ubuntu-latest
     timeout-minutes: 6
@@ -72,7 +72,7 @@ jobs:
           python -B wolf_legacy_native_lab.py $archive --visual
           if ($LASTEXITCODE -ne 0) { throw "LEGACY_NATIVE_PRESENTATION_UNCONFIRMED" }
   windows:
-    if: always() && needs.base.result == 'success' && (needs.wolf-legacy-native-lab.result == 'success' || (needs.wolf-legacy-native-lab.result == 'skipped' && !contains(github.event.head_commit.message, '[wolf-v34-pilot]'))) && !contains(github.event.head_commit.message, '[solo-regresion]') && !contains(github.event.head_commit.message, '[solo-wolf-neutral]') && github.ref == 'refs/heads/feature/engine-18-wolf-rpg' && !contains(github.event.head_commit.message, '[solo-android]')
+    if: always() && needs.base.result == 'success' && (needs.wolf-legacy-native-lab.result == 'success' || (needs.wolf-legacy-native-lab.result == 'skipped' && !contains(github.event.head_commit.message, '[wolf-v35-pilot]'))) && !contains(github.event.head_commit.message, '[solo-regresion]') && !contains(github.event.head_commit.message, '[solo-wolf-neutral]') && github.ref == 'refs/heads/feature/engine-18-wolf-rpg' && !contains(github.event.head_commit.message, '[solo-android]')
     needs: [base, wolf-legacy-native-lab]
     runs-on: windows-2022
     timeout-minutes: 45
@@ -251,7 +251,7 @@ jobs:
           Get-FileHash Servidor.7z
       - uses: actions/upload-artifact@v4
         with:
-          name: Servidor-20-WOLF-V34-Piloto-Legacy-x64
+          name: Servidor-20-WOLF-V35-x64
           path: Servidor.7z
           if-no-files-found: error
           retention-days: 21

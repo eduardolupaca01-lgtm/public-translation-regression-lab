@@ -16,7 +16,7 @@ PATTERN=re.compile(r'[A-Za-z0-9_][A-Za-z0-9_-]{0,63}')
 HEX=re.compile(r'[a-f0-9]{64}')
 TEXT_EXT={'.mps','.dat','.project','.txt','.csv','.tsv','.json','.data','.wolf'}
 FIXED_FOLDERS=('MapData','Text','Evtext','AddLanguage','EventCSV')
-STATS=('native_basic_mode','archive_phase','archive_formats','native_status','native_core_files',
+STATS=('mixed_prepared_v35','native_basic_mode','archive_phase','archive_formats','native_status','native_core_files',
        'native_locale_core','native_companion_status','catalog_imports','legacy_path_acp','legacy_path_aliases',
        'legacy_path_unresolved','legacy_asset_aliases','legacy_asset_unresolved','disk_verified_resources',
        'opening_pending','static_pending','candidate_keys','unresolved_keys','rejected_keys','npc_script_fields',

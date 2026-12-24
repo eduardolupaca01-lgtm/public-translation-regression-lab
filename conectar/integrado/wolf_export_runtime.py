@@ -499,6 +499,8 @@ class WolfExportAdapter(Adapter):
             return
         self.wolf_alias_sources=legacy_aliases(self.wolf_source,self.copy,self.side,w,basic_folder=self.wolf_basic_folder)
         self.wolf_script_alias_sources=legacy_script_aliases(self.home,self.copy,self.side,w,self.wolf_basic_folder)
+        if w.get('indirect_display_contract')=='mixed-v35':
+            w['mixed_prepared_v35']=not self.pending and not self.s.done.is_set()
         if self.dirty or not save_ready(self):
             raise ValueError('WOLF_PREPARACION_ESCRITURA')
         w.update(offline_remaining=len(self.pending),offline_rejected=w.get('rejected_keys',0),
@@ -537,6 +539,16 @@ class WolfExportAdapter(Adapter):
                     self.dirty.difference_update(native.active)
         super().flush(limit,after_exit)
 
+    def start_mixed_observer(self):
+        # Observe during segmentation. The observer only queues hints, and
+        # the main thread resolves them against indexed targets afterwards.
+        if evtext_focus(self.side,self.docs):return
+        self.wolf_live_by_file={p:[] for p,d in self.docs.items() if getattr(d,'kind',None)=='verified_evtext'}
+        maps=legacy_map_targets(self.wolf_exe_profile,self.copy,self.docs)
+        self.wolf_live_by_file.update({p:[] for p in maps})
+        self.worker['legacy_live_map_queue']=bool(maps)
+        self.start_evtext_observer()
+
     def index(self):
         self.evtext_by_file={}
         self.evtext_focus_target=None
@@ -561,6 +573,12 @@ class WolfExportAdapter(Adapter):
                         for p in targets:
                             if p in map_targets:self.wolf_live_by_file[p].append(key)
             if any(self.evtext_by_file.values()):
+                if (self.worker.get('indirect_display_contract')=='mixed-v35'
+                        and getattr(self,'wolf_offline',False) and self.evtext_focus_source!='manual'):
+                    # A player can interrupt preparation. Prioritize immutable
+                    # UI and NPC pages before streaming the rest of the game.
+                    urgent=set(self.wolf_interaction_keys)
+                    order.sort(key=lambda k:k not in urgent)
                 self.pending.clear();self.pending.extend(order)
                 # Use the existing bounded CPU batch path for large verified
                 # TXT queues. No extra threads, relaxed checks or new slots.

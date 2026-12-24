@@ -368,8 +368,37 @@ def my_display_fields(profile,event,line,op,args,fields,route,common=False):
     if event==1267 and shape in MY_HEADING_NAMES.get(name,()):return {1:'choice'}
     return {}
 
+# Mixed 2.x reader. Bind only audited literal display arguments. Named
+# destinations, numeric selectors, paths and unverified calls stay private.
+MIXED_CORE='24700fccc75cf5e4502f3eccbd6d22446de76cf59e7a6f20f5b5f5674fdf7655'
+MIXED_PROJECT='827de867f2f796b319b9a3ec4a5660465cf58da868abd71acd8898781c6238b3'
+MIXED_NPC_COLUMNS=frozenset((2,3,4,5,6,7,9,11,15,16,17,18,19,20,22,24))
+MIXED_CALLS={
+    '0437efa34eb65c43b51487e57c6dc0c15e3500b63307772cad5229bfb4c66d6a':((4114, 5), (4115, 6)),
+    'ee2019a3cc20117dd40df90f013140e641c6271e4a2faed729bc5ce5be9222d3':((4114, 5),),
+    'e43c5ab7aba9c3856907cf91532c418429dad92d936f94d43577d15bd41b4bd7':((4114, 5),),
+    '5322e8e247f3541de06781635e42efcb6578309a7dc0aa29ab242a93e49f7b9a':((4114, 5), (16781330, 6)),
+    '5e1bc712004123b76ce8a3c3a1be9914f706b21b39acc57279c0a13fb964dba0':((4113, 4),),
+    '495201d0ee5f755e2fdc8376c1e00e23b2a7b6b5c34bd488072f7c1efb13db55':((4113, 4),),
+}
+MIXED_LABELS={
+    **{(142,i):1600006 for i in (171,174,177,348,352,356)},
+    **{(142,i):1600005 for i in (229,232,313)},
+    **{(142,i):1600007 for i in (254,257,260,263,268,271,274,277)},
+    (159,18):1600005,(159,21):1600005,
+}
+def mixed_label(review,line,op,args,fields,route):
+    return (op==122 and not route and len(fields)==1 and bool(fields[0][2])
+            and getattr(review,'indirect_display_profile',None)=='mixed-v35'
+            and getattr(review,'common_event',False)
+            and args==[MIXED_LABELS.get((review.event,line)),0])
+
 def verified_indirect_display(profile,op,args,fields,route):
     if route or len(fields)<2 or not fields[1][2]:return None
+    if profile=='mixed-v35' and op==300 and len(fields)==2 and len(args)>=2 and args[0]==0:
+        key=hashlib.sha256(fields[0][2]).hexdigest()
+        if (args[1],len(args)) in MIXED_CALLS.get(key,()) and b'/' not in fields[1][2]:
+            return 'dialogue'
     if profile=='my-v210' and op==300 and len(args)>=2 and args[0]==0:
         name=hashlib.sha256(fields[0][2]).hexdigest()
         if len(fields)==3 and len(args)==4 and args[1]==12320 and name in MY_WRAPPER_NAMES:
@@ -522,6 +551,9 @@ def commands(r,counts,encoding,extra=False,review=None):
                 review.events[start]=review.event;counts['dialogue']+=1
             except UnicodeError:pass
             role='choice';selected=fields[2:4];counts['variable_choice']+=2
+        elif mixed_label(review,line,op,args,fields,route):
+            role='choice';selected=fields[:1];counts['variable_choice']+=1
+            review.interaction_fields[fields[0][0]]='shop_labels' if review.event==159 else 'menu_labels'
         elif verified_indirect_display(getattr(review,'indirect_display_profile',None),op,args,fields,route):
             role='dialogue';selected=fields[1:2];counts['variable_dialogue']+=1;counts['indirect_display_dialogue']+=1
         elif getattr(review,'display_call_profile',False) and op==300 and len(args)==4 and args[:2]==[0,4113] and len(fields)==2 and route==0 and hashlib.sha256(fields[0][2]).hexdigest()==DISPLAY_CALL_NAME:
@@ -568,6 +600,9 @@ def commands(r,counts,encoding,extra=False,review=None):
                     if isinstance(review,Slots):
                         review.events[start]=getattr(review,'event',-1)
                         if getattr(review,'map_page',None) is not None:review.slot_pages[start]=review.map_page
+                        if op==300 and getattr(review,'indirect_display_profile',None)=='mixed-v35':
+                            review.preserve_breaks.add(start)
+                            review.interaction_fields[start]='conversation'
                         if op==101:review.native_dialogue[start]=getattr(review,'layout_group',getattr(review,'event',-1))
                         elif op==150 and role=='picture':review.picture_geometry[start]=(getattr(review,'layout_group',getattr(review,'event',-1)),tuple(args))
                     if getattr(review,'variable_dialogue',False) and getattr(review,'event',-1) in (110,111,112,113,114):review.priority.add(start)
@@ -1045,7 +1080,9 @@ def typed_npc_line_visible(line):
     visible=re.sub(r'\\[cCiI]\[[0-9]{1,6}\]','',line)
     txt=visible.strip()
     if re.fullmatch(r"[A-Za-zÀ-ÿぁ-ヿ一-鿿0-9 .’'・-]{1,35}[:：]",txt):return False
-    if txt.startswith(('*','@','#','$','<','[','【','※','◆','■','●','＞','>','＝','=')):return False
+    if txt.endswith((':','：')):return False
+    if txt.startswith('*') and not re.match(r"^\*[^*/\\#%\r\n]+\*",txt):return False
+    if txt.startswith(('@','#','$','<','[','【','※','◆','■','●','＞','>','＝','=')):return False
     if any(c in visible for c in ('<','>','{','}','|','_','=')):return False
     if npc_line_visible(visible):return True
     return bool(re.search(r'[ぁ-ヿ一-鿿]',txt) and not txt.startswith(('END','VAL','EVT','CEL','PFD','!','%','/','\\')) and
@@ -1118,6 +1155,7 @@ def database_ui_priority(table,field,source,role,row=None):
 def database(body,project,codec,fmt,review,evidence=None):
     r=Reader(body)
     schema=project.tables if isinstance(project,_BoundDatabaseSchema) else read_project(project,codec,review)
+    mixed_project=isinstance(project,bytes) and hashlib.sha256(project).hexdigest()==MIXED_PROJECT
     n=r.count(2000)
     require(n==len(schema),'DB_SCHEMA');counts=collections.Counter(database=1,tables=n)
     if evidence is not None:require(len(evidence)==n,'DB_EXPORT_TABLAS')
@@ -1168,6 +1206,10 @@ def database(body,project,codec,fmt,review,evidence=None):
                 role=database_role(table,field,row)
                 interaction=interaction_database_role(table,field)
                 typed_npc=(not isinstance(project,_BoundDatabaseSchema) and typed_npc_conversation(table,field))
+                # The repeated NPC columns contain multiple independent
+                # pages interleaved with actor names and slash commands.
+                if mixed_project and table_idx==2 and i in MIXED_NPC_COLUMNS and NPC_LINE_BREAK.search(source):
+                    typed_npc=True
                 if typed_npc and any(active for active,_ in npc_script_parts(source,True)):
                     role='dialogue';review.npc_scripts.add(start);review.typed_npc_scripts.add(start)
                     counts['npc_script_fields']+=1;interaction=('dialogue','npc')
@@ -1244,7 +1286,7 @@ class Resource:
         self.display_call_profile=(hashlib.sha256(data).hexdigest() in DISPLAY_CALL_CORES) if display_call_profile is None else display_call_profile
         self.slots.display_call_profile=self.display_call_profile
         resource_hash=hashlib.sha256(data).hexdigest()
-        self.indirect_display_profile=indirect_display_profile or ('my-v210' if resource_hash==MY_DISPLAY_CORE else 'cos-en' if resource_hash in DISPLAY_CALL_CORES else None)
+        self.indirect_display_profile=indirect_display_profile or ('mixed-v35' if resource_hash==MIXED_CORE else 'my-v210' if resource_hash==MY_DISPLAY_CORE else 'cos-en' if resource_hash in DISPLAY_CALL_CORES else None)
         self.slots.indirect_display_profile=self.indirect_display_profile
         # Reopen inherits the proven profile, but only a matching schema enables it.
         if isinstance(project,bytes) and hashlib.sha256(project).hexdigest()==MY_DB_PROOF[1] and (resource_hash==MY_DB_PROOF[0] or indirect_display_profile=='my-v210-db'):

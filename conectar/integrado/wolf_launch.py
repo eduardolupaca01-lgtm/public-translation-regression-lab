@@ -51,8 +51,12 @@ def automatic_queue_pass(side,worker):
     # scripts before play because it can retain loaded pages/aliases.
     # Ordinary nonlegacy titles keep their original startup policy unless
     # newly discovered typed interaction keys still need preparation.
-    if worker.get('verified_evtext_reader'):return False
-    if worker.get('legacy_evtext_state')!='validated_reader' and not worker.get('interaction_pending_keys',0):return False
+    if worker.get('indirect_display_contract')=='mixed-v35':
+        # A loaded database cannot be safely swapped under the player.
+        # Finish pending pages before play. Paused passes reuse the vault.
+        if not worker.get('pending',0) or worker.get('mixed_prepared_v35'):return False
+    elif worker.get('verified_evtext_reader'):return False
+    elif worker.get('legacy_evtext_state')!='validated_reader' and not worker.get('interaction_pending_keys',0):return False
     if not (worker.get('pending',0) or worker.get('interaction_scan_revision')!=31 or worker.get('interaction_pending_keys',0)):return False
     from wolf_memory import ordinary
     cfg=side/'wolf-preparation.txt'
@@ -96,6 +100,7 @@ def preparation_budget(mode,startup,warm=False,wolf=True):
 def background_wait_seconds(worker):
     # The verified mixed reader has tens of thousands of pending fields.
     # If window detection misses an existing game, do not idle for 45s.
+    if worker.get('indirect_display_contract')=='mixed-v35':return 1.0
     return 8.0 if worker.get('verified_evtext_reader') else 45.0
 
 def background_needed(worker):
@@ -437,3 +442,35 @@ def retained_slot_coverage(doc,current):
         if any(ESCAPE.findall(src)!=ESCAPE.findall(dst) for (_,_,_,src),(_,_,_,dst) in pairs):return None
         return {a for (a,_,_,src),(_,_,_,dst) in pairs if src!=dst}
     except (ValueError,OSError,UnicodeError,IndexError):return None
+
+def merge_mixed_coverage(doc,current,proposal,previous):
+    """Retain verified prior fields without rolling back new, unrelated pages.
+    Only use uncompressed, layout-independent resources and verified scripts.
+    Both inputs and the result must preserve original controls and structure.
+    """
+    from wolf_text import Resource
+    from wolf_catalog import ExternalCatalog
+    script=isinstance(doc,ExternalCatalog) and doc.kind=='verified_evtext'
+    if not script and (not isinstance(doc,Resource) or doc.compressed or doc.slots.layout or doc.slots.menu_groups):return None
+    added=doc.applied_offsets-previous
+    if not added:return None
+    try:
+        if retained_slot_coverage(doc,current)!=previous or retained_slot_coverage(doc,proposal)!=doc.applied_offsets:return None
+        old,new=doc.reopen(current),doc.reopen(proposal)
+        missing=previous-doc.applied_offsets
+        if script:
+            # Retain an entire old page if a partially rebuilt page lost a
+            # line. Do not splice together alternative dialogue layouts.
+            keep={a for group in doc.groups() if any(p in missing for p,*_ in group) for a,*_ in group}
+        else:keep=missing
+        chunks=[];pos=0
+        for (a,*_),prior,updated in zip(doc.slots,old.slots,new.slots):
+            if a not in keep:continue
+            i,j=updated[:2];p,q=prior[:2]
+            chunks.extend((new.body[pos:i],old.body[p:q]));pos=j
+        chunks.append(new.body[pos:])
+        raw=(doc.bom+''.join(chunks).encode(doc.codec,errors=doc.codec_errors)) if script else doc.prefix+b''.join(chunks)
+        actual=retained_slot_coverage(doc,raw)
+        if not actual or not previous<actual:return None
+        return raw,actual
+    except (ValueError,IndexError,UnicodeError,OSError):return None

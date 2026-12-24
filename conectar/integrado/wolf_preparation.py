@@ -65,7 +65,9 @@ class PreparationWindow:
                         msg=(f'Preparando traducciones antes de jugar.\r\n'
                              f'Cola inicial {total}    Pendientes {left}\r\n'
                              f'Nuevas {o.get("translated",0)}    Rechazos {o.get("rejected",0)}\r\n'
-                             'Jugar ahora guarda el avance y continúa en segundo plano.')
+                             + ('Si juegas ahora pueden quedar textos pendientes hasta volver a abrir.'
+                                if w.get('indirect_display_contract')=='mixed-v35' else
+                                'Jugar ahora guarda el avance y continúa en segundo plano.'))
                     else:
                         msg='Verificando la copia y leyendo los textos pendientes.'
                 elif w.get('fast_ready_state')=='special_recovery':

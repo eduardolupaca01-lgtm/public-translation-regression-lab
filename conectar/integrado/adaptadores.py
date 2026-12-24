@@ -383,11 +383,14 @@ class Adapter:
                         if candidate.is_file() and safe(candidate) and candidate.resolve().is_relative_to(root.resolve()) and candidate.stat().st_size<=32<<20:
                             map_call_cores[folder]=digest(candidate)
                     except (OSError,ValueError):pass
-            from wolf_text import MY_DISPLAY_CORE,DISPLAY_CALL_CORES
+            from wolf_text import MY_DISPLAY_CORE,DISPLAY_CALL_CORES,MIXED_CORE
             indirect_map=None
             try:
                 common=basic/'CommonEvent.dat'
-                if safe(common) and common.is_file() and common.stat().st_size<=32<<20 and digest(common)==MY_DISPLAY_CORE:
+                core=digest(common) if safe(common) and common.is_file() and common.stat().st_size<=32<<20 else None
+                if core==MIXED_CORE:
+                    indirect_map='mixed-v35'
+                elif core==MY_DISPLAY_CORE:
                     indirect_map='my-v210'
                 elif map_call_cores and set(map_call_cores.values())==set(DISPLAY_CALL_CORES):
                     indirect_map='cos-en'
@@ -572,6 +575,8 @@ class Adapter:
             # Parsing is not proof of on-screen presentation. Keep that gate separate.
             from wolf_text import opening_priority
             self.worker['opening_resources']=opening_priority(self.docs)
+            if self.wolf_running and self.worker.get('indirect_display_contract')=='mixed-v35' and hasattr(self,'start_mixed_observer'):
+                self.start_mixed_observer()
         ordered={};all_keys=set();all_static=set()
         # Un primer bloque de cada mapa antes de completar los guiones largos.
         heads={};labels={};openers={};opening_all={};completions={};static_keys={};scene_heads={};visible_misses={};ui_keys={};interaction_keys={}
@@ -950,10 +955,16 @@ class Adapter:
                         previous=retained_slot_coverage(doc,current)
                         if previous is None:raise ValueError('COPIA_DISTINTA')
                         if not previous.issubset(getattr(doc,'applied_offsets',set())):
-                            raw=current;doc.applied_offsets=previous
+                            merged=None
+                            if self.worker.get('indirect_display_contract')=='mixed-v35':
+                                from wolf_launch import merge_mixed_coverage
+                                merged=merge_mixed_coverage(doc,current,raw,previous)
+                            if merged:
+                                self.worker['mixed_merges']=self.worker.get('mixed_merges',0)+1
+                            raw,doc.applied_offsets=merged or (current,previous)
                             if hasattr(doc,'probe_pairs'):doc.probe_pairs=[]
                             sync_alias=None
-                            count=len(previous);options=sum(a in previous and role=='choice' for a,_,role,_ in doc.slots)
+                            count=len(doc.applied_offsets);options=sum(a in doc.applied_offsets and role=='choice' for a,_,role,_ in doc.slots)
                             self.worker['prior_coverage_preserved']=self.worker.get('prior_coverage_preserved',0)+1
                     if current!=raw:
                         if current!=doc.source and not doc.same_structure(doc.reopen(current)):raise ValueError('COPIA_DISTINTA')

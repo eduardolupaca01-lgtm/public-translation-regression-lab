@@ -287,6 +287,11 @@ class ExternalCatalog:
         if result[1]:
             reopened=self.reopen(result[0])
             self.applied_offsets={old[0] for old,new in zip(self.slots,reopened.slots) if old[3]!=new[3]}
+            if self.kind in EVTEXT_KINDS:
+                # CP932 fallback can serialize to the unchanged source.
+                # Count only actual differences after re-parsing the file.
+                result=(result[0],len(self.applied_offsets),
+                        sum(1 for a,_,role,_ in self.slots if a in self.applied_offsets and role=='choice'))
             if self.kind=='verified_evtext':
                 self.probe_pairs=[(old[3],new[3]) for old,new in zip(self.slots,reopened.slots)
                                   if old[3]!=new[3] and 18<=len(old[3])<=240 and 18<=len(new[3])<=240][:24]
