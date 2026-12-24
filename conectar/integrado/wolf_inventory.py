@@ -119,7 +119,7 @@ def audit_unselected_json(path, byte_limit, node_limit=8192):
     return {'shape':shape,'bytes':len(data),**dict(counts),'max_depth':max_depth,
             'audit_only':True,'presentation_verified':False}
 
-def metadata_inventory(root, selected, max_entries=50000, max_seconds=2.0, probe_unselected=False, max_headers=512, audit_maps=False, max_map_bytes=8<<20, audit_json=False, max_json_bytes=4<<20):
+def metadata_inventory(root, selected, max_entries=50000, max_seconds=2.0, probe_unselected=False, max_headers=512, audit_maps=False, max_map_bytes=8<<20, audit_json=False, max_json_bytes=12<<20):
     """Counts only existing filename types and selection by the structural reader.
     Files not selected may be config, documentation, data, archives, or text;
     never infer that they are dialogue. Opt-in 64-byte signature probes use
@@ -131,9 +131,9 @@ def metadata_inventory(root, selected, max_entries=50000, max_seconds=2.0, probe
             'ancillary_extensions':{},'media_extensions':{},'unselected_header_hints':{},'unselected_header_records':[],
             'header_probe_enabled':bool(probe_unselected),'header_probe_limited':False,'header_probe_errors':0,
             'map_audit_enabled':bool(audit_maps),'map_audit_limited':False,'map_audit_failures':0,
-            'map_audit_totals':{},'json_audit_enabled':bool(audit_json),'json_audit_limited':False,'json_audit_failures':0,'json_audit_totals':{}}
+            'map_audit_totals':{},'json_audit_enabled':bool(audit_json),'json_audit_limited':False,'json_audit_failures':0,'json_audit_totals':{},'json_audit_bounds':{}}
     if not ordinary(root) or not root.is_dir():report['limited']=True;return report
-    counts=Counter();media=Counter();ancillary=Counter();hints=Counter();map_totals=Counter();json_totals=Counter();unselected=[];start=time.monotonic();limit=max(0,int(max_entries))
+    counts=Counter();media=Counter();ancillary=Counter();hints=Counter();map_totals=Counter();json_totals=Counter();json_bounds=Counter();unselected=[];start=time.monotonic();limit=max(0,int(max_entries))
     def onerror(error):
         report['enumeration_errors']+=1
     for base, dirs, files in os.walk(root,followlinks=False,onerror=onerror):
@@ -196,36 +196,64 @@ def metadata_inventory(root, selected, max_entries=50000, max_seconds=2.0, probe
                         map_totals['maps']+=1
                         for k in ('bytes','presentation_slots','parsed_string_fields','metadata_fields'):map_totals[k]+=result[k]
         if ext=='.json' and audit_json:
-            limit=min(128<<10,max(0,int(max_json_bytes)-json_totals['probed_bytes']))
-            if limit<=0 or time.monotonic()-start>max_seconds:
-                report['json_audit_limited']=True;record['json_audit_state']='bounded'
+            remaining=max(0,int(max_json_bytes)-json_totals['probed_bytes'])
+            per_file=128<<10
+            reason=None
+            if time.monotonic()-start>max_seconds:reason='deadline'
+            elif remaining<=0:reason='total_bytes'
             else:
                 try:
                     length=p.stat().st_size
-                    if not 0<length<=limit:raise ValueError('LIMITE')
-                    json_totals['probed_bytes']+=length
-                    result=audit_unselected_json(p,min(limit,length))
+                    if length>per_file:reason='per_file_bytes'
+                    elif length>remaining:reason='total_bytes'
+                    elif length<=0:raise ValueError('JSON_FORMAT')
+                    else:
+                        json_totals['probed_bytes']+=length
+                        result=audit_unselected_json(p,length)
+                        record['json_audit_state']='parsed_audit_only';record['json_audit']=result
+                        json_totals['files']+=1
+                        json_totals['shape_'+result['shape']]+=1
+                        for k in ('bytes','nodes','objects','arrays','keys','string_values','scalar_values'):
+                            json_totals[k]+=result.get(k,0)
                 except (OSError,ValueError) as exc:
-                    if isinstance(exc,ValueError) and str(exc)=='LIMITE':
-                        report['json_audit_limited']=True;record['json_audit_state']='bounded'
+                    if isinstance(exc,ValueError) and str(exc)=='LIMITE':reason='structural_bound'
                     else:
                         report['json_audit_failures']+=1;record['json_audit_state']='unparsed'
-                else:
-                    record['json_audit_state']='parsed_audit_only';record['json_audit']=result
-                    json_totals['files']+=1
-                    json_totals['shape_'+result['shape']]+=1
-                    for k in ('bytes','nodes','objects','arrays','keys','string_values','scalar_values'):
-                        json_totals[k]+=result.get(k,0)
+            if reason:
+                report['json_audit_limited']=True;record['json_audit_state']='bounded'
+                record['json_audit_bound']=reason;json_bounds[reason]+=1
         report['unselected_header_records'].append(record)
     report['map_audit_totals']=dict(map_totals)
     report['json_audit_totals']=dict(json_totals)
-    if audit_json and report['header_probe_limited'] and counts['.json']>json_totals['files']+report['json_audit_failures']:
-        report['json_audit_limited']=True
+    if audit_json:
+        # Distinguish unexamined files from a parsed but unverified JSON
+        # structure. No string content or paths enter this summary.
+        unseen=max(0,counts['.json']-json_totals['files']-report['json_audit_failures']-sum(json_bounds.values()))
+        if unseen:
+            report['json_audit_limited']=True;json_bounds['not_probed']=unseen
+        report['json_audit_bounds']=dict(json_bounds)
     report['unselected_header_hints']=dict(hints)
     if report['enumeration_errors']:report['limited']=True
     return report
 
 
+
+def summarize_resource_kinds(resources):
+    # Resource occurrences and lookups, not unique translations or evidence
+    # of presentation. Aggregate only already-computed coverage metadata.
+    groups={}
+    for row in resources:
+        kind=str(row.get('kind','resource'))
+        bucket=groups.setdefault(kind,Counter())
+        bucket['resources']+=1
+        for key in ('slots','applied','choices'):
+            bucket[key]+=int(row.get(key,0))
+        bucket['audit_only']+=int(bool(row.get('audit_only',False)))
+        bucket['disk_verified']+=int(bool(row.get('disk_verified',False)))
+        reasons=row.get('lookup_reasons',{})
+        for key in ('pending','rejected','filtered','ambiguous','protected','assembly','mixed_language'):
+            bucket['lookup_'+key]+=int(reasons.get(key,0))
+    return {k:dict(v) for k,v in groups.items()}
 
 WORKER_STATUS_BUDGET=60*1024
 # The Windows panel accepts worker.json up to 65536 bytes. Keep the full
@@ -257,7 +285,7 @@ def compact_worker_report(data,budget=WORKER_STATUS_BUDGET):
                'candidate_keys','resolved_keys','unresolved_keys','rejected_keys','static_pending',
                'prelaunch_applied','prelaunch_pending','background_applied','postexit_applied','next_open_applied',
                'preparation_complete','presentation_verified','coverage_report','coverage_status',
-               'coverage_signals','field_inventory','map_registry','metadata_inventory',
+               'coverage_signals','field_inventory','map_registry','metadata_inventory','coverage_by_kind',
                'diagnostic_bundle_file','diagnostic_bundle_state','diagnostic_bundle_bytes',
                'postexit_state','game_window_ready_ms')
     result={'worker_status_trimmed':True}

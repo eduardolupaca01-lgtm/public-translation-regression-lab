@@ -792,6 +792,9 @@ class Adapter:
                     field_inventory=dict(inventory),inventory_scope='parsed command string arguments and database row string fields; metadata counted separately; excludes catalogs, images, runtime-generated text and unparsed resources',
                     inventory_limited_resources=limited_resources,audit_limited_resources=audit_limited_resources,parsed_resource_gap=self.worker['parsed_resource_gap'],
                     skipped_resources=self.worker.get('skipped',0),skip_reasons=self.worker.get('skip_reasons',{}),native_core_files=self.worker.get('native_core_files',{}),native_core_validation=self.worker.get('native_core_validation','unverified'),native_csv_state=self.worker.get('native_csv_state','absent'),native_csv_runtime_verified=False,native_basic_mode=self.worker.get('native_basic_mode','default'),metadata_inventory=self.worker.get('metadata_inventory',{}),map_registry=self.worker.get('map_registry',{}),coverage_status=self.worker['coverage_status'],coverage_signals=pending_signals,disk_verified_resources=self.worker.get('disk_verified_resources',0))
+        from wolf_inventory import summarize_resource_kinds
+        self.worker['coverage_by_kind']=summarize_resource_kinds(resources)
+        report['coverage_by_kind']=self.worker['coverage_by_kind']
         report['event_csv']={k:self.worker.get('event_csv_'+k,False if k=='runtime_verified' else 'absent' if k=='state' else 0) for k in ('state','files','slots','applied','disk_verified','runtime_verified')}
         report['redundant_alternatives_skipped']=self.worker.get('redundant_alternatives_skipped',0)
         report['notification_dialogues']=self.worker.get('notification_dialogues',0)

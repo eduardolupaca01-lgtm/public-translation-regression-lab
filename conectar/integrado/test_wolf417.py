@@ -1656,6 +1656,33 @@ def v24_worker_report_budget_tests(d):
     assert 'unrelated_long_nested' not in compact
     print('WOLF_V24_COMPACT_WORKER_REPORT_AND_FULL_AUDIT_PRESERVED_OK',flush=True)
 
+def v25_resource_scope_and_budget_tests(d):
+    from wolf_inventory import metadata_inventory,summarize_resource_kinds,compact_worker_report
+    root=Path(d)/'neutral-v25-audit';root.mkdir()
+    # Synthetic fixture matching a substantial file count, not a game.
+    payload=json.dumps({'label':'Map information','padding':'x'*19000}).encode()
+    for i in range(377):(root/('%04d.json'%i)).write_bytes(payload)
+    old=metadata_inventory(root,set(),probe_unselected=True,audit_json=True,max_seconds=15,max_json_bytes=4<<20)
+    assert old['json_audit_totals']['files']<377 and old['json_audit_bounds']['total_bytes']>0
+    assert old['json_audit_totals']['files']+old['json_audit_bounds']['total_bytes']==377
+    new=metadata_inventory(root,set(),probe_unselected=True,audit_json=True,max_seconds=15)
+    assert new['json_audit_totals']['files']==377 and not new['json_audit_limited']
+    assert new['json_audit_bounds']=={} and new['json_audit_totals']['probed_bytes']==len(payload)*377
+    assert (root/'0000.json').read_bytes()==payload
+    limited=metadata_inventory(root,set(),probe_unselected=True,audit_json=True,max_headers=5,max_seconds=15)
+    assert limited['json_audit_bounds']['not_probed']==372 and limited['json_audit_limited']
+    resources=[{'kind':'catalog','slots':5,'applied':2,'choices':0,'lookup_reasons':{'pending':3},'disk_verified':True},
+               {'kind':'catalog','slots':8,'applied':3,'choices':0,'lookup_reasons':{'pending':5}},
+               {'kind':'map','slots':1,'applied':1,'choices':1,'lookup_reasons':{},'disk_verified':True},
+               {'kind':'database','slots':0,'applied':0,'choices':0,'audit_only':True}]
+    groups=summarize_resource_kinds(resources)
+    assert groups['catalog']['resources']==2 and groups['catalog']['slots']==13
+    assert groups['catalog']['applied']==5 and groups['catalog']['lookup_pending']==8
+    assert groups['database']['audit_only']==1 and groups['map']['disk_verified']==1
+    compact=compact_worker_report({'motor':18,'pending':8,'coverage_by_kind':groups,'metadata_inventory':new})
+    assert compact['coverage_by_kind']==groups and len(json.dumps(compact).encode())<65536
+    print('WOLF_V25_READONLY_JSON_BUDGET_AND_RESOURCE_SCOPE_TOTALS_OK',flush=True)
+
 def run():
     with tempfile.TemporaryDirectory() as d:
         # Match lectura.py: its executable directory is already resolved.
@@ -1672,6 +1699,7 @@ def run():
         v22_neutral_nested_resource_tests(d)
         v23_neutral_menu_and_json_inventory(d)
         v24_worker_report_budget_tests(d)
+        v25_resource_scope_and_budget_tests(d)
         stats=collections.defaultdict(int);bank=WolfBank(d,d,'neutral',stats)
         assert bank.lookup('choice','Start')=='Jugar'
         assert bank.lookup('choice','Continue')=='Seguir'
