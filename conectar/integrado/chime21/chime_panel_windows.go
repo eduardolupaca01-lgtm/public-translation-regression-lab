@@ -77,9 +77,9 @@ var chimeHUDActive *chimeHUD // Only the locked panel thread touches this pointe
 func chimeWide(s string)*uint16{p,_:=syscall.UTF16PtrFromString(s);return p}
 func (h *chimeHUD) label()string{
  c:=h.q.count();state:="preparando";if h.ready.Load(){state="ready"};if c.Pending==0{state="cola procesada"}
- if h.preparing.Load(){return fmt.Sprintf("IA Traductora | CHIME V0.11\nOPUS %s · preparación completa\nÍndice %d · En cola %d\nMemoria %d · Nuevas %d\nDiccionario %d · Rechazos %d\nCerrar ventana: guardar y jugar ahora",state,c.Indexed,c.Pending,c.Cached,c.New,c.Dictionary,c.Rejected)}
+ if h.preparing.Load(){return fmt.Sprintf("IA Traductora | CHIME V0.12\nOPUS %s · preparación completa\nÍndice %d · En cola %d\nMemoria %d · Nuevas %d\nDiccionario %d · Rechazos %d\nCerrar ventana: guardar y jugar ahora",state,c.Indexed,c.Pending,c.Cached,c.New,c.Dictionary,c.Rejected)}
  if !h.show.Load(){return "IA Traductora | CHIME | F10"}
- return fmt.Sprintf("IA Traductora | CHIME V0.11 | F10\nOPUS %s · catálogo local\nÍndice %d · En cola %d\nMemoria %d · Nuevas %d\nDiccionario %d · Rechazos %d\nEn recursos %d · RAM catálogo %d\nArchivos %d · Imágenes por revisar %d\nF10 / F9 / Ctrl+Mayús+T",state,c.Indexed,c.Pending,c.Cached,c.New,c.Dictionary,c.Rejected,h.applied.Load(),h.live.Load(),h.resourceEntries.Load(),h.imageCandidates.Load())
+ return fmt.Sprintf("IA Traductora | CHIME V0.12 | F10\nOPUS %s · catálogo local\nÍndice %d · En cola %d\nMemoria %d · Nuevas %d\nDiccionario %d · Rechazos %d\nEn recursos %d · RAM catálogo %d\nArchivos %d · Imágenes por revisar %d\nF10 / F9 / Ctrl+Mayús+T",state,c.Indexed,c.Pending,c.Cached,c.New,c.Dictionary,c.Rejected,h.applied.Load(),h.live.Load(),h.resourceEntries.Load(),h.imageCandidates.Load())
 }
 func chimeWndProc(w,m,wp,lp uintptr)uintptr{
  h:=chimeHUDActive
@@ -123,7 +123,7 @@ func (h *chimeHUD) run(){
  dpi,restore:=chimeHUDDPI();defer restore();h.dpiMode.Store(dpi)
  chimeHUDActive=h;defer func(){chimeHUDActive=nil}()
  instance,_,_:=probeKernel32.NewProc("GetModuleHandleW").Call(0)
- name:=chimeWide("IAChimePurplePanelV11");title:=chimeWide("IA Traductora · CHIME")
+ name:=chimeWide("IAChimePurplePanelV12");title:=chimeWide("IA Traductora · CHIME")
  c:=chimeClass{Size:uint32(unsafe.Sizeof(chimeClass{})),WndProc:syscall.NewCallback(chimeWndProc),Instance:instance,ClassName:name}
  registered,_,_:=probeUser32.NewProc("RegisterClassExW").Call(uintptr(unsafe.Pointer(&c)))
  if registered==0{return}

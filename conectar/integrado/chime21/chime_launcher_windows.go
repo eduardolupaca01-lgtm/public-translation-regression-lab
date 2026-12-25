@@ -64,7 +64,7 @@ func chimeWriteStatus(root string,s chimeSession3)error{
 }
 func chimeLaunch(root,exe,mode string,v chimeVariantSet)error{
  prev,e:=chimeOwnedPack(root,v);if e!=nil{return e}
- s:=chimeSession3{Schema:"ia-chime-presentation-v11",Motor:21,Revision:chimeRevision3,State:"preparing",Mode:mode,Entries:v.Entries,CatalogSHA:v.SourceSHA,PreviousPack:prev,Started:time.Now().Unix(),InstallReceipt:true}
+ s:=chimeSession3{Schema:"ia-chime-presentation-v12",Motor:21,Revision:chimeRevision3,State:"preparing",Mode:mode,Entries:v.Entries,CatalogSHA:v.SourceSHA,PreviousPack:prev,Started:time.Now().Unix(),InstallReceipt:true}
  if mode=="fixed"{s.Prepared=v.Changed;s.PackSHA=chimeSHA(v.Fixed)}
  if mode=="stable"{s.Prepared=v.StableChanged;s.PackSHA=chimeSHA(v.Stable)}
  if mode=="identity"{s.PackSHA=chimeSHA(v.Original)}
@@ -95,6 +95,7 @@ func main(){
  if e=chimeProbeCheckExe(exe);e!=nil{probeError(e);return}
  v,e:=chimeVariants(root);if e!=nil{probeError(e);return}
  if e=chimeVerifyReceipt(root,v,chimeFileHash(self));e!=nil{probeError(e);return}
+ documents:=chimeDocumentsPath()
  mode:="full";presentation:="auto"
  // Hold Ctrl on launch for a decorated window if the driver treats borderless as exclusive.
  if chimeKey(0x11){presentation="Windowed"}
@@ -102,18 +103,18 @@ func main(){
  prepare:=chimeKey(0x10)
  if len(os.Args)==2{
   switch os.Args[1]{case "--preparar":prepare=true;case "--ventana":presentation="Windowed";case "--sin-bordes":presentation="Borderless";case "--estatico":dynamic=false;case "--sin-panel":panel=false;case "--estatico-sin-panel":dynamic=false;panel=false;case "--fijo":mode="fixed";case "--estable":mode="stable";case "--identidad":mode="identity";case "--original":mode="original";case "--restaurar":
-   if side,err:=chimeStatusDir(root);err==nil{if _,err=chimeRestoreDisplay(root,side);err!=nil{probeError(err);return}}else{probeError(err);return}
+   if side,err:=chimeStatusDir(root);err==nil{if _,err=chimeRestoreDisplay(root,side,documents);err!=nil{probeError(err);return}}else{probeError(err);return}
    if e=chimeSelectPack(root,"original",v);e!=nil{probeError(e);return}
    probeMessage("Paquete propio retirado; se conserva el juego original.",0x40);return
   default:probeError(chimeErr("BAD_ARGUMENT"));return}
  }else if len(os.Args)!=1{probeError(chimeErr("BAD_ARGUMENT"));return
  }
- if mode=="full"{if e=chimeFullLaunch(root,exe,v,prepare,dynamic,panel,presentation);e!=nil{probeError(e)};return}
- if side,err:=chimeStatusDir(root);err==nil{if _,err=chimeRestoreDisplay(root,side);err!=nil{probeError(err);return}}else{probeError(err);return}
+ if mode=="full"{if e=chimeFullLaunch(root,exe,v,prepare,dynamic,panel,presentation,documents);e!=nil{probeError(e)};return}
+ if side,err:=chimeStatusDir(root);err==nil{if _,err=chimeRestoreDisplay(root,side,documents);err!=nil{probeError(err);return}}else{probeError(err);return}
  if e=chimeLaunch(root,exe,mode,v);e!=nil{probeError(e)}
 }
 
-func chimeFullLaunch(root,exe string,v chimeVariantSet,prepare,dynamic,panel bool,presentation string)error{
+func chimeFullLaunch(root,exe string,v chimeVariantSet,prepare,dynamic,panel bool,presentation,documents string)error{
  side,e:=chimeStatusDir(root);if e!=nil{return e}
  source,e:=chimeSourceMO(filepath.Join(root,chimeProbeBase));if e!=nil{return e}
  if chimeSHA(source)!=v.SourceSHA{return chimeErr("SOURCE_CHANGED")}
@@ -122,7 +123,7 @@ func chimeFullLaunch(root,exe string,v chimeVariantSet,prepare,dynamic,panel boo
  if data,err:=json.MarshalIndent(audit,"","  ");err==nil{_ = chimeAtomic(filepath.Join(side,"cobertura-recursos.json"),data)}
  if e=q.openMemory(side);e!=nil{return e};defer q.journal.Close()
  prev,e:=chimeOwnedPack(root,v);if e!=nil{return e}
- s:=chimeSession3{Schema:"ia-chime-presentation-v11",Motor:21,Revision:chimeRevision3,State:"preparing",Mode:"full",Entries:v.Entries,CatalogSHA:v.SourceSHA,PreviousPack:prev,Started:time.Now().Unix(),OPUSState:"starting",Priority:priority,InstallReceipt:true}
+ s:=chimeSession3{Schema:"ia-chime-presentation-v12",Motor:21,Revision:chimeRevision3,State:"preparing",Mode:"full",Entries:v.Entries,CatalogSHA:v.SourceSHA,PreviousPack:prev,Started:time.Now().Unix(),OPUSState:"starting",Priority:priority,InstallReceipt:true}
  if priorityErr!=nil{s.PriorityError=priorityErr.Error()}
  var opusReady atomic.Bool
  ctx,cancel:=context.WithCancel(context.Background());defer cancel()
@@ -162,12 +163,12 @@ func chimeFullLaunch(root,exe string,v chimeVariantSet,prepare,dynamic,panel boo
  if e=probeGameClosed();e!=nil{return e}
  if e=chimeSelectPack(root,"full",v);e!=nil{s.State="pack-error";s.Error=e.Error();write();return e}
  if !panel{presentation="original"}
- s.Display=chimeBeginDisplay(root,side,presentation)
+ s.Display=chimeBeginDisplay(root,side,presentation,documents)
  // An unverified mode never authorizes an undecorated fullscreen overlay.
  hint:="";if s.Display.Error==""{hint=s.Display.Effective}
  restoreDisplay:=func(){
   if probeGameClosed()!=nil{return}
-  status,err:=chimeRestoreDisplay(root,side)
+  status,err:=chimeRestoreDisplay(root,side,documents)
   if err!=nil{s.Display.Error=err.Error();s.Display.Status="restore-pending"}else if status!="no-transaction"{s.Display.Status=status;s.Display.Restored=status=="restored"||status=="already-restored"}
  }
  s.State="prepared-render-pending";write()

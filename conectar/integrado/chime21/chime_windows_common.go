@@ -4,6 +4,7 @@ package main
 
 import (
  "fmt"
+ "path/filepath"
  "runtime"
  "strings"
  "syscall"
@@ -87,4 +88,16 @@ func chimeLock(root string)(func(),error){
  if h==0{return nil,e}
  if e==syscall.Errno(183){probeKernel32.NewProc("CloseHandle").Call(h);return nil,chimeErr("SESSION_ACTIVE")}
  return func(){probeKernel32.NewProc("ReleaseMutex").Call(h);probeKernel32.NewProc("CloseHandle").Call(h)},nil
+}
+
+func chimeDocumentsPath()string{
+ // SHGetFolderPath(CSIDL_PERSONAL, SHGFP_TYPE_CURRENT) is also used
+ // by this game's verified loader, including redirected Documents.
+ var buf [260]uint16
+ proc:=syscall.NewLazyDLL("shell32.dll").NewProc("SHGetFolderPathW")
+ if proc.Find()!=nil{return ""}
+ hr,_,_:=proc.Call(0,5,0,0,uintptr(unsafe.Pointer(&buf[0])))
+ if uint32(hr)!=0{return ""}
+ path:=syscall.UTF16ToString(buf[:]);if !filepath.IsAbs(path){return ""}
+ return path
 }

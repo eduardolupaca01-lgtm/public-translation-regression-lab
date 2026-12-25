@@ -32,6 +32,7 @@ func chimeReceiptAllowed(x chimeInstallReceipt,v chimeVariantSet,prior,newSHA st
  if len(chimeV07LauncherSHA)==64&&prior==chimeV07LauncherSHA{old:=chimeMakeReceipt(v,prior);old.Revision="native-opus-v0.7";return x==old}
  if len(chimeV08LauncherSHA)==64&&prior==chimeV08LauncherSHA{old:=chimeMakeReceipt(v,prior);old.Revision="native-opus-v0.8";return x==old}
  if len(chimeV09LauncherSHA)==64&&prior==chimeV09LauncherSHA{old:=chimeMakeReceipt(v,prior);old.Revision="native-opus-v0.9";return x==old}
+ if len(chimeV11LauncherSHA)==64&&prior==chimeV11LauncherSHA{old:=chimeMakeReceipt(v,prior);old.Revision="native-opus-v0.11";return x==old}
  return false
 }
 func chimePublishReceipt(root string,v chimeVariantSet,launcherSHA,prior string)error{

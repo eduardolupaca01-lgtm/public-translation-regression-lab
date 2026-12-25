@@ -10,11 +10,13 @@ import (
  "regexp"
 )
 
-const chimeDisplaySchema="ia-chime-display-session-v1"
+const chimeDisplaySchema="ia-chime-display-session-v2"
+const chimeDisplayLegacySchema="ia-chime-display-session-v1"
 const chimeDisplayJournal="display-session.json"
 const chimeDisplayLimit=1<<20
 
 type chimeDisplayReport struct {
+ Source string `json:"source,omitempty"`
  Original string `json:"original,omitempty"`
  Requested string `json:"requested,omitempty"`
  Effective string `json:"effective,omitempty"`
@@ -25,6 +27,8 @@ type chimeDisplayReport struct {
 }
 type chimeDisplayTxn struct {
  Schema string `json:"schema"`
+ Source string `json:"source,omitempty"`
+ PathSHA string `json:"path_sha256,omitempty"`
  Original string `json:"original"`
  Applied string `json:"applied"`
 }
@@ -56,13 +60,45 @@ func chimeReadDisplayFile(path string,limit int64)([]byte,error){
 func chimeModeReplace(b []byte,span []int,mode string)[]byte{
  r:=append([]byte(nil),b[:span[0]]...);r=append(r,mode...);return append(r,b[span[1]:]...)
 }
-func chimeRestoreDisplay(root,side string)(string,error){
+// The game's verified Windows loader first opens its Documents profile;
+// the executable-directory file is only the fallback if that stream fails.
+// Pass the Documents directory obtained from the Windows shell, not a path
+// supplied by a journal or guessed from USERPROFILE.
+func chimeDisplayPaths(root string,documents []string)(game,user string){
+ game=filepath.Join(root,"config.json")
+ if len(documents)>0&&documents[0]!=""&&filepath.IsAbs(documents[0]){
+  user=filepath.Join(documents[0],"My Games","ReZERO-TPT","config.json")
+ }
+ return
+}
+func chimeEffectiveDisplayPath(root string,documents []string)(string,string,error){
+ game,user:=chimeDisplayPaths(root,documents)
+ if len(documents)>0&&user==""{return "","",chimeErr("DISPLAY_DOCUMENTS_UNAVAILABLE")}
+ if user!=""{
+  // Select the existing user config even if it is invalid or inaccessible:
+  // do not silently edit the ignored fallback in that case.
+  if _,e:=os.Lstat(user);e==nil{return user,"documents",nil}else if !os.IsNotExist(e){return "","documents",e}
+ }
+ return game,"game-directory",nil
+}
+func chimeDisplayPathSHA(p string)string{return chimeSHA([]byte(filepath.Clean(p)))}
+func chimeRestoreDisplay(root,side string,documents ...string)(string,error){
  journal:=filepath.Join(side,chimeDisplayJournal)
  b,e:=chimeReadDisplayFile(journal,4096)
  if os.IsNotExist(e){return "no-transaction",nil};if e!=nil{return "",e}
  var x chimeDisplayTxn
- if json.Unmarshal(b,&x)!=nil||x.Schema!=chimeDisplaySchema||!chimeKnownMode(x.Original)||(x.Applied!="Windowed"&&x.Applied!="Borderless")||x.Original==x.Applied{return "",chimeErr("DISPLAY_JOURNAL_INVALID")}
- p:=filepath.Join(root,"config.json");config,e:=chimeReadDisplayFile(p,chimeDisplayLimit);if e!=nil{return "",e}
+ if json.Unmarshal(b,&x)!=nil||!chimeKnownMode(x.Original)||(x.Applied!="Windowed"&&x.Applied!="Borderless")||x.Original==x.Applied{return "",chimeErr("DISPLAY_JOURNAL_INVALID")}
+ game,user:=chimeDisplayPaths(root,documents)
+ p:=""
+ switch x.Schema{
+ case chimeDisplayLegacySchema:
+  if x.Source!=""||x.PathSHA!=""{return "",chimeErr("DISPLAY_JOURNAL_INVALID")};p=game
+ case chimeDisplaySchema:
+  switch x.Source{case "game-directory":p=game;case "documents":p=user;default:return "",chimeErr("DISPLAY_JOURNAL_SOURCE")}
+  if p==""||x.PathSHA!=chimeDisplayPathSHA(p){return "",chimeErr("DISPLAY_JOURNAL_LOCATION")}
+ default:return "",chimeErr("DISPLAY_JOURNAL_INVALID")
+ }
+ config,e:=chimeReadDisplayFile(p,chimeDisplayLimit);if e!=nil{return "",e}
  mode,span,e:=chimeModeField(config);if e!=nil{return "",e}
  status:="user-changed"
  if mode==x.Applied{
@@ -72,11 +108,11 @@ func chimeRestoreDisplay(root,side string)(string,error){
  if e=os.Remove(journal);e!=nil{return status,e}
  return status,nil
 }
-func chimeBeginDisplay(root,side,preferred string)chimeDisplayReport{
+func chimeBeginDisplay(root,side,preferred string,documents ...string)chimeDisplayReport{
  r:=chimeDisplayReport{Requested:preferred,Status:"unchanged"}
  fail:=func(e error)chimeDisplayReport{r.Status="unavailable";r.Error=e.Error();return r}
- if _,e:=chimeRestoreDisplay(root,side);e!=nil{return fail(e)}
- p:=filepath.Join(root,"config.json")
+ if _,e:=chimeRestoreDisplay(root,side,documents...);e!=nil{return fail(e)}
+ p,source,e:=chimeEffectiveDisplayPath(root,documents);r.Source=source;if e!=nil{return fail(e)}
  b,e:=chimeReadDisplayFile(p,chimeDisplayLimit);if e!=nil{return fail(e)}
  mode,span,e:=chimeModeField(b);if e!=nil{return fail(e)}
  r.Original,r.Effective=mode,mode
@@ -84,7 +120,7 @@ func chimeBeginDisplay(root,side,preferred string)chimeDisplayReport{
  if target=="auto"{target=mode;if mode=="Fullscreen"{target="Windowed"}}
  if target=="original"||target==mode{return r}
  if target!="Windowed"&&target!="Borderless"{return fail(chimeErr("DISPLAY_BAD_PREFERENCE"))}
- x:=chimeDisplayTxn{chimeDisplaySchema,mode,target}
+ x:=chimeDisplayTxn{Schema:chimeDisplaySchema,Source:source,PathSHA:chimeDisplayPathSHA(p),Original:mode,Applied:target}
  journal:=filepath.Join(side,chimeDisplayJournal)
  if _,e=os.Lstat(journal);!os.IsNotExist(e){return fail(chimeErr("DISPLAY_JOURNAL_EXISTS"))}
  j,e:=json.Marshal(x);if e!=nil{return fail(e)}
