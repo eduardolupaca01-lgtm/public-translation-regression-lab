@@ -22,6 +22,7 @@ const chimeMemorySchema = "chime-opus-v1"
 const chimeMaxJournal = 96<<20
 var chimeControls=regexp.MustCompile("\\r\\n|\\r|\\n|\\t|\\x00|\\\\[A-Za-z]+(\\[[^\\]\\r\\n]*\\])?|\\\\.|%[0-9]*\\$?[+#0\\- ]*([0-9]+)?(\\.[0-9]+)?[hlLzjt]*[diuoxXfFeEgGaAcspn%]|\\{[^{}\\r\\n]{1,80}\\}|<[^<>\\r\\n]{1,80}>")
 var chimeDictionary=map[string]string{
+ "NEW GAME":"NUEVA PARTIDA","LOAD GAME":"CARGAR PARTIDA","OPTIONS":"OPCIONES","QUIT":"SALIR","Load Game":"Cargar partida","Save Game":"Guardar partida","YES":"SÍ","NO":"NO",
  "Save":"Guardar","Load":"Cargar","Options":"Opciones","Quit":"Salir","Back":"Atrás",
  "Cancel":"Cancelar","Menu":"Menú","Backlog":"Registro","Help":"Ayuda","Skip":"Saltar",
  "Auto":"Auto","BGM":"BGM","New Game":"Nueva partida","Continue":"Continuar","Settings":"Configuración",

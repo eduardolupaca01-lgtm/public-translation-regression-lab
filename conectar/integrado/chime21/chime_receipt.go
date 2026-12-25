@@ -23,9 +23,16 @@ func chimeVerifyReceipt(root string,v chimeVariantSet,launcherSHA string)error{
  x,e:=chimeReadReceipt(root);if e!=nil{return chimeErr("RECEIPT_MISSING_OR_INVALID")}
  if x!=chimeMakeReceipt(v,launcherSHA){return chimeErr("RECEIPT_MISMATCH")};return nil
 }
-func chimePublishReceipt(root string,v chimeVariantSet,launcherSHA string)error{
+func chimePriorReceipt(v chimeVariantSet,prior string)chimeInstallReceipt{
+ x:=chimeMakeReceipt(v,prior);x.Revision="native-opus-v0.6";return x
+}
+func chimeReceiptAllowed(x chimeInstallReceipt,v chimeVariantSet,prior,newSHA string)bool{
+ if prior==newSHA{return x==chimeMakeReceipt(v,newSHA)}
+ return len(chimeV06LauncherSHA)==64&&prior==chimeV06LauncherSHA&&x==chimePriorReceipt(v,prior)
+}
+func chimePublishReceipt(root string,v chimeVariantSet,launcherSHA,prior string)error{
  x:=chimeMakeReceipt(v,launcherSHA);b,e:=json.MarshalIndent(x,"","  ");if e!=nil{return e}
  p:=filepath.Join(root,chimeReceiptName)
- if old,e:=chimeReadReceipt(root);e==nil{if old!=x{return chimeErr("RECEIPT_FOREIGN")};return nil}else if !os.IsNotExist(e){return e}
+ if old,e:=chimeReadReceipt(root);e==nil{if old==x{return nil};if !chimeReceiptAllowed(old,v,prior,launcherSHA){return chimeErr("RECEIPT_FOREIGN")}}else if !os.IsNotExist(e){return e}
  return chimeAtomic(p,b)
 }

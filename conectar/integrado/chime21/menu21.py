@@ -56,7 +56,7 @@ def apply(ui):
           'if _,nav:=iaNavigationCaption(id);nav{previousFont,_,_=iaGdi.NewProc("SelectObject").Call(data.Device,iaThemeFontNav)}else if iaIsVisualNovelButton(id)||iaIsSoftpalButton(id)||iaIsCatButton(id)||iaIsQLIEButton(id)||iaIsMAGESButton(id)||iaIsREALLIVEButton(id)||iaIsTYRANOButton(id)||iaIsNEXASButton(id){previousFont,_,_=iaGdi.NewProc("SelectObject").Call(data.Device,iaThemeFontButton)}')
     c=p.read_text("utf8")
     c=one(c,'19:"JavaScript"}\nfunc cnHuella','19:"JavaScript",20:"Chime CFSI"}\nfunc cnHuella')
-    c=one(c,'func cnDescription(i int)string{','func cnDescription(i int)string{\n if i==20{return "[IA_CHIME] Motor 21 · Chime CFSI · V0.6 · catálogo completo, OPUS local, memoria por juego y panel F10. Instala y abre Chime IA.exe. Arranque breve; Mayús para preparar todo. Prioridad de escenas, catálogo dinámico experimental y recibo de instalación."}')
+    c=one(c,'func cnDescription(i int)string{','func cnDescription(i int)string{\n if i==20{return "[IA_CHIME] Motor 21 · Chime CFSI · V0.7 · catálogo completo, OPUS local, memoria por juego y panel F10. Instala y abre Chime IA.exe. Arranque breve; Mayús para preparar todo. Panel F10 superior derecho en modo ventana; en pantalla completa se oculta para no interrumpir el juego. Catálogo dinámico y recibo de instalación."}')
     c=one(c,'info:=cnDetecta(p,ui.cnPage)','''if ui.cnPage==20{
   if e:=chimeProbeCheckExe(p);e!=nil{iaNEXASLog(ui,"[IA_CHIME_PERFIL_NO_VERIFICADO] "+iaSafeInstallCode(e.Error()));iaSet(ui.nexasStatus,"Perfil exacto no verificado.");return}
   result,e:=chimeInspect(p)

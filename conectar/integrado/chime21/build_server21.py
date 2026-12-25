@@ -104,11 +104,15 @@ def prepare_chime_payload(base, out, ui):
     previous=Path(os.environ["CHIME_OLD_SERVER"])
     previous_head=get_head(previous,out/"chime-v05-head.exe")
     previous_pin=hashlib.sha256(embedded_workers(previous_head)["main.chimeLauncherBytes"]).hexdigest()
-    payload="package main\nvar chimePayloadJSON = "+json.dumps(json.dumps(pins,separators=(",",":")))+"\nvar chimeOldLauncherSHA = "+json.dumps(old_pin)+"\nvar chimePreviousLauncherSHA = "+json.dumps(previous_pin)+"\n"
+    v06=Path(os.environ["CHIME_V06_SERVER"])
+    v06_head=get_head(v06,out/"chime-v06-head.exe")
+    v06_pin=hashlib.sha256(embedded_workers(v06_head)["main.chimeLauncherBytes"]).hexdigest()
+    if v06_pin!="e72655fd753257e37de7602ebe6e1f7437db90591e5edd6273a820890d6f91f5":raise ValueError("CHIME21_V06_LAUNCHER_HASH")
+    payload="package main\nvar chimePayloadJSON = "+json.dumps(json.dumps(pins,separators=(",",":")))+"\nvar chimeOldLauncherSHA = "+json.dumps(old_pin)+"\nvar chimePreviousLauncherSHA = "+json.dumps(previous_pin)+"\nvar chimeV06LauncherSHA = "+json.dumps(v06_pin)+"\n"
     generated=HERE/"chime_payload_generated.go"
     generated.write_text(payload,encoding="utf8")
     (ui/generated.name).write_text(payload,encoding="utf8")
-    print("CHIME21_OPUS_PIN_COUNT",len(pins), "V04_UPGRADE_SHA",old_pin,"V05_UPGRADE_SHA",previous_pin,flush=True)
+    print("CHIME21_OPUS_PIN_COUNT",len(pins), "V04_UPGRADE_SHA",old_pin,"V05_UPGRADE_SHA",previous_pin,"V06_UPGRADE_SHA",v06_pin,flush=True)
     return check/"IATraductoraSiglus.exe"
 def build():
     base=Path(os.environ["CN_SERVER"])
@@ -126,13 +130,13 @@ def build():
         (ui/file).write_bytes(workers[name])
     launcher=ui/"chime21.bin"
     run("go","build","-trimpath","-ldflags","-H=windowsgui -s -w","-o",launcher,
-        *[HERE/name for name in ["chime_inspect.go","chime_probe.go","chime_safe.go","chime_ordered.go","chime_locale.go","chime_priority.go","chime_slots.go","chime_receipt.go","chime_payload.go","chime_payload_generated.go","chime_windows_common.go","chime_opus_windows.go","chime_panel_windows.go","chime_runtime_windows.go","chime_launcher_windows.go"]])
+        *[HERE/name for name in ["chime_inspect.go","chime_probe.go","chime_safe.go","chime_ordered.go","chime_locale.go","chime_priority.go","chime_slots.go","chime_receipt.go","chime_payload.go","chime_payload_generated.go","chime_windows_common.go","chime_opus_windows.go","chime_hud_policy.go","chime_panel_windows.go","chime_runtime_windows.go","chime_launcher_windows.go"]])
     # Check the actual embedded PE entry as a temporary executable. It is
     # not distributed separately. No game is needed for this test.
     probe=out/"chime-smoke.exe";shutil.copyfile(launcher,probe)
     run(probe,"--version");probe.unlink()
     os.environ["CHIME_TEST_WORKER"]=str(opus)
-    subprocess.run(["go","test",*[str(HERE/name) for name in ["chime_inspect.go","chime_probe.go","chime_safe.go","chime_ordered.go","chime_locale.go","chime_windows_common.go","chime_opus_windows.go","chime_panel_windows.go","chime_inspect_test.go","chime_probe_test.go","chime_real_windows_test.go"]],"-run","^TestChimeRealOPUS$","-v","-count=1"],check=True,timeout=240,cwd=HERE)
+    subprocess.run(["go","test",*[str(HERE/name) for name in ["chime_inspect.go","chime_probe.go","chime_safe.go","chime_ordered.go","chime_locale.go","chime_windows_common.go","chime_opus_windows.go","chime_hud_policy.go","chime_panel_windows.go","chime_receipt.go","chime_payload_generated.go","chime_receipt_test.go","chime_inspect_test.go","chime_probe_test.go","chime_real_windows_test.go"]],"-run","^(TestChimeRealOPUS|TestChimeV06ReceiptMigration)$","-v","-count=1"],check=True,timeout=240,cwd=HERE)
     flags=f"-H=windowsgui -X main.flashWorkerPin={worker_pin} -X main.srpgWorkerPin={worker_pin}"
     dest=out/"Servidor.exe"
     run("go","build","-trimpath","-ldflags",flags,"-o",dest,"./cmd/servidor")

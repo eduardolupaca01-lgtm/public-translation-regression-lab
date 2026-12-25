@@ -20,5 +20,14 @@ func TestChimeRealOPUS(t *testing.T){
  h:=chimeNewHUD(q2,&ready,false);defer h.close()
  until:=time.Now().Add(4*time.Second);for !h.available.Load()&&time.Now().Before(until){time.Sleep(50*time.Millisecond)}
  if !h.available.Load(){t.Fatal("F10 panel native window creation")}
+ w:=h.hwnd.Load();if w==0||!h.clickThrough.Load(){t.Fatal("passive HUD creation")}
+ style,_,_:=probeUser32.NewProc("GetWindowLongPtrW").Call(w,uintptr(^uint32(19)))
+ const want=0x08000000|0x00000080|0x00080000|0x00000020
+ if style&want!=want{t.Fatal("HUD input safety flags",style)}
+ hit,_,_:=probeUser32.NewProc("SendMessageW").Call(w,0x0084,0,0)
+ activate,_,_:=probeUser32.NewProc("SendMessageW").Call(w,0x0021,0,0)
+ if hit!=^uintptr(0)||activate!=3{t.Fatal("HUD intercepted mouse",hit,activate)}
+ if h.stats().Shows!=0||h.visible.Load(){t.Fatal("HUD showed without a game foreground")}
+ t.Log("CHIME21_HUD_CLICK_THROUGH_NO_ACTIVATION_HIDDEN_WITHOUT_GAME")
  t.Log("CHIME21_REAL_OPUS_EN_JA_ES_MEMORY_AND_NATIVE_PANEL_CREATED")
 }
