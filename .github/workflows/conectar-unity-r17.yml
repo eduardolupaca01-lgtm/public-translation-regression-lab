@@ -25,6 +25,7 @@ jobs:
           python conectar/base.py
           python conectar/integrado/unity417/test_package_preservation.py
           python conectar/integrado/unity417/test_latest_test.py
+          python conectar/integrado/unity417/prepare_latest_test.py --audit
   wolf-neutral:
     needs: base
     runs-on: ubuntu-latest
@@ -190,7 +191,7 @@ jobs:
           python -m pip install pyinstaller==6.16.0 lz4==4.4.5 numpy==1.26.4
           for ($attempt = 1; $attempt -le 3; $attempt++) {
             Write-Output "WOLF_NEUTRAL_CHECK_$attempt"
-            python test_wolf417.py
+            python unity417/prepare_latest_test.py --wolf
             if ($LASTEXITCODE -ne 0) { throw "WOLF_NEUTRAL_CHECK_FAILED_$attempt" }
           }
           $fugashiDlls = python -c "import pathlib, fugashi; print(pathlib.Path(fugashi.__file__).parent.parent / 'fugashi.libs' / '*.dll')"

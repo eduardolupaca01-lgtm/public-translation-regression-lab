@@ -45,6 +45,48 @@ class BaselineTests(unittest.TestCase):
         self.assertEqual(module.BASE_SHA, gate.OLD_SHA)
         self.assertEqual(sys.path, before)
 
+    def wolf_fixture(self):
+        # The fixture uses the same validation expression as WOLF, but
+        # contains no game material or real model inputs.
+        return (
+            "def v30_windows_local_opus(d):\n"
+            "    import hashlib\n"
+            "    from pathlib import Path\n"
+            "    with Path(d).open('rb') as source:\n"
+            "        assert hashlib.file_digest(source,'sha256').hexdigest()==" + repr(gate.OLD_SHA) + "\n"
+            "    print('neutral fixture verified')\n"
+            "def run():\n"
+            "    v30_windows_local_opus(" + repr(str(self.exe)) + ")\n"
+            "if __name__ == '__main__': run()\n"
+        )
+
+    def test_wolf_temporary_copy_runs_and_removes_itself(self):
+        f = self.exe.parent / "test_wolf417.py"
+        source = self.wolf_fixture()
+        f.write_text(source, encoding="utf8")
+        gate.run_wolf(self.pin, f)
+        self.assertEqual(f.read_text("utf8"), source)
+        self.assertEqual(list(f.parent.glob(".r17-wolf-neutral-*")), [])
+
+    def test_wolf_keeps_integrity_check_and_propagates_failure(self):
+        f = self.exe.parent / "test_wolf417.py"
+        source = self.wolf_fixture()
+        f.write_text(source, encoding="utf8")
+        self.exe.write_bytes(b"changed")
+        with self.assertRaises(gate.subprocess.CalledProcessError):
+            gate.run_wolf(self.pin, f)
+        self.assertEqual(f.read_text("utf8"), source)
+        self.assertEqual(list(f.parent.glob(".r17-wolf-neutral-*")), [])
+
+    def test_wolf_rejects_extra_or_displaced_original_pin(self):
+        source = self.wolf_fixture()
+        with self.assertRaisesRegex(ValueError, "WOLF_TEST_ORIGINAL_PIN"):
+            gate.retarget_wolf_source(source + "# " + gate.OLD_SHA, self.pin)
+        changed = source.replace("assert hashlib.file_digest(source,'sha256').hexdigest()", 
+                                 "assert str(source)")
+        with self.assertRaisesRegex(ValueError, "WOLF_TEST_ORIGINAL_PIN"):
+            gate.retarget_wolf_source(changed, self.pin)
+
     def test_refuses_unexpected_preview_pin(self):
         module = ModuleType("preview")
         module.BASE_SHA = "unknown"

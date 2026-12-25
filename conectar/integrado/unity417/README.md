@@ -35,3 +35,10 @@ EXE hash (VERSION_SERVIDOR). Both the archive and extracted WOLF V35.1 EXE
 now have independent fixed SHA-256 pins. The CI-only wrapper retargets the
 existing OPUS sample to the validated 20-engine EXE, retaining the preview
 hash check and all existing sample assertions; no production preview change.
+
+Second CI correction: the Windows WOLF neutral test also had the old
+17-engine pin in v30_windows_local_opus. The same verified wrapper now
+runs a temporary copy of the full WOLF test with only that exact expected
+hash changed; the test still checks actual model input and all original
+assertions. A source-pin inventory runs in the base job to catch unexpected
+old baseline references before native compilation. No WOLF sources changed.
