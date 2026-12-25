@@ -1,0 +1,42 @@
+name: Motor 21 · Chime CFSI · laboratorio independiente
+on:
+  push:
+    branches: [feature/engine-21-chime-cfsi]
+    paths: ['conectar/integrado/chime21/**', '.github/workflows/conectar-chime21.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  neutral:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Exacta base de 20 motores
+        run: |
+          git merge-base --is-ancestor e099e430130b0dbf34513f13e08c6c159745a6a7 HEAD
+          git diff --name-only e099e430130b0dbf34513f13e08c6c159745a6a7 HEAD | python -c "import sys; assert all(p.startswith('conectar/integrado/chime21/') or p == '.github/workflows/conectar-chime21.yml' for p in sys.stdin.read().splitlines())"
+      - name: CFSI y MO neutrales
+        run: python -B conectar/integrado/chime21/test_chime_cfsi.py
+      - name: Menú de 21 motores sin tocar la copia base
+        run: python -B conectar/integrado/chime21/test_menu21.py
+  native:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.2'
+          cache: false
+      - name: Lector nativo sin datos del juego
+        working-directory: conectar/integrado/chime21
+        run: go test chime_inspect.go chime_inspect_test.go -v -count=1
