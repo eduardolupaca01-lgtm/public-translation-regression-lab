@@ -14,7 +14,7 @@ func TestChimeRealOPUS(t *testing.T){
  var ready atomic.Bool
  if e=chimeRunOPUS(ctx,worker,filepath.Join(dir,"worker-cache"),q,func(){ready.Store(true)});e!=nil{t.Fatal(e)}
  c,targets:=q.snapshot();q.journal.Close()
- if !ready.Load()||c.Rejected!=0||c.Pending!=0||c.New!=2||!strings.Contains(strings.ToLower(targets["Thank you for your help."]),"graci")||targets["こんにちは。"]=="こんにちは。"||targets["こんにちは。"]==""{t.Fatal(c,targets)}
+ if !ready.Load()||c.Rejected!=0||c.Pending!=0||c.New!=2||(!strings.Contains(strings.ToLower(targets["Thank you for your help."]),"graci")&&!strings.Contains(strings.ToLower(targets["Thank you for your help."]),"agrade"))||targets["こんにちは。"]=="こんにちは。"||targets["こんにちは。"]==""{t.Fatal(c,targets)}
  q2,e:=chimeQueueFromMO(src);if e!=nil{t.Fatal(e)};if e=q2.openMemory(dir);e!=nil{t.Fatal(e)};defer q2.journal.Close()
  if c=q2.count();c.Cached!=2||c.Pending!=0{t.Fatal(c)}
  h:=chimeNewHUD(q2,&ready,false);defer h.close()

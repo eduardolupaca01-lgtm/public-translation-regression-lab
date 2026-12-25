@@ -130,7 +130,7 @@ def build():
     probe=out/"chime-smoke.exe";shutil.copyfile(launcher,probe)
     run(probe,"--version");probe.unlink()
     os.environ["CHIME_TEST_WORKER"]=str(opus)
-    subprocess.run(["go","test",*[str(HERE/name) for name in ["chime_inspect.go","chime_probe.go","chime_safe.go","chime_ordered.go","chime_locale.go","chime_windows_common.go","chime_opus_windows.go","chime_panel_windows.go","chime_probe_test.go","chime_real_windows_test.go"]],"-run","^TestChimeRealOPUS$","-v","-count=1"],check=True,timeout=240,cwd=HERE)
+    subprocess.run(["go","test",*[str(HERE/name) for name in ["chime_inspect.go","chime_probe.go","chime_safe.go","chime_ordered.go","chime_locale.go","chime_windows_common.go","chime_opus_windows.go","chime_panel_windows.go","chime_inspect_test.go","chime_probe_test.go","chime_real_windows_test.go"]],"-run","^TestChimeRealOPUS$","-v","-count=1"],check=True,timeout=240,cwd=HERE)
     flags=f"-H=windowsgui -X main.flashWorkerPin={worker_pin} -X main.srpgWorkerPin={worker_pin}"
     dest=out/"Servidor.exe"
     run("go","build","-trimpath","-ldflags",flags,"-o",dest,"./cmd/servidor")
