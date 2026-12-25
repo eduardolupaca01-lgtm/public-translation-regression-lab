@@ -1,4 +1,4 @@
-name: Servidor 22 · Unreal Engine V0.2 integrado · OPUS y F10
+name: Servidor 22 · Unreal Engine V0.3 integrado · OPUS y F10
 on:
   push:
     branches: [feature/engine-22-unreal-iostore]
@@ -72,15 +72,15 @@ jobs:
           "CN_SERVER=$exe" >> $env:GITHUB_ENV
           "CN_SERVER_SHA=$hash" >> $env:GITHUB_ENV
           Write-Output "VERIFIED_EXACT_LATEST21_CHIME12_ARTIFACT"
-          $v01=Join-Path $env:RUNNER_TEMP "unreal-v01"
-          New-Item -ItemType Directory -Path $v01 | Out-Null
-          gh run download 51841271709 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name Servidor-22-Unreal-V0.1-x64 --dir $v01
-          if ($LASTEXITCODE -ne 0) {throw "UNREAL_V01_ARTIFACT_UNAVAILABLE"}
-          $v01archive=Join-Path $v01 "Servidor.7z"
-          if ((Get-FileHash -LiteralPath $v01archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '67a4fd1243eb0cc08a8e00afb8cc68057576fe01378df080dcfae07cf8b9b0f1') {throw "UNREAL_V01_ARCHIVE_HASH"}
-          & "C:\Program Files\7-Zip\7z.exe" e "-p$env:IA_PASSWORD" "-o$v01" -y $v01archive Servidor.exe | Out-Null
-          if ($LASTEXITCODE -ne 0) {throw "UNREAL_V01_DECRYPT"}
-          "UNREAL_V01_SERVER=$(Join-Path $v01 'Servidor.exe')" >> $env:GITHUB_ENV
+          $v02=Join-Path $env:RUNNER_TEMP "unreal-v02"
+          New-Item -ItemType Directory -Path $v02 | Out-Null
+          gh run download 51846925421 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name Servidor-22-Unreal-V0.2-x64 --dir $v02
+          if ($LASTEXITCODE -ne 0) {throw "UNREAL_V02_ARTIFACT_UNAVAILABLE"}
+          $v02archive=Join-Path $v02 "Servidor.7z"
+          if ((Get-FileHash -LiteralPath $v02archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '8ef86dc6e33b9e478f462e138662b563440fcd916f69efd342b4a20ddca73b3f') {throw "UNREAL_V02_ARCHIVE_HASH"}
+          & "C:\Program Files\7-Zip\7z.exe" e "-p$env:IA_PASSWORD" "-o$v02" -y $v02archive Servidor.exe | Out-Null
+          if ($LASTEXITCODE -ne 0) {throw "UNREAL_V02_DECRYPT"}
+          "UNREAL_V02_SERVER=$(Join-Path $v02 'Servidor.exe')" >> $env:GITHUB_ENV
       - name: Preparar el código auténtico del servidor de 20 motores
         working-directory: servidor_v2
         shell: pwsh
@@ -152,7 +152,7 @@ jobs:
           Get-FileHash Servidor.7z
       - uses: actions/upload-artifact@v4
         with:
-          name: Servidor-22-Unreal-V0.2-x64
+          name: Servidor-22-Unreal-V0.3-x64
           path: Servidor.7z
           if-no-files-found: error
           retention-days: 21

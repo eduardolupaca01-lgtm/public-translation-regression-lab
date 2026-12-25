@@ -26,16 +26,18 @@ def build():
     head=b.get_head(base,out/"base21-head.exe")
     worker_pin,count=b.verify_catalog(base,head);workers=b.embedded_workers(head)
     assert "main.chimeLauncherBytes" in workers and len(workers["main.lecturaIA"])==74720840
-    # The exact shipped V0.1 launcher is authorized for migration; no
-    # arbitrary user executable or unsigned receipt is accepted.
-    old=Path(os.environ["UNREAL_V01_SERVER"])
-    assert b.digest(old)=="bdfd58fcf6dbe19f307fee2c1363e1b338797f3e278aae85d4412c119fcb1902"
-    old_head=b.get_head(old,out/"unreal-v01-head.exe")
+    # Verify the exact V0.2 release and extract its launcher. V0.1's pin
+    # comes from the verified V0.2 build's own migration audit.
+    old=Path(os.environ["UNREAL_V02_SERVER"])
+    assert b.digest(old)=="23068908c8263df67bf6d594dfdecc2934ab2778f63c85c22091b3375d718645"
+    old_head=b.get_head(old,out/"unreal-v02-head.exe")
     old_launcher=launcher_bytes(old_head);old_pin=hashlib.sha256(old_launcher).hexdigest()
+    assert old_pin=="30c0275dd37b79dc088c669517545215960afeb33a0c888a9ab609c3e0507ef5"
     assert b.footer(old)[1:]==b.footer(base)[1:]
+    assert all(b.embedded_workers(old_head)[k]==v for k,v in workers.items())
     overlay();menu21.apply(ui);menu22.apply(ui)
-    (ui/"unreal_v01_pin_generated.go").write_text("package main\nvar unrealV01LauncherSHA = "+json.dumps(old_pin)+"\n",encoding="utf8")
-    print("UNREAL22_AUTHENTIC_V01_MIGRATION_PIN",old_pin,flush=True)
+    (ui/"unreal_v01_pin_generated.go").write_text("package main\nvar unrealV01LauncherSHA = \"44eedd232200bb16ce524c0a845c6ae1796999a66a9d0f571f6936564fce0c0e\"\nvar unrealV02LauncherSHA = "+json.dumps(old_pin)+"\n",encoding="utf8")
+    print("UNREAL22_AUTHENTIC_V02_MIGRATION_PIN",old_pin,flush=True)
     with zipfile.ZipFile(base) as z:
         manifest=json.loads(z.read("manifest.json"))["files"]
     pins={n:h for n,h in manifest.items() if n=="siglus/IATraductoraSiglus.exe" or n.startswith(("models/opus_en_es/","models/opus_ja_es/"))}

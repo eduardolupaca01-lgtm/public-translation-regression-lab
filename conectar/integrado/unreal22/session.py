@@ -86,12 +86,44 @@ def processes():
 def game_closed():
     if any(n=="goblinslayernf.exe" for _,n in processes()):raise ValueError("CLOSE_GAME_FIRST")
 
+def runtime_mode(previous,static=False,ui_only=False,retry=False):
+    """Escalate only after a failure of this revision, not of the old V0.2."""
+    if static:return "static"
+    if ui_only:return "umg-only"
+    if retry:return "adv"
+    if previous.get("revision")!="unreal-v0.3":return "adv"
+    last=previous.get("runtime_mode")
+    if previous.get("state")=="game-error":
+        if last=="umg-only" or previous.get("runtime")!="boot-observed":return "static"
+        if last=="adv":return "umg-only"
+        return "static"
+    if last=="umg-only":return "umg-only"
+    if last=="static" and previous.get("runtime")=="static-crash-recovery":return "static"
+    return "adv"
+
+def previous_status(side):
+    p=Path(side)/"diagnostico.json"
+    try:
+        if regular(p) and p.stat().st_size<65536:
+            data=json.loads(p.read_text("utf8"))
+            if isinstance(data,dict):return data
+    except (OSError,ValueError):pass
+    return {}
+
+def runtime_failure(log,activity):
+    if "data pointer is nullptr" in log and "LoadMessageData" in log:
+        return "UE4SS_NULL_OUT_PARAM_LOADMESSAGEDATA"
+    if "data pointer is nullptr" in log:return "UE4SS_NULL_REFLECTED_PARAMETER"
+    if activity.startswith(("talk:","row:")) and not activity.endswith(":complete"):
+        return "ADV_NATIVE_OPERATION_INTERRUPTED"
+    return "NATIVE_EXIT_REQUIRES_TRACE"
+
 class RuntimeBridge:
     def __init__(self,directory,work,stop,dialogues=None):
         self.path=Path(directory);self.path.mkdir(exist_ok=False);self.work=work;self.stop=stop
         self.dialogues=dialogues;self.seen={};self.sent={};self.published_scenes=set();self.pos=0
         self.applied=0;self.captured=0;self.errors=0;self.dialogue_captures=0;self.dialogue_applied=0
-        self.hooks=0;self.loads=0;self.talks=0;self.parses=0;self.rows=0;self.active_scene="";self.bridge_errors=0
+        self.hooks=0;self.loads=0;self.talks=0;self.parses=0;self.rows=0;self.active_scene="";self.bridge_errors=0;self.activity=""
     def _requests(self):
         request=self.path/"requests.tsv"
         if not request.exists() or request.stat().st_size>=64*1024*1024:return
@@ -156,6 +188,7 @@ class RuntimeBridge:
             try:
                 self._requests()
                 self.publish()
+                self.read_activity()
                 stat=self.path/"runtime-state.txt"
                 if stat.exists():
                     try:
@@ -167,12 +200,19 @@ class RuntimeBridge:
                     except ValueError:pass
             except Exception:self.bridge_errors+=1
             self.stop.wait(.35)
+    def read_activity(self):
+        f=self.path/"runtime-activity.txt"
+        if f.exists():
+            try:
+                s=f.read_text("ascii").strip()
+                if len(s)<100 and s.startswith(("talk:","row:","register:")):self.activity=s
+            except (OSError,UnicodeError):pass
     def ready(self):return (self.path/"runtime-boot.txt").exists()
     def metrics(self):
         return {"dialogue_captures":self.dialogue_captures,"dialogue_applied":self.dialogue_applied,
                 "dialogue_hooks":self.hooks,"load_calls":self.loads,"talk_calls":self.talks,
                 "parse_calls":self.parses,"row_calls":self.rows,"active_scene":self.active_scene,
-                "dialogue_maps":len(self.published_scenes),"runtime_maps":len(self.sent),"bridge_errors":self.bridge_errors}
+                "dialogue_maps":len(self.published_scenes),"runtime_maps":len(self.sent),"bridge_errors":self.bridge_errors,"last_native_activity":self.activity}
 
 def message(t):
     if os.name=="nt":ctypes.windll.user32.MessageBoxW(None,str(t),"IA Traductora | UNREAL",0x40)

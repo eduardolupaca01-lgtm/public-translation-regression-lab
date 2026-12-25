@@ -1,4 +1,4 @@
--- Unreal IA V0.2: whole ADV messages BEFORE native per-character composition.
+-- Unreal IA V0.3: whole ADV messages BEFORE native per-character composition.
 -- Reflected typed properties only; no native offsets or executable writes.
 local base=os.getenv("IA_UNREAL_SESSION")
 if not base or base=="" then return end
@@ -9,9 +9,19 @@ local function unhex(s)
  return (s:gsub("..",function(cc)return string.char(tonumber(cc,16))end))
 end
 local hooks={}
+local adv_enabled=os.getenv("IA_UNREAL_ADV")~="0"
 local map,targets,requested={}, {}, {}
 local offset,captured,applied,errors,dc,da,loads,talks,parses,rows=0,0,0,0,0,0,0,0,0,0
 local busy=false
+-- Persist the last native operation before entering the engine. Lua pcall does
+-- not protect against an access violation in the native UE4SS DLL.
+local last_phase=""
+local function activity(phase)
+ if last_phase==phase then return end
+ last_phase=phase
+ local f=io.open(file("runtime-activity.txt"),"wb")
+ if f then f:write(phase.."\n");f:close() end
+end
 local function hook_count() local n=0;for _ in pairs(hooks) do n=n+1 end;return n end
 local function mark()
  local f=io.open(file("runtime-state.txt"),"w")
@@ -70,7 +80,7 @@ local function dialog_param(p)
  local t=find_target(s)
  if t then
   -- v3.0.1 StrProperty setter accepts UTF-8 Lua strings.
-  p:set(t);applied=applied+1;da=da+1
+  activity("row:write-input-fstring");p:set(t);applied=applied+1;da=da+1
  else ask("D",s) end
 end
 local function dialog_array(arr,first,last,request_limit)
@@ -79,12 +89,12 @@ local function dialog_array(arr,first,last,request_limit)
  first=math.max(1,math.min(n,first));last=math.min(n,last)
  local pending=0
  for i=first,last do
-  local ok,s=pcall(function()return plain(arr[i])end)
+  activity("talk:read-message-array");local ok,s=pcall(function()return plain(arr[i])end)
   if ok and text_allowed(s) then
    local t=find_target(s)
    if t then
     -- TArray<FString> only, replace existing element, never resize.
-    local wrote=pcall(function()arr[i]=t end)
+    activity("talk:write-message-array");local wrote=pcall(function()arr[i]=t end)
     if wrote then applied=applied+1;da=da+1 else errors=errors+1 end
    elseif pending<request_limit then ask("D",s);pending=pending+1 end
   end
@@ -96,49 +106,43 @@ local function guarded(fn)
   if not ok then errors=errors+1 end
  end
 end
-local function on_load(context,filename,output,success)
- loads=loads+1
- load_map()
- local p=readparam(filename);if p then ask("S",p) end
- local ok,v=pcall(function()return success:get()end)
- if ok and v==false then return end
- local arr=output:get()
- dialog_array(arr,1,math.min(#arr,1024),24)
-end
+-- Do not register LoadMessageData or ParseTalk, even with a no-op
+-- pre callback. UE4SS 3.0.1 marshals *all* reflected parameters before
+-- invoking Lua, including unavailable Blueprint out parameters.
 local function on_talk(context,startrow)
- talks=talks+1
+ talks=talks+1;mark();activity("talk:enter")
  load_map()
  local obj=context:get()
- if not obj:IsValid() then return end
+ if not obj:IsValid() then activity("talk:invalid");return end
+ activity("talk:read-property")
  local arr=obj.MessageData
  local n=#arr
- -- The native field is the verified TArray<FString>. Work only on rows
- -- already present; no modifications to scripting, state or selection IDs.
  if n<=64 then dialog_array(arr,1,n,8)
  else
   local idx=tonumber(startrow:get()) or 0
-  local first=math.max(1,math.min(n,idx+1))
+  local first=math.max(1,math.min(n,idx))
   dialog_array(arr,first,math.min(n,first+40),12)
  end
-end
-local function on_parse(context,source)
- parses=parses+1;load_map();dialog_param(source)
+ activity("talk:complete");mark()
 end
 local function on_row(context,source)
- rows=rows+1;load_map();dialog_param(source)
+ rows=rows+1;mark();activity("row:enter")
+ load_map();dialog_param(source)
+ activity("row:complete");mark()
 end
-local function install_one(name,path,before,after)
+local function install_one(name,path,before)
  if hooks[name] then return end
- local ok,a,b=pcall(RegisterHook,path,before,after)
+ activity("register:"..name)
+ local ok,a,b=pcall(RegisterHook,path,before)
  if ok and a then hooks[name]={a,b} end
+ activity("register:complete")
 end
-local noop=function() end
 local function install_hooks()
- -- Native UFunction pre/post behavior verified against the official 3.0.1 API.
- install_one("load","/Script/KinoshitaLib.RyohInterpreterBase:LoadMessageData",noop,guarded(on_load))
- install_one("talk","/Script/KinoshitaLib.AdventureBase:TalkStart",guarded(on_talk),noop)
- install_one("parse","/Script/KinoshitaLib.AdventureBase:ParseTalk",guarded(on_parse),noop)
- install_one("row","/Script/KinoshitaLib.AdventureBase:SetTextRow",guarded(on_row),noop)
+ if not adv_enabled then return end
+ -- The pinned PE declares both functions with FUNC_HasOutParms unset;
+ -- the two unsafe V0.2 functions had that flag set.
+ install_one("talk","/Script/KinoshitaLib.AdventureBase:TalkStart",guarded(on_talk))
+ install_one("row","/Script/KinoshitaLib.AdventureBase:SetTextRow",guarded(on_row))
 end
 local function name_allowed(widget)
  local ok,n=pcall(function()return widget:GetFullName():lower()end)
@@ -178,7 +182,7 @@ local function pulse()
  busy=false
 end
 local f=io.open(file("runtime-boot.txt"),"wb")
-if f then f:write("ia-unreal-ue4ss-v2\n");f:close() end
+if f then f:write("ia-unreal-ue4ss-v3\n");f:close() end
 load_map()
 install_hooks()
 mark()

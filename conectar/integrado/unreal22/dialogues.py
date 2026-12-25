@@ -7,9 +7,7 @@ from translate import CONTROL,fragments,key,replace
 # cooked Blueprint imports. The hooks use reflected FString/TArray properties,
 # never fixed addresses, raw object offsets or executable changes.
 HOOKS={
- "load":"/Script/KinoshitaLib.RyohInterpreterBase:LoadMessageData", # FString, TArray<FString>&, bool&
  "talk":"/Script/KinoshitaLib.AdventureBase:TalkStart",              # int32 StartRow
- "parse":"/Script/KinoshitaLib.AdventureBase:ParseTalk",             # FString, 2 string arrays, 2 FString outs
  "row":"/Script/KinoshitaLib.AdventureBase:SetTextRow",               # FString SourceText
 }
 SPEAKER_VOICE=re.compile(r"#[NV]\([^\r\n)]*\)",re.I)
@@ -17,6 +15,7 @@ SCENE_FILE=re.compile(r"^(?:scenario\d{2}|battle(?:_ev_\d+)?)(?:_en)?\.tab$",re.
 
 def scene_name(path):
     name=PurePosixPath(path.replace("\\","/")).name.lower()
+    if name.endswith(".sc"):name=name[:-3]+".tab"
     return name if SCENE_FILE.fullmatch(name) else None
 
 def scene_order(path):
@@ -64,7 +63,13 @@ class DialogueIndex:
     def prioritize_opening(self,work):
         for p,s in reversed(self.startup):work.add(s,p,True,urgent=True)
     def prioritize_scene(self,work,filename,offset=0,window=40):
-        pair=self.scenes.get(scene_name(filename))
+        name=scene_name(filename)
+        if filename.lower().endswith(".sc") and name:
+            english=name[:-4]+"_en.tab"
+            if english in self.scenes:
+                self.prioritize_scene(work,name,offset,window)
+                name=english
+        pair=self.scenes.get(name)
         if not pair:return None
         p,s=pair;start=max(0,min(int(offset),len(s.slots)))
         for slot in reversed(s.slots[start:start+window]):work.add(slot,p,True,urgent=True)

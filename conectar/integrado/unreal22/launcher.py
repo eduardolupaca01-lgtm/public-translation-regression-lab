@@ -6,9 +6,9 @@ import sys,os,time,json,subprocess,ctypes,traceback,uuid
 from resources import check,Resources,prefetch,digest
 from decoder import LocalDecoder
 from translate import Work,atomic
-from session import Owned,RuntimeBridge,HUD,game_closed,message,PATCH_NAME,regular,clean_path
+from session import Owned,RuntimeBridge,HUD,game_closed,message,PATCH_NAME,regular,clean_path,runtime_mode,previous_status,runtime_failure
 
-REV="unreal-v0.2"
+REV="unreal-v0.3"
 def bundle():return Path(getattr(sys,"_MEIPASS",Path(__file__).parent))
 def side_for(exe):return exe.parent.parent.parent.parent/"IA Traductora"/".local"/"UNREAL"
 def receipt_for(exe):return exe.parent.parent.parent.parent/".ia-unreal-install-v2"
@@ -54,7 +54,9 @@ def launch(exe,self,side,args):
     paks=check(exe);worker=verify(exe,self,side)
     owned=Owned(side,exe,paks);owned.cleanup()
     if "--restaurar" in args:message("Se retiraron únicamente archivos propios verificados. Memoria conservada.");return
-    data={"state":"preparing","runtime":"not-started","presentation_verified":False,"started":int(time.time()),"native_replacements":0,"patch_applied":{}}
+    prior=previous_status(side)
+    mode=runtime_mode(prior,"--estatico" in args,"--solo-ui" in args,"--reintentar-adv" in args)
+    data={"runtime_mode":mode,"dialogue_hooks_expected":2 if mode=="adv" else 0,"disabled_unsafe_hooks":["LoadMessageData","ParseTalk"],"state":"preparing","runtime":"not-started","presentation_verified":False,"started":int(time.time()),"native_replacements":0,"patch_applied":{}}
     status(side,data)
     decoder=LocalDecoder(bundle()/"decoder.exe")
     work=Work(side,worker);stop=Event();bridge=None;proc=None;prefetch_thread=None;runtime_thread=None;root=None
@@ -76,16 +78,16 @@ def launch(exe,self,side,args):
         data["patch_applied"]=counts;data["patch_files"]=len(entries);data["opening_dialogues"]=dict(zip(("ready","total"),res.dialogues.opening_status(work)))
         # Experimental runtime is separately bounded; the ordinary game can be
         # launched with --estatico (or hold Ctrl) without any DLL/mod files.
-        static="--estatico" in args or bool(ctypes.windll.user32.GetAsyncKeyState(0x11)&0x8000)
-        if not static:
+        if mode!="static":
             bridge=RuntimeBridge(side/("sesion-"+uuid.uuid4().hex),work,stop,res.dialogues)
             data["runtime"]=owned.runtime(bundle())
             if data["runtime"]=="candidate-installed":
                 bridge.publish() # Seed full slots before the game first reads them.
                 runtime_thread=Thread(target=bridge.run,daemon=True);runtime_thread.start()
-        else:data["runtime"]="static-requested"
+        else:data["runtime"]="static-requested" if "--estatico" in args else "static-crash-recovery"
         env=os.environ.copy()
-        if bridge:env["IA_UNREAL_SESSION"]=str(bridge.path)
+        if bridge:
+            env["IA_UNREAL_SESSION"]=str(bridge.path);env["IA_UNREAL_ADV"]="1" if mode=="adv" else "0"
         # Windowed is a per-launch argument, no game settings are rewritten.
         game_args=[] if "--pantalla-completa" in args else ["-windowed"]
         game_closed()
@@ -99,7 +101,7 @@ def launch(exe,self,side,args):
                 data["runtime"]="boot-observed";data["native_replacements"]=bridge.applied;data["runtime_captures"]=bridge.captured;data["runtime_errors"]=bridge.errors
                 data.update(bridge.metrics())
                 if bridge.applied>0:data["presentation_verified"]=True
-            hud.tick(proc.pid,f"OPUS {q['opus']}\nÍndice {q['indexed']} · En cola {q['pending']}\nMemoria {q['cached']} · Nuevas {q['new']}\nRecursos: {sum(counts.values())} · Paquetes: {len(entries)}\nEn motor: {data['native_replacements']} · Runtime: {data['runtime']}\nADV: {data.get('dialogue_applied',0)} reemplazos / {data.get('dialogue_captures',0)} capturas · Hooks {data.get('dialogue_hooks',0)}/4\nLoad {data.get('load_calls',0)} · Talk {data.get('talk_calls',0)} · Parse {data.get('parse_calls',0)} · Row {data.get('row_calls',0)}\nSin resolver: {q['pending']} · Rechazos: {q['rejected']}")
+            hud.tick(proc.pid,f"OPUS {q['opus']}\nÍndice {q['indexed']} · En cola {q['pending']}\nMemoria {q['cached']} · Nuevas {q['new']}\nRecursos: {sum(counts.values())} · Paquetes: {len(entries)}\nEn motor: {data['native_replacements']} · Runtime: {data['runtime']}\nADV: {data.get('dialogue_applied',0)} reemplazos / {data.get('dialogue_captures',0)} capturas · Hooks {data.get('dialogue_hooks',0)}/{data['dialogue_hooks_expected']}\nTalk {data.get('talk_calls',0)} · Row {data.get('row_calls',0)} · Modo {mode}\nSin resolver: {q['pending']} · Rechazos: {q['rejected']}")
             root.update()
             if time.monotonic()-last>=1:
                 data["queue"]=q;data["f10_visible"]=hud.shown;data["f10_panel"]=hud.expanded;status(side,data);last=time.monotonic()
@@ -120,12 +122,15 @@ def launch(exe,self,side,args):
         except Exception as e:data["restore"]="pending:"+str(e)[:150]
         try:
             if bridge:
-                data.update(bridge.metrics())
+                bridge.read_activity();data.update(bridge.metrics())
                 data["native_replacements"]=bridge.applied
                 data["runtime_captures"]=bridge.captured
                 # Preserve a bounded copy for local diagnostics only.
                 log=exe.parent/"UE4SS.log"
-                if regular(log) and log.stat().st_size<=4*1024*1024:atomic(bridge.path/"UE4SS.log",log.read_bytes())
+                if regular(log) and log.stat().st_size<=4*1024*1024:
+                    raw=log.read_bytes();atomic(bridge.path/"UE4SS.log",raw)
+                    if data.get("state")=="game-error":data["native_failure"]=runtime_failure(raw.decode("utf8","replace"),bridge.activity)
+                elif data.get("state")=="game-error":data["native_failure"]=runtime_failure("",bridge.activity)
             data["queue"]=work.count()
             atomic(side/"fallos-y-pendientes.json",json.dumps(work.details(),ensure_ascii=False,indent=2).encode())
             status(side,data)
@@ -134,7 +139,7 @@ def launch(exe,self,side,args):
             try:root.destroy()
             except Exception:pass
     if data.get("exit_code") not in (0,None):
-        message("El juego terminó con error. El adaptador de ejecución todavía es experimental. Abre Unreal IA.exe manteniendo Ctrl para probar solo el paquete estático. Revisa el diagnóstico local.")
+        message("El juego terminó con error. El diagnóstico se guardó localmente. Al volver a abrir se reducirá automáticamente la intervención nativa para evitar repetir el mismo fallo; Ctrl permite solo el paquete estático.")
 
 def main():
     if sys.argv[1:]==["--version"]:return 0
@@ -146,7 +151,7 @@ def main():
         return 0
     if os.name!="nt":return 2
     self=Path(sys.executable).resolve();exe=self.parent/"GoblinSlayerNF.exe";side=side_for(exe)
-    if any(a not in ("--preparar","--estatico","--pantalla-completa","--restaurar") for a in sys.argv[1:]):message("Argumento no reconocido");return 2
+    if any(a not in ("--preparar","--estatico","--solo-ui","--reintentar-adv","--pantalla-completa","--restaurar") for a in sys.argv[1:]):message("Argumento no reconocido");return 2
     k=ctypes.WinDLL("kernel32",use_last_error=True);k.CreateMutexW.argtypes=[ctypes.c_void_p,ctypes.c_int,ctypes.c_wchar_p];k.CreateMutexW.restype=ctypes.c_void_p;k.CloseHandle.argtypes=[ctypes.c_void_p];k.ReleaseMutex.argtypes=[ctypes.c_void_p]
     import hashlib
     h=k.CreateMutexW(None,1,"Local\\IAUnreal-"+hashlib.sha256(str(exe).lower().encode()).hexdigest())
