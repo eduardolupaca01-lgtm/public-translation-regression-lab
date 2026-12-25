@@ -7,6 +7,9 @@ def edit(file,a,b):
  p.write_text(s.replace(a,b,1),"utf8")
 def apply():
  shutil.copyfile(HERE/"compat418.go",Path("unity_ra/compat418.go"))
+ shutil.copyfile(HERE/"compat418_test.go",Path("unity_ra/compat418_test.go"))
+ edit("unity_ra/probe.go"," TransitionalMono4,TransitionalMono35,MonoStripped bool"," TransitionalMono4,TransitionalMono35,MonoStripped bool\n Specialized18 string")
+ edit("unity_ra/probe.go"," inspectCorlib(data,&r)"," inspectCorlib(data,&r)\n inspect18(data,&r)")
  edit("unity_ra/experimental.go","func IsExperimentalPin(p ProfilePin)bool{","func IsExperimentalPin(p ProfilePin)bool{\n if pin18(p){return true}")
  edit("unity_ra/experimental.go","len(builds)>11","len(builds)>13")
  edit("unity_ra/experimental.go"," if next,ok:=preferred17(r,experimentalPins);ok{return next,nil}"," if next,ok:=preferred18(r,experimentalPins);ok{return next,nil}\n if next,ok:=preferred17(r,experimentalPins);ok{return next,nil}")

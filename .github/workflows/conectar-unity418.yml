@@ -91,7 +91,7 @@ jobs:
           go test ./cmd/servidor -run '^Test(RenpyDetectAndInstallRestore|RenpyClassicZipAndFlatRestore|RenpyPreservePriorMemory|RenpyRefusesForeignHookAndSession|RenpyUpgradeAfterSameClientEngineRebuild|GodotR1Detection|GodotR1RecoverPreservesOriginal|GodotR8LegacyProfileAndActivation|NewInstallerWorksOnClosedCopyAndVerifiesNewPaths|MZDetectionAndInstallation|MVSolDataDetectionInstallRestore|MZCompressedNativeDetectionAndInstallation|R51HybridInstallRestore|RPGXPOrdinaryInstallerActivationAndExactRestore|VXAceCloneOriginalPreparedAndInstalled|VXAceClonePlanPreservesSaveAndExcludesOnlyKnownFiles|RecoverGameOriginalRegistryAndPreservePlayerSaves|RA07PackageAudit|RA07PackageAuditRejects|EXEFilterNeverPanicsAndEndsWithDoubleNUL)$' -count=1 -v
           go test ./cmd/servidor -run '^Test(BGIInstallCreatesDedicatedLauncherWithoutChangingGame|BGIRestoreRefusesModifiedOwnedLauncher|BGIInstallRefusesForeignLauncher|CatSystem2KIFHeader|RA07FlashRA02PackageSet|MAGESMPKHeader|NEXASPACHeader|NEXASRejectUnknown|QLIEFooter|REALLIVESeen|SiglusLiveInstallVerifyAndRestoreKeepsGameOriginal|SiglusLiveInstallRejectsForeignLauncher|SoftpalQuickInstallDoesNotTranslateBeforePlay|TYRANOArchiveExtractionAndOriginal|TYRANORejectTraversalDuplicatesNative|VisualNovelInjectLoaderPreservesOriginalAndAddsOneBridge|VisualNovelWriteExclusiveNeverOverwrites|WebClonePlanOnlyIncludesFrontend)$' -count=1 -v
           go test ./srpg_ra -count=1 -v
-          go test ./unity_ra -run '^Test(Unity413|Unity414|Unity417|Fix11)' -v -count=1
+          go test ./unity_ra -run '^Test(Unity413|Unity414|Unity417|Unity418|Fix11)' -v -count=1
       - name: Proteger la compilación integrada de prueba
         env:
           IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
