@@ -1,0 +1,32 @@
+name: Descarga directa protegida · Servidor 22 Unity R18
+on:
+  push:
+    branches: [fix/servidor-22-unity-r18]
+    paths: ['.github/workflows/conectar-unity418-download.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: eduardolupaca01-lgtm/public-translation-regression-lab
+      TAG: servidor22-unity-r18-prueba-20261225
+    steps:
+      - name: Verificar archivo de prueba ya compilado
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir protected
+          gh run download 51864936451 --repo "$REPO" --name Servidor-22-Unity-R18-x64 --dir protected
+          echo 'afd4adb51caa6cdcf9c18306f0687f3bc9ac2c72d3e907a4b4d7ca28c02605df  protected/Servidor.7z' | sha256sum -c -
+          mv protected/Servidor.7z protected/Servidor-22-Unity-R18-x64.7z
+      - name: Publicar únicamente archivo protegido como versión de prueba (no latest)
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" --repo "$REPO" --target 52c98539ed46c0d3ecab7ab9b38dbc2e8c8ca6b5 --title "Servidor 22 · Unity R18 (prueba)" --prerelease --latest=false --notes "Compilación experimental verificada. Archivo 7z protegido con contraseña de distribución ya establecida. 22 motores; OPUS local. Los dos juegos Unity aún requieren validación en Windows. Sin archivos de juegos ni traducciones privadas." protected/Servidor-22-Unity-R18-x64.7z
+          gh release view "$TAG" --repo "$REPO" --json tagName,isPrerelease,assets --jq '.assets[] | {name,size,url}'
