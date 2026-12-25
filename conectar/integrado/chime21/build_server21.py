@@ -101,11 +101,14 @@ def prepare_chime_payload(base, out, ui):
     # Extracted from the *verified* prior V0.4 server artifact in run
     # 51810648930, whose protected archive SHA was pinned before extraction.
     old_pin="21fb6e2f70b371c6a9185b7ad5b9985499766d7067cfe44404a39807aba45d4c"
-    payload="package main\nvar chimePayloadJSON = "+json.dumps(json.dumps(pins,separators=(",",":")))+"\nvar chimeOldLauncherSHA = "+json.dumps(old_pin)+"\n"
+    previous=Path(os.environ["CHIME_OLD_SERVER"])
+    previous_head=get_head(previous,out/"chime-v05-head.exe")
+    previous_pin=hashlib.sha256(embedded_workers(previous_head)["main.chimeLauncherBytes"]).hexdigest()
+    payload="package main\nvar chimePayloadJSON = "+json.dumps(json.dumps(pins,separators=(",",":")))+"\nvar chimeOldLauncherSHA = "+json.dumps(old_pin)+"\nvar chimePreviousLauncherSHA = "+json.dumps(previous_pin)+"\n"
     generated=HERE/"chime_payload_generated.go"
     generated.write_text(payload,encoding="utf8")
     (ui/generated.name).write_text(payload,encoding="utf8")
-    print("CHIME21_OPUS_PIN_COUNT",len(pins), "V04_UPGRADE_SHA",old_pin,flush=True)
+    print("CHIME21_OPUS_PIN_COUNT",len(pins), "V04_UPGRADE_SHA",old_pin,"V05_UPGRADE_SHA",previous_pin,flush=True)
     return check/"IATraductoraSiglus.exe"
 def build():
     base=Path(os.environ["CN_SERVER"])
@@ -123,7 +126,7 @@ def build():
         (ui/file).write_bytes(workers[name])
     launcher=ui/"chime21.bin"
     run("go","build","-trimpath","-ldflags","-H=windowsgui -s -w","-o",launcher,
-        *[HERE/name for name in ["chime_inspect.go","chime_probe.go","chime_safe.go","chime_ordered.go","chime_locale.go","chime_payload.go","chime_payload_generated.go","chime_windows_common.go","chime_opus_windows.go","chime_panel_windows.go","chime_launcher_windows.go"]])
+        *[HERE/name for name in ["chime_inspect.go","chime_probe.go","chime_safe.go","chime_ordered.go","chime_locale.go","chime_priority.go","chime_slots.go","chime_receipt.go","chime_payload.go","chime_payload_generated.go","chime_windows_common.go","chime_opus_windows.go","chime_panel_windows.go","chime_runtime_windows.go","chime_launcher_windows.go"]])
     # Check the actual embedded PE entry as a temporary executable. It is
     # not distributed separately. No game is needed for this test.
     probe=out/"chime-smoke.exe";shutil.copyfile(launcher,probe)

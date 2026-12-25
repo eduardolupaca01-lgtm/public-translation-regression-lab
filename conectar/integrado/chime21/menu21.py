@@ -56,7 +56,7 @@ def apply(ui):
           'if _,nav:=iaNavigationCaption(id);nav{previousFont,_,_=iaGdi.NewProc("SelectObject").Call(data.Device,iaThemeFontNav)}else if iaIsVisualNovelButton(id)||iaIsSoftpalButton(id)||iaIsCatButton(id)||iaIsQLIEButton(id)||iaIsMAGESButton(id)||iaIsREALLIVEButton(id)||iaIsTYRANOButton(id)||iaIsNEXASButton(id){previousFont,_,_=iaGdi.NewProc("SelectObject").Call(data.Device,iaThemeFontButton)}')
     c=p.read_text("utf8")
     c=one(c,'19:"JavaScript"}\nfunc cnHuella','19:"JavaScript",20:"Chime CFSI"}\nfunc cnHuella')
-    c=one(c,'func cnDescription(i int)string{','func cnDescription(i int)string{\n if i==20{return "[IA_CHIME] Motor 21 · Chime CFSI · V0.5 · catálogo completo, OPUS local, memoria por juego y panel F10. Instala y abre Chime IA.exe. Arranque breve; Mayús para preparar todo. No se ha confirmado sustitución dinámica en RAM."}')
+    c=one(c,'func cnDescription(i int)string{','func cnDescription(i int)string{\n if i==20{return "[IA_CHIME] Motor 21 · Chime CFSI · V0.6 · catálogo completo, OPUS local, memoria por juego y panel F10. Instala y abre Chime IA.exe. Arranque breve; Mayús para preparar todo. Prioridad de escenas, catálogo dinámico experimental y recibo de instalación."}')
     c=one(c,'info:=cnDetecta(p,ui.cnPage)','''if ui.cnPage==20{
   if e:=chimeProbeCheckExe(p);e!=nil{iaNEXASLog(ui,"[IA_CHIME_PERFIL_NO_VERIFICADO] "+iaSafeInstallCode(e.Error()));iaSet(ui.nexasStatus,"Perfil exacto no verificado.");return}
   result,e:=chimeInspect(p)
@@ -72,7 +72,7 @@ def apply(ui):
     d=n.read_text("utf8")
     d=one(d,'if r=="IA_NATIVA_INSTALADA"&&out!=""{','if ui.cnPage==20&&r=="IA_CHIME_ENTRADA_LISTA"&&out!=""{iaSet(ui.nexasStatus,"Abre Chime IA.exe. F10 diagnóstico; Mayús prepara todo.");iaNEXASStatus(ui);return}\n if r=="IA_NATIVA_INSTALADA"&&out!=""{')
     for path,data in ((u,a),(t,b),(p,c),(n,d)):path.write_text(data,encoding="utf8")
-    for name in ("chime_inspect.go","chime_probe.go","chime_safe.go","chime_ordered.go","chime_locale.go","chime_payload.go","chime_windows_common.go","chime_integrated_windows.go"):
+    for name in ("chime_inspect.go","chime_probe.go","chime_safe.go","chime_ordered.go","chime_locale.go","chime_payload.go","chime_receipt.go","chime_windows_common.go","chime_integrated_windows.go"):
         shutil.copyfile(HERE/name,ui/name)
     print("CHIME21_MENU_OVERLAY_OK",len(new))
 if __name__=="__main__":apply(Path(sys.argv[1]) if len(sys.argv)>1 else Path("cmd/servidor"))

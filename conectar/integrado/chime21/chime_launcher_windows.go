@@ -33,7 +33,13 @@ type chimeSession3 struct {
  Failures map[string]int `json:"failure_reasons,omitempty"`
  OPUSState string `json:"opus_state,omitempty"`
  ReloadRequired bool `json:"reload_required"`
+ RuntimeState string `json:"runtime_state,omitempty"`
+ ReservedSlots int `json:"reserved_slots"`
  NativeReplacements int `json:"native_replacements"`
+ Priority chimePriorityReport `json:"priority"`
+ PriorityError string `json:"priority_error,omitempty"`
+ Panel chimePanelStats `json:"panel"`
+ InstallReceipt bool `json:"install_receipt_verified"`
  PID int `json:"pid,omitempty"`
 }
 func chimeStatusDir(root string)(string,error){
@@ -57,7 +63,7 @@ func chimeWriteStatus(root string,s chimeSession3)error{
 }
 func chimeLaunch(root,exe,mode string,v chimeVariantSet)error{
  prev,e:=chimeOwnedPack(root,v);if e!=nil{return e}
- s:=chimeSession3{Schema:"ia-chime-presentation-v5",Motor:21,Revision:chimeRevision3,State:"preparing",Mode:mode,Entries:v.Entries,CatalogSHA:v.SourceSHA,PreviousPack:prev,Started:time.Now().Unix()}
+ s:=chimeSession3{Schema:"ia-chime-presentation-v6",Motor:21,Revision:chimeRevision3,State:"preparing",Mode:mode,Entries:v.Entries,CatalogSHA:v.SourceSHA,PreviousPack:prev,Started:time.Now().Unix(),InstallReceipt:true}
  if mode=="fixed"{s.Prepared=v.Changed;s.PackSHA=chimeSHA(v.Fixed)}
  if mode=="stable"{s.Prepared=v.StableChanged;s.PackSHA=chimeSHA(v.Stable)}
  if mode=="identity"{s.PackSHA=chimeSHA(v.Original)}
@@ -87,27 +93,31 @@ func main(){
  if e=probeGameClosed();e!=nil{probeError(e);return}
  if e=chimeProbeCheckExe(exe);e!=nil{probeError(e);return}
  v,e:=chimeVariants(root);if e!=nil{probeError(e);return}
+ if e=chimeVerifyReceipt(root,v,chimeFileHash(self));e!=nil{probeError(e);return}
  mode:="full"
+ dynamic:=true
  prepare:=chimeKey(0x10)
  if len(os.Args)==2{
-  switch os.Args[1]{case "--preparar":prepare=true;case "--fijo":mode="fixed";case "--estable":mode="stable";case "--identidad":mode="identity";case "--original":mode="original";case "--restaurar":
+  switch os.Args[1]{case "--preparar":prepare=true;case "--estatico":dynamic=false;case "--fijo":mode="fixed";case "--estable":mode="stable";case "--identidad":mode="identity";case "--original":mode="original";case "--restaurar":
    if e=chimeSelectPack(root,"original",v);e!=nil{probeError(e);return}
    probeMessage("Paquete propio retirado; se conserva el juego original.",0x40);return
   default:probeError(chimeErr("BAD_ARGUMENT"));return}
  }else if len(os.Args)!=1{probeError(chimeErr("BAD_ARGUMENT"));return
  }
- if mode=="full"{if e=chimeFullLaunch(root,exe,v,prepare);e!=nil{probeError(e)};return}
+ if mode=="full"{if e=chimeFullLaunch(root,exe,v,prepare,dynamic);e!=nil{probeError(e)};return}
  if e=chimeLaunch(root,exe,mode,v);e!=nil{probeError(e)}
 }
 
-func chimeFullLaunch(root,exe string,v chimeVariantSet,prepare bool)error{
+func chimeFullLaunch(root,exe string,v chimeVariantSet,prepare,dynamic bool)error{
  side,e:=chimeStatusDir(root);if e!=nil{return e}
  source,e:=chimeSourceMO(filepath.Join(root,chimeProbeBase));if e!=nil{return e}
  if chimeSHA(source)!=v.SourceSHA{return chimeErr("SOURCE_CHANGED")}
  q,e:=chimeQueueFromMO(source);if e!=nil{return e}
+ priority,priorityErr:=chimePrioritizeArchive(q,filepath.Join(root,chimeProbeBase))
  if e=q.openMemory(side);e!=nil{return e};defer q.journal.Close()
  prev,e:=chimeOwnedPack(root,v);if e!=nil{return e}
- s:=chimeSession3{Schema:"ia-chime-presentation-v5",Motor:21,Revision:chimeRevision3,State:"preparing",Mode:"full",Entries:v.Entries,CatalogSHA:v.SourceSHA,PreviousPack:prev,Started:time.Now().Unix(),OPUSState:"starting"}
+ s:=chimeSession3{Schema:"ia-chime-presentation-v6",Motor:21,Revision:chimeRevision3,State:"preparing",Mode:"full",Entries:v.Entries,CatalogSHA:v.SourceSHA,PreviousPack:prev,Started:time.Now().Unix(),OPUSState:"starting",Priority:priority,InstallReceipt:true}
+ if priorityErr!=nil{s.PriorityError=priorityErr.Error()}
  var opusReady atomic.Bool
  ctx,cancel:=context.WithCancel(context.Background());defer cancel()
  done:=make(chan error,1)
@@ -118,12 +128,12 @@ func chimeFullLaunch(root,exe string,v chimeVariantSet,prepare bool)error{
  }
  opusFinished:=false
  accept:=func(e error){opusFinished=true;if e!=nil&&ctx.Err()==nil{s.OPUSState="worker-error";s.Error=e.Error()}else if ctx.Err()!=nil{s.OPUSState="paused"}else{s.OPUSState="complete"}}
- write:=func(){s.Counts=q.count();s.Counts.Applied=s.Prepared;s.OPUS=opusReady.Load();if s.OPUS&&s.OPUSState=="starting"{s.OPUSState="ready"};s.ReloadRequired=s.Counts.Ready>s.Prepared;s.Failures=q.failures();_ = chimeWriteStatus(root,s)}
+ write:=func(){s.Counts=q.count();s.Counts.Applied=s.Prepared+s.NativeReplacements;s.OPUS=opusReady.Load();if s.OPUS&&s.OPUSState=="starting"{s.OPUSState="ready"};s.ReloadRequired=s.Counts.Ready>s.Prepared+s.NativeReplacements;s.Failures=q.failures();_ = chimeWriteStatus(root,s)}
  // Persist last completed batches even if the game closes before the rest.
  defer func(){cancel();if !opusFinished{accept(<-done)}}()
  var prepHUD *chimeHUD
  if prepare{prepHUD=chimeNewHUD(q,&opusReady,true);time.Sleep(200*time.Millisecond);if !prepHUD.available.Load(){prepHUD.close();prepHUD=nil;prepare=false}}
- limit:=15*time.Second;if q.count().Cached>0{limit=500*time.Millisecond};timer:=time.NewTimer(limit);defer timer.Stop()
+ limit:=15*time.Second;if q.count().Cached>0{limit=5*time.Second};timer:=time.NewTimer(limit);defer timer.Stop()
  tick:=time.NewTicker(time.Second);defer tick.Stop()
  write()
  if prepare{
@@ -137,7 +147,11 @@ func chimeFullLaunch(root,exe string,v chimeVariantSet,prepare bool)error{
   }
  }
  _,targets:=q.snapshot()
- v.Full,s.Prepared,e=chimeBuildFull(source,targets);if e!=nil{s.State="pack-error";s.Error=e.Error();write();return e}
+ var slots []chimeSlot
+ if dynamic{v.Full,slots,s.Prepared,e=chimeReservedPack(source,targets);if e!=nil{s.RuntimeState="reservation-failed-static";dynamic=false}}else{s.RuntimeState="static-requested"}
+ if !dynamic{v.Full,s.Prepared,e=chimeBuildFull(source,targets)}
+ s.ReservedSlots=len(slots)
+ if e!=nil{s.State="pack-error";s.Error=e.Error();write();return e}
  s.PackSHA=chimeSHA(v.Full)
  if e=probeGameClosed();e!=nil{return e}
  if e=chimeSelectPack(root,"full",v);e!=nil{s.State="pack-error";s.Error=e.Error();write();return e}
@@ -145,13 +159,19 @@ func chimeFullLaunch(root,exe string,v chimeVariantSet,prepare bool)error{
  cmd:=exec.Command(exe);cmd.Dir=root
  if e=cmd.Start();e!=nil{s.State="launch-error";s.Error=e.Error();write();if probeGameClosed()==nil{_ = chimeSelectPack(root,"original",v)};return e}
  hud:=chimeNewHUD(q,&opusReady,false);hud.pid.Store(uint32(cmd.Process.Pid));hud.applied.Store(int64(s.Prepared));defer hud.close()
+ var live *chimeLive;defer func(){if live!=nil{live.close()}}()
  s.PID=cmd.Process.Pid;s.State="running-render-pending";write()
  gameDone:=make(chan error,1);go func(){gameDone<-cmd.Wait()}()
  gameLoop:for{
   select{
   case e=<-gameDone:break gameLoop
   case err:=<-done:accept(err);write()
-  case <-tick.C:s.F10=hud.available.Load();write()
+  case <-tick.C:
+   if dynamic{
+    if live==nil{live,s.RuntimeState=chimeOpenLive(uint32(cmd.Process.Pid),exe,slots,v.Entries+1)}
+    if live!=nil{_,now:=q.snapshot();n,state:=live.update(now);s.RuntimeState=state;s.NativeReplacements+=n;hud.live.Store(int64(s.NativeReplacements));if state=="write-unverified"{dynamic=false}}
+   }
+   s.F10=hud.available.Load();s.Panel=hud.stats();write()
   }
  }
  cancel()
@@ -160,7 +180,7 @@ func chimeFullLaunch(root,exe string,v chimeVariantSet,prepare bool)error{
   if clean:=chimeSelectPack(root,"original",v);clean!=nil{s.State="cleanup-pending";s.Error=clean.Error();write();return clean}
   s.State="exited-restored"
  }else{s.State="handoff-pending"}
- s.F10=hud.available.Load()
+ s.F10=hud.available.Load();s.Panel=hud.stats()
  if e!=nil{s.Error=e.Error()};write()
  if data,err:=json.MarshalIndent(q.failureDetails(),"","  ");err==nil{_ = chimeAtomic(filepath.Join(side,"fallos-catalogo.json"),data)}
  return e
