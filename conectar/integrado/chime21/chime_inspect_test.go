@@ -1,5 +1,5 @@
 package main
-import("bytes";"encoding/binary";"os";"path/filepath";"testing")
+import("bytes";"compress/gzip";"sort";"encoding/binary";"os";"path/filepath";"testing")
 
 func syntheticMO()[]byte {
  keys:=[][]byte{[]byte(""),[]byte("Hello"),[]byte("Settings")}
@@ -32,4 +32,13 @@ func TestChimeCFSI(t *testing.T){
  if _,e=chimeReadIndex(bytes.NewReader(b[:20]),20);e==nil{t.Fatal("CFSI_BOUNDS")}
  bad:=bytes.Replace(b,[]byte("locale/"),[]byte("../bad/"),1)
  if _,e=chimeReadIndex(bytes.NewReader(bad),int64(len(bad)));e==nil{t.Fatal("CFSI_TRAVERSAL")}
+}
+
+func TestChimeBFT(t *testing.T){
+ spanish:=[]rune("áéíóúüñÁÉÍÓÚÜÑ¿¡")
+ sort.Slice(spanish,func(i,j int)bool{return spanish[i]<spanish[j]})
+ data:=make([]byte,16+16*len(spanish));copy(data,[]byte("BF"));binary.LittleEndian.PutUint32(data[12:],uint32(len(spanish)))
+ for i,c:=range spanish{p:=16+16*i;data[p]=byte(c);data[p+1]=byte(c>>8);data[p+2]=byte(c>>16)}
+ var out bytes.Buffer;binary.Write(&out,binary.LittleEndian,uint32(len(data)));z:=gzip.NewWriter(&out);z.Write(data);z.Close()
+ m,e:=chimeReadBFT(out.Bytes());if e!=nil||m.SpanishCodepoints!=16||m.RenderVerified{t.Fatal(m,e)}
 }

@@ -5,6 +5,7 @@ package main
 import (
  "bufio"
  "bytes"
+ "compress/gzip"
  "crypto/sha256"
  "debug/pe"
  "encoding/binary"
@@ -31,6 +32,12 @@ type chimeMO struct {
  Multiline int `json:"multiline"`
  KeyDigest string `json:"key_digest"`
 }
+type chimeFont struct {
+ GlyphEntries int `json:"glyph_entries"`
+ SpanishCodepoints int `json:"spanish_codepoints"`
+ SpanishExpected int `json:"spanish_expected"`
+ RenderVerified bool `json:"render_verified"`
+}
 type chimeInventory struct {
  Schema string `json:"schema"`
  Motor int `json:"motor"`
@@ -39,6 +46,7 @@ type chimeInventory struct {
  Entries int `json:"entries"`
  ASB int `json:"asb_verified"`
  Fonts int `json:"bft_fonts"`
+ FontProfiles map[string]chimeFont `json:"font_profiles"`
  Catalogs map[string]chimeMO `json:"catalogs"`
  SameKeys bool `json:"catalog_keys_agree"`
  RuntimeVerified bool `json:"runtime_verified"`
@@ -116,13 +124,30 @@ func chimeReadMO(blob []byte)(chimeMO,error){
  result.Bytes=len(blob);result.KeyDigest=hex.EncodeToString(h.Sum(nil))
  return result,nil
 }
+func chimeReadBFT(blob []byte)(chimeFont,error){
+ var result chimeFont
+ if len(blob)<6||blob[4]!=0x1f||blob[5]!=0x8b{return result,chimeErr("BFT_PROFILE")}
+ size:=int64(binary.LittleEndian.Uint32(blob))
+ if size<16||size>32<<20{return result,chimeErr("BFT_SIZE")}
+ z,e:=gzip.NewReader(bytes.NewReader(blob[4:]));if e!=nil{return result,chimeErr("BFT_GZIP")};defer z.Close()
+ data,e:=io.ReadAll(io.LimitReader(z,size+1));if e!=nil||int64(len(data))!=size||!bytes.Equal(data[:2],[]byte("BF")){return result,chimeErr("BFT_HEADER")}
+ n:=int64(binary.LittleEndian.Uint32(data[12:16]))
+ if n<1||n>100000||16+16*n>size{return result,chimeErr("BFT_TABLE")}
+ found:=map[rune]bool{}
+ var prev rune=-1
+ for i:=int64(0);i<n;i++{p:=16+16*i;c:=rune(data[p])|rune(data[p+1])<<8|rune(data[p+2])<<16;if !utf8.ValidRune(c)||c<=prev{return result,chimeErr("BFT_CODEPOINTS")};found[c]=true;prev=c}
+ spanish:="áéíóúüñÁÉÍÓÚÜÑ¿¡"
+ result.GlyphEntries=int(n);result.SpanishExpected=utf8.RuneCountInString(spanish)
+ for _,c:=range spanish{if found[c]{result.SpanishCodepoints++}}
+ return result,nil
+}
 func chimeRegular(p string)bool {s,e:=os.Lstat(p);return e==nil&&s.Mode().IsRegular()}
 func chimeInspectArchive(p string)(chimeInventory,error){
- result:=chimeInventory{Schema:"ia-chime-cfsi-diagnostic-v1",Motor:21,State:"read-only",Catalogs:map[string]chimeMO{},SameKeys:true}
+ result:=chimeInventory{Schema:"ia-chime-cfsi-diagnostic-v1",Motor:21,State:"read-only",Catalogs:map[string]chimeMO{},FontProfiles:map[string]chimeFont{},SameKeys:true}
  if !chimeRegular(p){return result,chimeErr("CFSI_MISSING")}
  f,e:=os.Open(p);if e!=nil{return result,e};defer f.Close();st,e:=f.Stat();if e!=nil{return result,e}
  idx,e:=chimeReadIndex(f,st.Size());if e!=nil{return result,e};result.Folders=idx.folders;result.Entries=len(idx.entries)
- first:=""
+ first:="";var moTotal int64
  for _,x:=range idx.entries{
   ext:=strings.ToLower(filepath.Ext(x.name))
   switch ext{
@@ -130,9 +155,16 @@ func chimeInspectArchive(p string)(chimeInventory,error){
    if x.size<4{return result,chimeErr("ASB_SIZE")}
    var magic [4]byte;if _,e=f.ReadAt(magic[:],x.off);e!=nil||string(magic[:])!="ASB\x00"{return result,chimeErr("ASB_PROFILE")}
    result.ASB++
-  case ".bft":result.Fonts++
+  case ".bft":
+   result.Fonts++
+   if x.name=="font/en32.bft"||x.name=="font/en40.bft"{
+    if x.size>32<<20{return result,chimeErr("BFT_LIMIT")}
+    buf:=make([]byte,int(x.size));if _,e=f.ReadAt(buf,x.off);e!=nil{return result,chimeErr("BFT_READ")}
+    font,e:=chimeReadBFT(buf);if e!=nil{return result,e};result.FontProfiles[x.name]=font
+   }
   case ".mo":
-   if len(result.Catalogs)>=64||x.size>chimeMaxCatalog{return result,chimeErr("MO_LIMIT")}
+   moTotal+=x.size
+   if len(result.Catalogs)>=64||x.size>chimeMaxCatalog||moTotal>128<<20{return result,chimeErr("MO_LIMIT")}
    buf:=make([]byte,int(x.size));if _,e=f.ReadAt(buf,x.off);e!=nil{return result,chimeErr("MO_READ")}
    mo,e:=chimeReadMO(buf);if e!=nil{return result,e}
    if first==""{first=mo.KeyDigest}else if first!=mo.KeyDigest{result.SameKeys=false}

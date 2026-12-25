@@ -1,6 +1,6 @@
-import gettext,io,struct,tempfile,unittest
+import gettext,gzip,io,struct,tempfile,unittest
 from pathlib import Path
-from chime_cfsi import CFSI, MO, FormatError, catalogue_candidate, report, align, encode_name, encode_count
+from chime_cfsi import CFSI, MO, FormatError, catalogue_candidate, report, align, encode_name, encode_count, bft_profile, SPANISH_GLYPHS
 
 HEADER=b"Content-Type: text/plain; charset=UTF-8\nPlural-Forms: nplurals=2; plural=(n != 1);\n"
 KEY="設定".encode()
@@ -47,6 +47,12 @@ class ProbeTests(unittest.TestCase):
             for b in (b"\xfc", build(["a","A"],[(0,2),(1,2)]),build(["a","b"],[(0,17),(1,3)]),build(["a"],[(100,3)])):
                 p.write_bytes(b)
                 with self.assertRaises(FormatError):CFSI(p)
+    def test_bft(self):
+        codes=sorted({32,*map(ord,SPANISH_GLYPHS)})
+        data=b"BF"+b"\0"*10+struct.pack("<I",len(codes))+b"".join(c.to_bytes(3,"little")+b"\0"*13 for c in codes)
+        b=struct.pack("<I",len(data))+gzip.compress(data)
+        self.assertEqual(bft_profile(b)["spanish_codepoints"],len(SPANISH_GLYPHS))
+        with self.assertRaises(FormatError):bft_profile(struct.pack("<I",100)+gzip.compress(data))
     def test_hash_slots_preserved(self):
         m=MO.parse(fixture())
         # MO hash slots contain one-based indexes, unchanged when keys are unchanged.

@@ -8,6 +8,7 @@ import argparse
 import collections
 import dataclasses
 import gettext
+import gzip
 import hashlib
 import io
 import json
@@ -188,6 +189,25 @@ def catalogue_candidate(path,blob):
     header=encode_count(1)+encode_name(folder+"/")+encode_count(1)+encode_name(leaf)+struct.pack("<II",0,len(blob))
     return header+b"\0"*(align(len(header))-len(header))+blob+b"\0"*(align(len(blob))-len(blob))
 
+SPANISH_GLYPHS="áéíóúüñÁÉÍÓÚÜÑ¿¡"
+def bft_profile(blob):
+    require(len(blob)>=6 and blob[4:6]==b"\x1f\x8b","BFT_COMPRESSED_PROFILE")
+    size=struct.unpack_from("<I",blob)[0]
+    require(16<=size<=32<<20,"BFT_SIZE")
+    with gzip.GzipFile(fileobj=io.BytesIO(blob[4:])) as stream:
+        data=stream.read(size+1)
+    require(len(data)==size and data[:2]==b"BF","BFT_HEADER")
+    count=struct.unpack_from("<I",data,12)[0]
+    require(0<count<=100000 and 16+16*count<=size,"BFT_TABLE")
+    # This observed profile stores sorted Unicode scalar values in 3 LE bytes,
+    # plus 13 metric/offset bytes. It is not a renderer or font editor.
+    codes=[int.from_bytes(data[16+i*16:19+i*16],"little") for i in range(count)]
+    require(all(0<=c<=0x10ffff and not 0xd800<=c<=0xdfff for c in codes)
+            and all(a<b for a,b in zip(codes,codes[1:])),"BFT_CODEPOINTS")
+    present=set(codes)
+    return {"glyph_entries":count,"spanish_codepoints":sum(ord(c) in present for c in SPANISH_GLYPHS),
+            "spanish_expected":len(SPANISH_GLYPHS),"render_verified":False}
+
 def report(path):
     a=CFSI(path)
     cats={}
@@ -207,6 +227,7 @@ def report(path):
                  "context":sum(b"\x04" in k for k,_ in mo.rows),
                  "sha256":hashlib.sha256(b).hexdigest(),
                  "words_approx":sum(len(re.findall(r"\b[\w’'-]+\b",v.decode("utf8"))) for v in vals)}
+    fonts={n:bft_profile(a.read(n)) for n in ("font/en32.bft","font/en40.bft") if n in a.entries}
     counts=collections.Counter(PurePosixPath(n).suffix.lower() for n in a.entries)
     scripts=collections.Counter(n.split("/")[0] for n in a.entries if n.endswith(".asb"))
     verified=0
@@ -218,7 +239,7 @@ def report(path):
             "index_end":a.index_end,"aligned_data_offset":a.data_base,
             "extensions":dict(sorted(counts.items())),"asb_verified":verified,
             "scripts_by_category":dict(sorted(scripts.items())),"catalogs":cats,
-            "catalog_keys_agree":agree,"runtime_verified":False,
+            "catalog_keys_agree":agree,"font_profiles":fonts,"runtime_verified":False,
             "pending":["CFSI mount priority","gettext live presentation","font glyphs","OPUS integration","F10 in-game"]}
 
 def main():

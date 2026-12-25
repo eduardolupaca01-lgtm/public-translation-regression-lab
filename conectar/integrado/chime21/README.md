@@ -18,7 +18,7 @@ los otros dos paquetes por separado, sin duplicar su audio.
 | voice.cfsi | 36.374 entradas OGG |
 | .asb | 252 cabeceras ASB verificadas; 119 eventos, 49 mapas, 27 batalla, 35 personajes, 12 comunes, 7 depuración, 2 base, 1 título |
 | .mo | 3 catálogos GNU Gettext rev. 0, UTF-8, 19.672 claves por catálogo, sin entradas vacías en la muestra inglesa |
-| .bft | 10 fuentes bitmap comprimidas; la apariencia real y los glifos españoles quedan pendientes |
+| .bft | 10 fuentes bitmap comprimidas; tablas inglesas con 988 entradas cada una y los 16 códigos españoles verificados; render pendiente |
 | .dds | 3.448 imágenes, no clasificadas visualmente |
 
 Los tres MO comparten el mismo conjunto y orden de claves. La versión inglesa
@@ -28,6 +28,8 @@ local de cada catálogo conservó todas las parejas clave/valor y el bloque hash
 original. Se validó además con el lector GNUTranslations de Python. Se generó
 en una carpeta temporal un CFSI candidato de 3.551.504 bytes con un solo MO
 sin cambios, y se releyó correctamente. **No se instaló ni ejecutó el juego.**
+
+Las tablas de las fuentes en32 y en40 tienen 988 códigos Unicode estrictamente ordenados en registros de 16 bytes; las 16 letras y signos españoles (áéíóúüñ, mayúsculas, ¿¡) aparecen en ambos. No se confirmó el dibujo ni el ajuste tipográfico en Windows.
 
 El ejecutable contiene las firmas de AngelScript, gettext/ngettext y
 `:locale/%s.mo`. Las rutas indican un resolutor de paquetes; el análisis
