@@ -1,0 +1,4 @@
+# CHIME V0.11 — insignia morada de los otros motores
+El HUD inicia con una insignia superior derecha, con el rótulo IA Traductora | CHIME | F10. F10 expande el diagnóstico y vuelve a la insignia; no lo oculta por completo. La ventana del HUD no recibe clics ni toma foco.
+Para evitar el modo exclusivo que impidió mostrar el HUD, cuando el juego estaba en Fullscreen se utiliza temporalmente Windowed y se restaura al cerrar. Se mantienen los ajustes restantes y los cambios del usuario. Si ya está en Borderless o Windowed se conserva; --sin-bordes permite elegir explícitamente el modo sin bordes, sujeto a la protección de pantalla exclusiva.
+Se mantienen intactos OPUS, traducción, memoria, archivos originales y los otros 20 motores. Se prueban la insignia y el panel reales en Windows con ventanas sintéticas; la partida real requiere validación del usuario.

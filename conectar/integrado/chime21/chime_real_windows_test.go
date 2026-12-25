@@ -40,7 +40,16 @@ func TestChimeRealOPUS(t *testing.T){
  defer probeUser32.NewProc("DestroyWindow").Call(fixture)
  r,mode,g:=chimeGamePlacement(fixture,dpi)
  if mode!="windowed"||!chimeCaptionEvidence(g)||!chimeRectValid(r)||r.Right>g.Client.Right||r.Top<g.Client.Top{t.Fatal("native caption classification",mode,g,r)}
+ badge:=chimeHUDRect(r,false)
+ if !chimeShowHUD(w,badge){t.Fatal("actual compact native badge placement")}
+ var badgeActual chimeRect
+ good,_,_:=probeUser32.NewProc("GetWindowRect").Call(w,uintptr(unsafe.Pointer(&badgeActual)))
+ badgeVisible,_,_:=probeUser32.NewProc("IsWindowVisible").Call(w)
+ if good==0||badgeActual!=badge||badgeVisible==0||!strings.Contains(h.label(),"CHIME | F10"){t.Fatal("compact badge missing",badgeActual,badge)}
+ h.show.Store(chimeHUDKey(false,true,"windowed"))
+ if !strings.Contains(h.label(),"catálogo local"){t.Fatal("F10 does not expand diagnostics")}
  if !chimeShowHUD(w,r){t.Fatal("actual native HUD placement")}
+ t.Log("CHIME21_NATIVE_COMPACT_BADGE_AND_F10_EXPANDED_DIAGNOSTICS_VISIBLE")
  visible,_,_:=probeUser32.NewProc("IsWindowVisible").Call(w)
  fg,_,_:=probeUser32.NewProc("GetForegroundWindow").Call()
  var actual chimeRect

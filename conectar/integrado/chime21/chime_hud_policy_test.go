@@ -66,3 +66,11 @@ func TestChimeVerifiedBorderless(t *testing.T){
  if mode!="fullscreen-or-borderless"{t.Fatal(mode)}
  if a,_:=p.step(2000,1,r,mode,true);a!=chimeHUDHide{t.Fatal(a)}
 }
+
+func TestChimePersistentBadgeAndF10(t *testing.T){
+ full:=chimeRect{1522,8,1912,243}
+ badge:=chimeHUDRect(full,false)
+ if badge!=(chimeRect{1694,8,1912,35})||chimeHUDRect(full,true)!=full{t.Fatal(badge,full)}
+ if !chimeHUDKey(false,true,"windowed")||chimeHUDKey(true,true,"windowed"){t.Fatal("F10 must expand then collapse the visible badge")}
+ if !chimeHUDKey(false,true,"borderless")||chimeHUDKey(true,true,"borderless"){t.Fatal("same F10 behavior in borderless")}
+}

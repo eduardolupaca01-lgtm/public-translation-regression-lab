@@ -7,6 +7,8 @@ type chimeRect struct{Left,Top,Right,Bottom int32}
 const chimePanelW int32=390
 const chimePanelH int32=235
 const chimePanelMargin int32=8
+const chimeBadgeW int32=218
+const chimeBadgeH int32=27
 const chimeHUDWaitMS int64=1800
 type chimeGeometry struct{
  Client chimeRect `json:"client"`
@@ -61,10 +63,14 @@ func chimePlacement(g chimeGeometry)(chimeRect,string){
  x,y:=v.Right-chimePanelMargin-chimePanelW,v.Top+chimePanelMargin
  return chimeRect{x,y,x+chimePanelW,y+chimePanelH},mode
 }
-// A key press while the HUD is suppressed or still waiting requests display,
-// rather than turning off an unseen panel. Only a visible HUD can be hidden.
+// F10 switches between the persistent compact badge and the expanded
+// diagnostics. A key pressed before the window is visible requests expansion.
+func chimeHUDRect(full chimeRect,expanded bool)chimeRect{
+ if expanded||!chimeRectValid(full){return full}
+ return chimeRect{full.Right-chimeBadgeW,full.Top,full.Right,full.Top+chimeBadgeH}
+}
 func chimeHUDKey(want,visible bool,mode string)bool{
- if (mode=="windowed"||mode=="borderless")&&visible{return false}
+ if (mode=="windowed"||mode=="borderless")&&visible{return !want}
  return true
 }
 type chimeHUDPolicy struct{window uintptr;rect chimeRect;mode string;since int64;shown bool;last chimeRect}

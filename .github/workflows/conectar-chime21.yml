@@ -1,4 +1,4 @@
-name: Servidor 21 · Chime CFSI V0.10 integrado · OPUS y F10
+name: Servidor 21 · Chime CFSI V0.11 integrado · OPUS y F10
 on:
   push:
     branches: [feature/engine-21-chime-cfsi]
@@ -135,7 +135,7 @@ jobs:
           Get-FileHash Servidor.7z
       - uses: actions/upload-artifact@v4
         with:
-          name: Servidor-21-Chime-V0.10-x64
+          name: Servidor-21-Chime-V0.11-x64
           path: Servidor.7z
           if-no-files-found: error
           retention-days: 21

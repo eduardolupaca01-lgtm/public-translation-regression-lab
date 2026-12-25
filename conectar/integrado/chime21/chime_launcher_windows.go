@@ -64,7 +64,7 @@ func chimeWriteStatus(root string,s chimeSession3)error{
 }
 func chimeLaunch(root,exe,mode string,v chimeVariantSet)error{
  prev,e:=chimeOwnedPack(root,v);if e!=nil{return e}
- s:=chimeSession3{Schema:"ia-chime-presentation-v10",Motor:21,Revision:chimeRevision3,State:"preparing",Mode:mode,Entries:v.Entries,CatalogSHA:v.SourceSHA,PreviousPack:prev,Started:time.Now().Unix(),InstallReceipt:true}
+ s:=chimeSession3{Schema:"ia-chime-presentation-v11",Motor:21,Revision:chimeRevision3,State:"preparing",Mode:mode,Entries:v.Entries,CatalogSHA:v.SourceSHA,PreviousPack:prev,Started:time.Now().Unix(),InstallReceipt:true}
  if mode=="fixed"{s.Prepared=v.Changed;s.PackSHA=chimeSHA(v.Fixed)}
  if mode=="stable"{s.Prepared=v.StableChanged;s.PackSHA=chimeSHA(v.Stable)}
  if mode=="identity"{s.PackSHA=chimeSHA(v.Original)}
@@ -122,7 +122,7 @@ func chimeFullLaunch(root,exe string,v chimeVariantSet,prepare,dynamic,panel boo
  if data,err:=json.MarshalIndent(audit,"","  ");err==nil{_ = chimeAtomic(filepath.Join(side,"cobertura-recursos.json"),data)}
  if e=q.openMemory(side);e!=nil{return e};defer q.journal.Close()
  prev,e:=chimeOwnedPack(root,v);if e!=nil{return e}
- s:=chimeSession3{Schema:"ia-chime-presentation-v10",Motor:21,Revision:chimeRevision3,State:"preparing",Mode:"full",Entries:v.Entries,CatalogSHA:v.SourceSHA,PreviousPack:prev,Started:time.Now().Unix(),OPUSState:"starting",Priority:priority,InstallReceipt:true}
+ s:=chimeSession3{Schema:"ia-chime-presentation-v11",Motor:21,Revision:chimeRevision3,State:"preparing",Mode:"full",Entries:v.Entries,CatalogSHA:v.SourceSHA,PreviousPack:prev,Started:time.Now().Unix(),OPUSState:"starting",Priority:priority,InstallReceipt:true}
  if priorityErr!=nil{s.PriorityError=priorityErr.Error()}
  var opusReady atomic.Bool
  ctx,cancel:=context.WithCancel(context.Background());defer cancel()

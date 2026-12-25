@@ -81,7 +81,7 @@ func chimeBeginDisplay(root,side,preferred string)chimeDisplayReport{
  mode,span,e:=chimeModeField(b);if e!=nil{return fail(e)}
  r.Original,r.Effective=mode,mode
  target:=preferred
- if target=="auto"{target=mode;if mode=="Fullscreen"{target="Borderless"}}
+ if target=="auto"{target=mode;if mode=="Fullscreen"{target="Windowed"}}
  if target=="original"||target==mode{return r}
  if target!="Windowed"&&target!="Borderless"{return fail(chimeErr("DISPLAY_BAD_PREFERENCE"))}
  x:=chimeDisplayTxn{chimeDisplaySchema,mode,target}
