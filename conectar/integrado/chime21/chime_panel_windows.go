@@ -30,6 +30,8 @@ type chimePanelStats struct {
  Requested bool `json:"requested"`
  ShowFailures int64 `json:"show_failures"`
  ModeChecks map[string]int64 `json:"mode_checks"`
+ GeometrySamples map[string]chimeGeometry `json:"geometry_samples,omitempty"`
+ DPIMode string `json:"dpi_mode"`
 }
 type chimeHUD struct{
  q *chimeQueue
@@ -43,6 +45,8 @@ type chimeHUD struct{
  showFailures atomic.Int64
  modesMu sync.Mutex
  modes map[string]int64
+ samples map[string]chimeGeometry
+ dpiMode atomic.Value
  hwnd atomic.Uintptr
  focusStable atomic.Bool
  clickThrough atomic.Bool
@@ -59,15 +63,16 @@ type chimeHUD struct{
 }
 func (h *chimeHUD) stats()chimePanelStats{
  mode,_:=h.displayMode.Load().(string)
- h.modesMu.Lock();modes:=make(map[string]int64,len(h.modes));for k,v:=range h.modes{modes[k]=v};h.modesMu.Unlock()
- return chimePanelStats{Created:h.available.Load(),Visible:h.visible.Load(),Paints:h.paints.Load(),Toggles:h.toggles.Load(),ForegroundChecks:h.foreground.Load(),Shows:h.shows.Load(),FocusChanges:h.focusChanges.Load(),DisplayMode:mode,Position:"top-right",ClickThrough:h.clickThrough.Load(),Requested:h.show.Load(),ShowFailures:h.showFailures.Load(),ModeChecks:modes}
+ h.modesMu.Lock();modes:=make(map[string]int64,len(h.modes));for k,v:=range h.modes{modes[k]=v};samples:=make(map[string]chimeGeometry,len(h.samples));for k,v:=range h.samples{samples[k]=v};h.modesMu.Unlock()
+ dpi,_:=h.dpiMode.Load().(string)
+ return chimePanelStats{Created:h.available.Load(),Visible:h.visible.Load(),Paints:h.paints.Load(),Toggles:h.toggles.Load(),ForegroundChecks:h.foreground.Load(),Shows:h.shows.Load(),FocusChanges:h.focusChanges.Load(),DisplayMode:mode,Position:"top-right",ClickThrough:h.clickThrough.Load(),Requested:h.show.Load(),ShowFailures:h.showFailures.Load(),ModeChecks:modes,GeometrySamples:samples,DPIMode:dpi}
 }
 var chimeHUDActive *chimeHUD // Only the locked panel thread touches this pointer.
 func chimeWide(s string)*uint16{p,_:=syscall.UTF16PtrFromString(s);return p}
 func (h *chimeHUD) label()string{
  c:=h.q.count();state:="preparando";if h.ready.Load(){state="ready"};if c.Pending==0{state="cola procesada"}
- if h.preparing.Load(){return fmt.Sprintf("IA Traductora | CHIME V0.8\nOPUS %s · preparación completa\nÍndice %d · En cola %d\nMemoria %d · Nuevas %d\nDiccionario %d · Rechazos %d\nCerrar ventana: guardar y jugar ahora",state,c.Indexed,c.Pending,c.Cached,c.New,c.Dictionary,c.Rejected)}
- return fmt.Sprintf("IA Traductora | CHIME V0.8 | F10\nOPUS %s · catálogo local\nÍndice %d · En cola %d\nMemoria %d · Nuevas %d\nDiccionario %d · Rechazos %d\nEn recursos %d · RAM catálogo %d\nArchivos %d · Imágenes por revisar %d\nF10 / F9 / Ctrl+Mayús+T",state,c.Indexed,c.Pending,c.Cached,c.New,c.Dictionary,c.Rejected,h.applied.Load(),h.live.Load(),h.resourceEntries.Load(),h.imageCandidates.Load())
+ if h.preparing.Load(){return fmt.Sprintf("IA Traductora | CHIME V0.9\nOPUS %s · preparación completa\nÍndice %d · En cola %d\nMemoria %d · Nuevas %d\nDiccionario %d · Rechazos %d\nCerrar ventana: guardar y jugar ahora",state,c.Indexed,c.Pending,c.Cached,c.New,c.Dictionary,c.Rejected)}
+ return fmt.Sprintf("IA Traductora | CHIME V0.9 | F10\nOPUS %s · catálogo local\nÍndice %d · En cola %d\nMemoria %d · Nuevas %d\nDiccionario %d · Rechazos %d\nEn recursos %d · RAM catálogo %d\nArchivos %d · Imágenes por revisar %d\nF10 / F9 / Ctrl+Mayús+T",state,c.Indexed,c.Pending,c.Cached,c.New,c.Dictionary,c.Rejected,h.applied.Load(),h.live.Load(),h.resourceEntries.Load(),h.imageCandidates.Load())
 }
 func chimeWndProc(w,m,wp,lp uintptr)uintptr{
  h:=chimeHUDActive
@@ -101,14 +106,15 @@ func chimeWndProc(w,m,wp,lp uintptr)uintptr{
 }
 func chimeKey(key uintptr)bool{n,_,_:=probeUser32.NewProc("GetAsyncKeyState").Call(key);return n&0x8000!=0}
 func chimeNewHUD(q *chimeQueue,ready *atomic.Bool,prep bool)*chimeHUD{
- h:=&chimeHUD{modes:map[string]int64{},q:q,ready:ready,done:make(chan struct{}),skip:make(chan struct{},1),stopped:make(chan struct{})}
+ h:=&chimeHUD{modes:map[string]int64{},samples:map[string]chimeGeometry{},q:q,ready:ready,done:make(chan struct{}),skip:make(chan struct{},1),stopped:make(chan struct{})}
  h.preparing.Store(prep);h.show.Store(true);h.displayMode.Store("waiting");go h.run();return h
 }
 func (h *chimeHUD) run(){
  runtime.LockOSThread();defer runtime.UnlockOSThread();defer close(h.stopped)
+ dpi,restore:=chimeHUDDPI();defer restore();h.dpiMode.Store(dpi)
  chimeHUDActive=h;defer func(){chimeHUDActive=nil}()
  instance,_,_:=probeKernel32.NewProc("GetModuleHandleW").Call(0)
- name:=chimeWide("IAChimePurplePanelV08");title:=chimeWide("IA Traductora · CHIME")
+ name:=chimeWide("IAChimePurplePanelV09");title:=chimeWide("IA Traductora · CHIME")
  c:=chimeClass{Size:uint32(unsafe.Sizeof(chimeClass{})),WndProc:syscall.NewCallback(chimeWndProc),Instance:instance,ClassName:name}
  registered,_,_:=probeUser32.NewProc("RegisterClassExW").Call(uintptr(unsafe.Pointer(&c)))
  if registered==0{return}
@@ -132,6 +138,7 @@ func (h *chimeHUD) run(){
  wasDown:=false;lastPaint:=time.Time{};defer h.visible.Store(false);defer h.focusStable.Store(false)
  var policy chimeHUDPolicy
  var lastFG uintptr
+ var r chimeRect;var mode string;var geometry chimeGeometry;var geometryAt time.Time;var geometryWindow uintptr
  clock:=time.Now()
  for{
   select{case <-h.done:return;default:}
@@ -142,21 +149,21 @@ func (h *chimeHUD) run(){
    h.foreground.Add(1)
    if fg!=lastFG{h.focusChanges.Add(1);lastFG=fg}
    down:=chimeKey(0x79)||chimeKey(0x78)||(chimeKey(0x11)&&chimeKey(0x10)&&chimeKey(0x54))
-   r,mode:=chimeGamePlacement(fg)
+   if fg!=geometryWindow||geometryAt.IsZero()||time.Since(geometryAt)>=120*time.Millisecond{r,mode,geometry=chimeGamePlacement(fg,dpi);geometryWindow=fg;geometryAt=time.Now()}
    if down&&!wasDown&&fg!=0{h.show.Store(chimeHUDKey(h.show.Load(),h.visible.Load(),mode));h.toggles.Add(1)}
    wasDown=down
    h.displayMode.Store(mode)
-   h.modesMu.Lock();h.modes[mode]++;h.modesMu.Unlock()
+   h.modesMu.Lock();h.modes[mode]++;if fg!=0{h.samples[mode]=geometry};h.modesMu.Unlock()
    action,stable:=policy.step(time.Since(clock).Milliseconds(),fg,r,mode,h.show.Load())
    h.focusStable.Store(stable)
    switch action{
    case chimeHUDHide:
     probeUser32.NewProc("ShowWindow").Call(w,0)
    case chimeHUDShow:
-    // Only on a transition after 1.8 s of stable, decorated window geometry.
+    // Only on a transition after 1.8 s of stable window geometry.
     // Never call SetForegroundWindow, SetFocus, BringWindowToTop or move the game.
-    ok,_,_:=probeUser32.NewProc("SetWindowPos").Call(w,^uintptr(0),uintptr(int64(r.Left)),uintptr(int64(r.Top)),uintptr(r.Right-r.Left),uintptr(r.Bottom-r.Top),0x10|0x40|0x200)
-    if ok!=0{h.shows.Add(1)}else{h.showFailures.Add(1);h.displayMode.Store("show-failed");policy.shown=false;policy.since=time.Since(clock).Milliseconds()}
+    ok:=chimeShowHUD(w,r)
+    if ok{h.shows.Add(1)}else{h.showFailures.Add(1);h.displayMode.Store("show-failed");policy.shown=false;policy.since=time.Since(clock).Milliseconds()}
    }
    actual,_,_:=probeUser32.NewProc("IsWindowVisible").Call(w);h.visible.Store(actual!=0)
   }
@@ -175,16 +182,58 @@ func chimeGameForeground(pid uint32)uintptr{
  if iconic!=0||visible==0{return 0};return root
 }
 type chimeMonitorInfo struct{Size uint32;Monitor,Work chimeRect;Flags uint32}
-func chimeGamePlacement(fg uintptr)(chimeRect,string){
- if fg==0{return chimeRect{},"background"}
- var r chimeRect;ok,_,_:=probeUser32.NewProc("GetClientRect").Call(fg,uintptr(unsafe.Pointer(&r)));if ok==0{return chimeRect{},"geometry-unavailable"}
- p1,p2:=chimePoint{r.Left,r.Top},chimePoint{r.Right,r.Bottom}
- ok,_,_=probeUser32.NewProc("ClientToScreen").Call(fg,uintptr(unsafe.Pointer(&p1)));if ok==0{return chimeRect{},"geometry-unavailable"}
- ok,_,_=probeUser32.NewProc("ClientToScreen").Call(fg,uintptr(unsafe.Pointer(&p2)));if ok==0{return chimeRect{},"geometry-unavailable"}
- monitor,_,_:=probeUser32.NewProc("MonitorFromWindow").Call(fg,2);if monitor==0{return chimeRect{},"geometry-unavailable"}
+type chimeWindowInfo struct{
+ Size uint32
+ Frame,Client chimeRect
+ Style,ExStyle,Status,BorderX,BorderY uint32
+ Atom,Version uint16
+}
+type chimeTitleBarInfo struct{Size uint32;Rect chimeRect;State [6]uint32}
+// Set awareness on the dedicated GUI thread, before window creation. Mixing
+// virtual and physical coordinates misclassified some real SDL windows as full-screen.
+func chimeHUDDPI()(string,func()){
+ p:=probeUser32.NewProc("SetThreadDpiAwarenessContext")
+ if p.Find()!=nil{return "system-default",func(){}}
+ for _,v:=range []struct{context uintptr;label string}{{^uintptr(3),"per-monitor-v2"},{^uintptr(2),"per-monitor"}}{
+  prev,_,_:=p.Call(v.context);if prev!=0{return v.label,func(){p.Call(prev)}}
+ }
+ return "system-default",func(){}
+}
+func chimeShowHUD(w uintptr,r chimeRect)bool{
+ if w==0||!chimeRectValid(r){return false}
+ // No focus, no activation, no move of the game; only this HUD.
+ ok,_,_:=probeUser32.NewProc("SetWindowPos").Call(w,^uintptr(0),uintptr(int64(r.Left)),uintptr(int64(r.Top)),uintptr(r.Right-r.Left),uintptr(r.Bottom-r.Top),0x10|0x40|0x200)
+ if ok==0{return false}
+ visible,_,_:=probeUser32.NewProc("IsWindowVisible").Call(w);return visible!=0
+}
+func chimeGamePlacement(fg uintptr,dpiMode string)(chimeRect,string,chimeGeometry){
+ g:=chimeGeometry{DPIMode:dpiMode}
+ if fg==0{return chimeRect{},"background",g}
+ // WINDOWINFO provides client and outer frame in screen coordinates on the
+ // same DPI-aware thread, avoiding a separately mapped client rectangle.
+ wi:=chimeWindowInfo{Size:uint32(unsafe.Sizeof(chimeWindowInfo{}))}
+ ok,_,_:=probeUser32.NewProc("GetWindowInfo").Call(fg,uintptr(unsafe.Pointer(&wi)))
+ if ok!=0&&chimeRectValid(wi.Client)&&chimeRectValid(wi.Frame){
+  g.Client,g.Frame,g.Style,g.ExStyle,g.ClientSource=wi.Client,wi.Frame,wi.Style,wi.ExStyle,"window-info"
+ }else{
+  var frame,r chimeRect
+  ok,_,_=probeUser32.NewProc("GetWindowRect").Call(fg,uintptr(unsafe.Pointer(&frame)));if ok==0{return chimeRect{},"geometry-unavailable",g}
+  ok,_,_=probeUser32.NewProc("GetClientRect").Call(fg,uintptr(unsafe.Pointer(&r)));if ok==0{return chimeRect{},"geometry-unavailable",g}
+  p1,p2:=chimePoint{r.Left,r.Top},chimePoint{r.Right,r.Bottom}
+  ok,_,_=probeUser32.NewProc("ClientToScreen").Call(fg,uintptr(unsafe.Pointer(&p1)));if ok==0{return chimeRect{},"geometry-unavailable",g}
+  ok,_,_=probeUser32.NewProc("ClientToScreen").Call(fg,uintptr(unsafe.Pointer(&p2)));if ok==0{return chimeRect{},"geometry-unavailable",g}
+  style,_,_:=probeUser32.NewProc("GetWindowLongPtrW").Call(fg,uintptr(^uint32(15)))
+  ex,_,_:=probeUser32.NewProc("GetWindowLongPtrW").Call(fg,uintptr(^uint32(19)))
+  g.Client,g.Frame,g.Style,g.ExStyle,g.ClientSource=chimeRect{p1.X,p1.Y,p2.X,p2.Y},frame,uint32(style),uint32(ex),"client-to-screen"
+ }
+ monitor,_,_:=probeUser32.NewProc("MonitorFromWindow").Call(fg,2);if monitor==0{return chimeRect{},"geometry-unavailable",g}
  info:=chimeMonitorInfo{Size:uint32(unsafe.Sizeof(chimeMonitorInfo{}))}
- ok,_,_=probeUser32.NewProc("GetMonitorInfoW").Call(monitor,uintptr(unsafe.Pointer(&info)));if ok==0{return chimeRect{},"geometry-unavailable"}
- style,_,_:=probeUser32.NewProc("GetWindowLongPtrW").Call(fg,uintptr(^uint32(15)))
- return chimePlacement(chimeRect{p1.X,p1.Y,p2.X,p2.Y},info.Monitor,style&0x00c00000==0x00c00000)
+ ok,_,_=probeUser32.NewProc("GetMonitorInfoW").Call(monitor,uintptr(unsafe.Pointer(&info)));if ok==0{return chimeRect{},"geometry-unavailable",g}
+ g.Monitor,g.Work=info.Monitor,info.Work
+ title:=chimeTitleBarInfo{Size:uint32(unsafe.Sizeof(chimeTitleBarInfo{}))}
+ ok,_,_=probeUser32.NewProc("GetTitleBarInfo").Call(fg,uintptr(unsafe.Pointer(&title)))
+ if ok!=0{g.Title=title.Rect;g.TitleVisible=title.State[0]&(0x8000|0x10000)==0&&chimeRectValid(g.Title)}
+ p:=probeUser32.NewProc("GetDpiForWindow");if p.Find()==nil{d,_,_:=p.Call(fg);g.DPI=uint32(d)}
+ r,mode:=chimePlacement(g);return r,mode,g
 }
 func (h *chimeHUD) close(){close(h.done);<-h.stopped}

@@ -2,7 +2,7 @@
 
 package main
 
-import("context";"encoding/binary";"os";"path/filepath";"strings";"sync/atomic";"testing";"time")
+import("context";"encoding/binary";"os";"path/filepath";"strings";"sync/atomic";"runtime";"unsafe";"testing";"time")
 func TestChimeRealOPUS(t *testing.T){
  worker:=os.Getenv("CHIME_TEST_WORKER")
  if worker==""{t.Skip("real worker is supplied by package build")}
@@ -28,6 +28,32 @@ func TestChimeRealOPUS(t *testing.T){
  activate,_,_:=probeUser32.NewProc("SendMessageW").Call(w,0x0021,0,0)
  if hit!=^uintptr(0)||activate!=3{t.Fatal("HUD intercepted mouse",hit,activate)}
  if h.stats().Shows!=0||h.visible.Load(){t.Fatal("HUD showed without a game foreground")}
+ // Create a real decorated native window on a DPI-aware thread. Unlike
+ // previous tests, measure its frame and actually show the HUD above its
+ // client area, then verify the visible position and no activation.
+ runtime.LockOSThread();defer runtime.UnlockOSThread()
+ dpi,restore:=chimeHUDDPI();defer restore()
+ instance,_,_:=probeKernel32.NewProc("GetModuleHandleW").Call(0)
+ cls,title:=chimeWide("STATIC"),chimeWide("Neutral window for HUD regression")
+ fixture,_,_:=probeUser32.NewProc("CreateWindowExW").Call(0x08000080,uintptr(unsafe.Pointer(cls)),uintptr(unsafe.Pointer(title)),0x10cf0000,20,30,800,600,0,0,instance,0)
+ if fixture==0{t.Fatal("native fixture creation")}
+ defer probeUser32.NewProc("DestroyWindow").Call(fixture)
+ r,mode,g:=chimeGamePlacement(fixture,dpi)
+ if mode!="windowed"||!chimeCaptionEvidence(g)||!chimeRectValid(r)||r.Right>g.Client.Right||r.Top<g.Client.Top{t.Fatal("native caption classification",mode,g,r)}
+ if !chimeShowHUD(w,r){t.Fatal("actual native HUD placement")}
+ visible,_,_:=probeUser32.NewProc("IsWindowVisible").Call(w)
+ fg,_,_:=probeUser32.NewProc("GetForegroundWindow").Call()
+ var actual chimeRect
+ ok,_,_:=probeUser32.NewProc("GetWindowRect").Call(w,uintptr(unsafe.Pointer(&actual)))
+ if visible==0||fg==w||ok==0||actual!=r{t.Fatal("actual native HUD visibility/position/activation",visible,fg,actual,r)}
+ probeUser32.NewProc("ShowWindow").Call(w,0)
+ // An actual plain popup spanning the monitor must still suppress the HUD.
+ m:=g.Monitor
+ full,_,_:=probeUser32.NewProc("CreateWindowExW").Call(0x08000080,uintptr(unsafe.Pointer(cls)),uintptr(unsafe.Pointer(title)),0x90000000,uintptr(int64(m.Left)),uintptr(int64(m.Top)),uintptr(m.Right-m.Left),uintptr(m.Bottom-m.Top),0,0,instance,0)
+ if full==0{t.Fatal("native fullscreen fixture creation")}
+ defer probeUser32.NewProc("DestroyWindow").Call(full)
+ if _,mode,geom:=chimeGamePlacement(full,dpi);mode!="fullscreen-or-borderless"{t.Fatal("fullscreen popup must stay protected",mode,geom)}
+ t.Log("CHIME21_NATIVE_WINDOW_CAPTION_HUD_ACTUALLY_VISIBLE_TOP_RIGHT_NO_ACTIVATION_FULLSCREEN_PROTECTED")
  t.Log("CHIME21_HUD_CLICK_THROUGH_NO_ACTIVATION_HIDDEN_WITHOUT_GAME")
  t.Log("CHIME21_REAL_OPUS_EN_JA_ES_MEMORY_AND_NATIVE_PANEL_CREATED")
 }

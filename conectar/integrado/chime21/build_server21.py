@@ -98,25 +98,22 @@ def prepare_chime_payload(base, out, ui):
             dst.parent.mkdir(parents=True,exist_ok=True)
             with z.open(n) as src,dst.open("wb") as f:shutil.copyfileobj(src,f)
             if digest(dst)!=h:raise ValueError("CHIME21_OPUS_PIN")
-    # Extracted from the *verified* prior V0.4 server artifact in run
-    # 51810648930, whose protected archive SHA was pinned before extraction.
+    # Earlier exact pins were verified by run 51821320787 (V0.8), and
+    # are preserved unchanged. The V0.8 launcher is extracted afresh from the
+    # authenticated previous artifact, which also matches the user's receipt.
     old_pin="21fb6e2f70b371c6a9185b7ad5b9985499766d7067cfe44404a39807aba45d4c"
-    previous=Path(os.environ["CHIME_OLD_SERVER"])
-    previous_head=get_head(previous,out/"chime-v05-head.exe")
-    previous_pin=hashlib.sha256(embedded_workers(previous_head)["main.chimeLauncherBytes"]).hexdigest()
-    v06=Path(os.environ["CHIME_V06_SERVER"])
-    v06_head=get_head(v06,out/"chime-v06-head.exe")
-    v06_pin=hashlib.sha256(embedded_workers(v06_head)["main.chimeLauncherBytes"]).hexdigest()
-    if v06_pin!="e72655fd753257e37de7602ebe6e1f7437db90591e5edd6273a820890d6f91f5":raise ValueError("CHIME21_V06_LAUNCHER_HASH")
-    v07=Path(os.environ["CHIME_V07_SERVER"])
-    v07_head=get_head(v07,out/"chime-v07-head.exe")
-    v07_pin=hashlib.sha256(embedded_workers(v07_head)["main.chimeLauncherBytes"]).hexdigest()
-    if v07_pin!="6ea128d83cb0a7b6fcac7a879426df89304b4be746903498222300484e511ed7":raise ValueError("CHIME21_V07_LAUNCHER_HASH")
-    payload="package main\nvar chimePayloadJSON = "+json.dumps(json.dumps(pins,separators=(",",":")))+"\nvar chimeOldLauncherSHA = "+json.dumps(old_pin)+"\nvar chimePreviousLauncherSHA = "+json.dumps(previous_pin)+"\nvar chimeV06LauncherSHA = "+json.dumps(v06_pin)+"\nvar chimeV07LauncherSHA = "+json.dumps(v07_pin)+"\n"
+    previous_pin="10335ac9740c7f82cfffbb64ae6682df5c38b35e6a72f2509b4d2c54961e8c1b"
+    v06_pin="e72655fd753257e37de7602ebe6e1f7437db90591e5edd6273a820890d6f91f5"
+    v07_pin="6ea128d83cb0a7b6fcac7a879426df89304b4be746903498222300484e511ed7"
+    v08=Path(os.environ["CHIME_V08_SERVER"])
+    v08_head=get_head(v08,out/"chime-v08-head.exe")
+    v08_pin=hashlib.sha256(embedded_workers(v08_head)["main.chimeLauncherBytes"]).hexdigest()
+    if v08_pin!="150fe4655f8c9298db91ccc42feef3559507cbe78b97dbc7cb350dab44c3d35b":raise ValueError("CHIME21_V08_LAUNCHER_HASH")
+    payload="package main\nvar chimePayloadJSON = "+json.dumps(json.dumps(pins,separators=(",",":")))+"\nvar chimeOldLauncherSHA = "+json.dumps(old_pin)+"\nvar chimePreviousLauncherSHA = "+json.dumps(previous_pin)+"\nvar chimeV06LauncherSHA = "+json.dumps(v06_pin)+"\nvar chimeV07LauncherSHA = "+json.dumps(v07_pin)+"\nvar chimeV08LauncherSHA = "+json.dumps(v08_pin)+"\n"
     generated=HERE/"chime_payload_generated.go"
     generated.write_text(payload,encoding="utf8")
     (ui/generated.name).write_text(payload,encoding="utf8")
-    print("CHIME21_OPUS_PIN_COUNT",len(pins), "V04_UPGRADE_SHA",old_pin,"V05_UPGRADE_SHA",previous_pin,"V06_UPGRADE_SHA",v06_pin,"V07_UPGRADE_SHA",v07_pin,flush=True)
+    print("CHIME21_OPUS_PIN_COUNT",len(pins), "V04_UPGRADE_SHA",old_pin,"V05_UPGRADE_SHA",previous_pin,"V06_UPGRADE_SHA",v06_pin,"V07_UPGRADE_SHA",v07_pin,"V08_UPGRADE_SHA",v08_pin,flush=True)
     return check/"IATraductoraSiglus.exe"
 def build():
     base=Path(os.environ["CN_SERVER"])
@@ -140,7 +137,7 @@ def build():
     probe=out/"chime-smoke.exe";shutil.copyfile(launcher,probe)
     run(probe,"--version");probe.unlink()
     os.environ["CHIME_TEST_WORKER"]=str(opus)
-    subprocess.run(["go","test",*[str(HERE/name) for name in ["chime_inspect.go","chime_probe.go","chime_safe.go","chime_ordered.go","chime_locale.go","chime_windows_common.go","chime_opus_windows.go","chime_hud_policy.go","chime_panel_windows.go","chime_receipt.go","chime_payload_generated.go","chime_receipt_test.go","chime_inspect_test.go","chime_probe_test.go","chime_real_windows_test.go"]],"-run","^(TestChimeRealOPUS|TestChimeV06ReceiptMigration|TestChimeV07ReceiptMigration)$","-v","-count=1"],check=True,timeout=240,cwd=HERE)
+    subprocess.run(["go","test",*[str(HERE/name) for name in ["chime_inspect.go","chime_probe.go","chime_safe.go","chime_ordered.go","chime_locale.go","chime_windows_common.go","chime_opus_windows.go","chime_hud_policy.go","chime_panel_windows.go","chime_receipt.go","chime_payload_generated.go","chime_receipt_test.go","chime_inspect_test.go","chime_probe_test.go","chime_real_windows_test.go"]],"-run","^(TestChimeRealOPUS|TestChimeV06ReceiptMigration|TestChimeV07ReceiptMigration|TestChimeV08ReceiptMigration)$","-v","-count=1"],check=True,timeout=240,cwd=HERE)
     flags=f"-H=windowsgui -X main.flashWorkerPin={worker_pin} -X main.srpgWorkerPin={worker_pin}"
     dest=out/"Servidor.exe"
     run("go","build","-trimpath","-ldflags",flags,"-o",dest,"./cmd/servidor")

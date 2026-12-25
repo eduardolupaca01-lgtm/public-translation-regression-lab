@@ -49,7 +49,7 @@ func chimeServerInstall(game string)(string,error){
  if st,x:=os.Lstat(p);x==nil{
   if !st.Mode().IsRegular(){return "",chimeErr("FOREIGN_LAUNCHER")}
   prior=chimeFileHash(p)
-  if prior!=chimeSHA(chimeLauncherBytes)&&(len(chimeOldLauncherSHA)!=64||prior!=chimeOldLauncherSHA)&&prior!=chimePreviousLauncherSHA&&prior!=chimeV06LauncherSHA&&prior!=chimeV07LauncherSHA{return "",chimeErr("FOREIGN_LAUNCHER")}
+  if prior!=chimeSHA(chimeLauncherBytes)&&(len(chimeOldLauncherSHA)!=64||prior!=chimeOldLauncherSHA)&&prior!=chimePreviousLauncherSHA&&prior!=chimeV06LauncherSHA&&prior!=chimeV07LauncherSHA&&prior!=chimeV08LauncherSHA{return "",chimeErr("FOREIGN_LAUNCHER")}
  }else if !os.IsNotExist(x){return "",x}
  if receipt,x:=chimeReadReceipt(root);x==nil{
   if !chimeReceiptAllowed(receipt,v,prior,chimeSHA(chimeLauncherBytes)){return "",chimeErr("RECEIPT_FOREIGN")}
@@ -82,7 +82,7 @@ func chimeServerReport(game string)string{
  path:=filepath.Join(root,"IA Traductora",".local","CHIME","diagnostico.json")
  if st,e:=os.Lstat(path);e==nil&&st.Mode().IsRegular()&&st.Size()<32768{
   var data map[string]any
-  if b,e:=os.ReadFile(path);e==nil&&json.Unmarshal(b,&data)==nil&&data["schema"]=="ia-chime-presentation-v8"&&data["motor"]==float64(21)&&data["revision"]==chimeRevision3{
+  if b,e:=os.ReadFile(path);e==nil&&json.Unmarshal(b,&data)==nil&&data["schema"]=="ia-chime-presentation-v9"&&data["motor"]==float64(21)&&data["revision"]==chimeRevision3{
    s+="\r\n[IA_CHIME_SESION] "+string(b)
   }
  }

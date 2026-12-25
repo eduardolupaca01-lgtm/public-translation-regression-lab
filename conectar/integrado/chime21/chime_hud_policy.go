@@ -1,27 +1,61 @@
 package main
 
-// Pure geometry and debounce policy. The HUD must never compete with an
-// exclusive fullscreen surface or repeatedly claim the topmost position.
+// Geometry and debounce policy. A real visible non-client caption means
+// the game is in a window, even when the client covers most of the monitor.
+// Never infer exclusive fullscreen from client coverage alone.
 type chimeRect struct{Left,Top,Right,Bottom int32}
 const chimePanelW int32=390
 const chimePanelH int32=235
 const chimePanelMargin int32=8
 const chimeHUDWaitMS int64=1800
-func chimePlacement(client,monitor chimeRect,decorated bool)(chimeRect,string){
- if client.Right<=client.Left||client.Bottom<=client.Top||monitor.Right<=monitor.Left||monitor.Bottom<=monitor.Top{return chimeRect{},"geometry-unavailable"}
- // Guard by real monitor coverage even if the game reports a caption.
- // SDL can implement ordinary windows without the entire WS_CAPTION mask.
- if client.Left<=monitor.Left+8&&client.Top<=monitor.Top+8&&client.Right>=monitor.Right-8&&client.Bottom>=monitor.Bottom-8{return chimeRect{},"fullscreen-or-borderless"}
- x0,y0:=max(client.Left,monitor.Left),max(client.Top,monitor.Top)
- x1,y1:=min(client.Right,monitor.Right),min(client.Bottom,monitor.Bottom)
- // An undecorated window with an inset on at least one axis is windowed.
- // A full-monitor popup is always suppressed by the coverage check above.
- if x1-x0<chimePanelW+2*chimePanelMargin||y1-y0<chimePanelH+2*chimePanelMargin{return chimeRect{},"client-too-small"}
- x,y:=x1-chimePanelMargin-chimePanelW,y0+chimePanelMargin
+type chimeGeometry struct{
+ Client chimeRect `json:"client"`
+ Frame chimeRect `json:"frame"`
+ Monitor chimeRect `json:"monitor"`
+ Work chimeRect `json:"work"`
+ Title chimeRect `json:"title"`
+ Style uint32 `json:"style"`
+ ExStyle uint32 `json:"ex_style"`
+ DPI uint32 `json:"dpi"`
+ TitleVisible bool `json:"title_visible"`
+ ClientSource string `json:"client_source"`
+ DPIMode string `json:"dpi_mode"`
+}
+func chimeRectValid(r chimeRect)bool{return r.Right>r.Left&&r.Bottom>r.Top}
+func chimeIntersection(a,b chimeRect)chimeRect{return chimeRect{max(a.Left,b.Left),max(a.Top,b.Top),min(a.Right,b.Right),min(a.Bottom,b.Bottom)}}
+func chimeCovers(a,b chimeRect,tol int32)bool{return a.Left<=b.Left+tol&&a.Top<=b.Top+tol&&a.Right>=b.Right-tol&&a.Bottom>=b.Bottom-tol}
+func chimeCaptionEvidence(g chimeGeometry)bool{
+ // GetTitleBarInfo can report an off-screen or hidden title bar. The caller
+ // already filters its state, and these coordinates must intersect the monitor.
+ if g.TitleVisible&&g.Style&0x00400000!=0&&chimeRectValid(g.Title){
+  v:=chimeIntersection(g.Title,g.Monitor)
+  if v.Right-v.Left>=64&&v.Bottom-v.Top>=8{return true}
+ }
+ // Fallback for custom/partial captions: visible measurable non-client
+ // area above the client, together with WS_CAPTION/WS_DLGFRAME evidence.
+ if g.Style&0x00400000!=0&&chimeRectValid(g.Frame)&&g.Client.Top-g.Frame.Top>=12{
+  v:=chimeIntersection(chimeRect{g.Frame.Left,g.Frame.Top,g.Frame.Right,g.Client.Top},g.Monitor)
+  if v.Right-v.Left>=64&&v.Bottom-v.Top>=10{return true}
+ }
+ return false
+}
+func chimePlacement(g chimeGeometry)(chimeRect,string){
+ if !chimeRectValid(g.Client)||!chimeRectValid(g.Frame)||!chimeRectValid(g.Monitor){return chimeRect{},"geometry-unavailable"}
+ caption:=chimeCaptionEvidence(g)
+ // Full-monitor borderless or exclusive presentation stays protected.
+ // A decorated window with a measurable *visible* title bar is not excluded merely
+ // because it is maximized, scaled, or nearly fills the desktop.
+ if !caption&&chimeCovers(g.Frame,g.Monitor,8){return chimeRect{},"fullscreen-or-borderless"}
+ // Fit to the intersection of real client, real outer window, and monitor.
+ // This also guards against a coordinate mismatch or out-of-screen placement.
+ v:=chimeIntersection(chimeIntersection(g.Client,g.Frame),g.Monitor)
+ if g.TitleVisible&&caption&&chimeRectValid(g.Title){v.Top=max(v.Top,g.Title.Bottom)}
+ if v.Right-v.Left<chimePanelW+2*chimePanelMargin||v.Bottom-v.Top<chimePanelH+2*chimePanelMargin{return chimeRect{},"client-too-small"}
+ x,y:=v.Right-chimePanelMargin-chimePanelW,v.Top+chimePanelMargin
  return chimeRect{x,y,x+chimePanelW,y+chimePanelH},"windowed"
 }
 // A key press while the HUD is suppressed or still waiting requests display,
- // rather than turning off an unseen panel. Only a visible HUD can be hidden.
+// rather than turning off an unseen panel. Only a visible HUD can be hidden.
 func chimeHUDKey(want,visible bool,mode string)bool{
  if mode=="windowed"&&visible{return false}
  return true

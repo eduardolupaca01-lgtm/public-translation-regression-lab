@@ -12,7 +12,7 @@ import (
 )
 
 const chimeEntryName = "Chime IA.exe"
-const chimeRevision3 = "native-opus-v0.8"
+const chimeRevision3 = "native-opus-v0.9"
 
 var chimeStableLabels = map[string]string{
  "Options":"Ajustes", "Cancel":"Anular", "Help":"Guia",

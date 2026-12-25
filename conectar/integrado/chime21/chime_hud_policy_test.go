@@ -2,13 +2,36 @@ package main
 import "testing"
 func TestChimeHUDRightAndFullscreenGuard(t *testing.T){
  m:=chimeRect{0,0,1920,1080}
- r,mode:=chimePlacement(chimeRect{300,120,1500,900},m,true)
+ g:=chimeGeometry{Client:chimeRect{300,120,1500,900},Frame:chimeRect{292,92,1508,908},Monitor:m,Style:0x00c00000}
+ r,mode:=chimePlacement(g)
  if mode!="windowed"||r!=(chimeRect{1102,128,1492,363}){t.Fatal(r,mode)}
- r,mode=chimePlacement(chimeRect{-1000,65,2500,800},m,true)
+ g.Client=chimeRect{-1000,65,2500,800};g.Frame=chimeRect{-1008,37,2508,808}
+ r,mode=chimePlacement(g)
  if mode!="windowed"||r.Right!=1912||r.Top!=73{t.Fatal(r,mode)}
- for _,c:=range []chimeRect{{0,0,1920,1080},{2,4,1918,1076},{-8,-8,1928,1088}}{if _,mode=chimePlacement(c,m,true);mode!="fullscreen-or-borderless"{t.Fatal(c,mode)}}
- if _,mode=chimePlacement(chimeRect{10,10,1000,600},m,false);mode!="windowed"{t.Fatal(mode)}
- if _,mode=chimePlacement(chimeRect{10,10,120,120},m,true);mode!="client-too-small"{t.Fatal(mode)}
+ for _,c:=range []chimeRect{{0,0,1920,1080},{2,4,1918,1076},{-8,-8,1928,1088}}{
+  if _,mode=chimePlacement(chimeGeometry{Client:c,Frame:c,Monitor:m});mode!="fullscreen-or-borderless"{t.Fatal(c,mode)}
+ }
+ if _,mode=chimePlacement(chimeGeometry{Client:chimeRect{10,10,1000,600},Frame:chimeRect{10,10,1000,600},Monitor:m});mode!="windowed"{t.Fatal(mode)}
+ if _,mode=chimePlacement(chimeGeometry{Client:chimeRect{10,10,120,120},Frame:chimeRect{10,10,120,120},Monitor:m});mode!="client-too-small"{t.Fatal(mode)}
+}
+func TestChimeHUDCaptionWinsOverMonitorCoverage(t *testing.T){
+ m:=chimeRect{0,0,1920,1080}
+ // The reported client can cover nearly the full monitor due to scaling.
+ // A real visible title bar is independent evidence of windowed presentation.
+ g:=chimeGeometry{Client:chimeRect{-3,3,1923,1080},Frame:chimeRect{-8,-8,1928,1088},Monitor:m,Title:chimeRect{0,0,1920,26},TitleVisible:true,Style:0x00c00000,DPI:144}
+ r,mode:=chimePlacement(g)
+ if mode!="windowed"||r.Right!=1912{t.Fatal(r,mode)}
+ g.TitleVisible=false;g.Title=chimeRect{};g.Style=0
+ if _,mode=chimePlacement(g);mode!="fullscreen-or-borderless"{t.Fatal(mode)}
+ // A caption style alone is not enough for fullscreen with no visible frame.
+ g.Style=0x00c00000;g.Client=g.Frame
+ if _,mode=chimePlacement(g);mode!="fullscreen-or-borderless"{t.Fatal(mode)}
+ // A real non-client top band is acceptable, including maximized windows.
+ g.Client=chimeRect{0,30,1920,1080};g.Frame=chimeRect{-8,-8,1928,1088}
+ if r,mode=chimePlacement(g);mode!="windowed"||r.Top!=38{t.Fatal(r,mode)}
+ // A title bar above the monitor is not visible evidence.
+ g.Client=chimeRect{0,0,1920,1080};g.Frame=chimeRect{-8,-28,1928,1088};g.Title=chimeRect{0,-28,1920,-5};g.TitleVisible=true
+ if _,mode=chimePlacement(g);mode!="fullscreen-or-borderless"{t.Fatal(mode)}
 }
 func TestChimeHUDDoesNotStealFocusDuringTransitions(t *testing.T){
  var p chimeHUDPolicy
@@ -22,11 +45,9 @@ func TestChimeHUDDoesNotStealFocusDuringTransitions(t *testing.T){
  if a,_:=p.step(5000,1,chimeRect{},"fullscreen-or-borderless",true);a!=chimeHUDHide{t.Fatal(a)}
  for i:=int64(5040);i<10000;i+=40{if a,_:=p.step(i,1,chimeRect{},"fullscreen-or-borderless",true);a!=chimeHUDNone{t.Fatal("external fullscreen window",a)}}
 }
-
 func TestChimeHUDUnseenF10RequestsShow(t *testing.T){
  if !chimeHUDKey(true,false,"windowed")||!chimeHUDKey(false,false,"windowed")||chimeHUDKey(true,true,"windowed")||!chimeHUDKey(false,false,"fullscreen-or-borderless"){t.Fatal("invisible panel toggled off")}
- // Actual screenshot geometry: inset SDL window with a partial caption mask.
- r,mode:=chimePlacement(chimeRect{43,36,1014,585},chimeRect{0,0,1035,621},false)
+ g:=chimeGeometry{Client:chimeRect{43,36,1014,585},Frame:chimeRect{43,10,1014,585},Monitor:chimeRect{0,0,1035,621},Style:0x00400000}
+ r,mode:=chimePlacement(g)
  if mode!="windowed"||r.Right!=1006||r.Top!=44{t.Fatal(r,mode)}
- if _,mode=chimePlacement(chimeRect{0,0,1035,621},chimeRect{0,0,1035,621},false);mode!="fullscreen-or-borderless"{t.Fatal(mode)}
 }
