@@ -53,6 +53,15 @@ func TestChimeRealOPUS(t *testing.T){
  if full==0{t.Fatal("native fullscreen fixture creation")}
  defer probeUser32.NewProc("DestroyWindow").Call(full)
  if _,mode,geom:=chimeGamePlacement(full,dpi);mode!="fullscreen-or-borderless"{t.Fatal("fullscreen popup must stay protected",mode,geom)}
+ br,bmode,bg:=chimeGamePlacement(full,dpi,"Borderless")
+ if bg.ExclusiveConfirmed{t.Fatal("neutral borderless fixture unexpectedly has exclusive shell state",bg)}
+ if bmode!="borderless"||!chimeShowHUD(w,br){t.Fatal("verified native borderless HUD placement",bmode,bg)}
+ visible,_,_=probeUser32.NewProc("IsWindowVisible").Call(w)
+ fg,_,_=probeUser32.NewProc("GetForegroundWindow").Call()
+ ok,_,_=probeUser32.NewProc("GetWindowRect").Call(w,uintptr(unsafe.Pointer(&actual)))
+ if visible==0||fg==w||ok==0||actual!=br{t.Fatal("borderless HUD position/activation",visible,fg,actual,br)}
+ probeUser32.NewProc("ShowWindow").Call(w,0)
+ t.Log("CHIME21_NATIVE_VERIFIED_BORDERLESS_HUD_ACTUALLY_VISIBLE_NO_ACTIVATION")
  t.Log("CHIME21_NATIVE_WINDOW_CAPTION_HUD_ACTUALLY_VISIBLE_TOP_RIGHT_NO_ACTIVATION_FULLSCREEN_PROTECTED")
  t.Log("CHIME21_HUD_CLICK_THROUGH_NO_ACTIVATION_HIDDEN_WITHOUT_GAME")
  t.Log("CHIME21_REAL_OPUS_EN_JA_ES_MEMORY_AND_NATIVE_PANEL_CREATED")

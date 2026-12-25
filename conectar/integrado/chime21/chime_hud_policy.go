@@ -20,6 +20,9 @@ type chimeGeometry struct{
  TitleVisible bool `json:"title_visible"`
  ClientSource string `json:"client_source"`
  DPIMode string `json:"dpi_mode"`
+ PresentationHint string `json:"presentation_hint,omitempty"`
+ ExclusiveConfirmed bool `json:"exclusive_confirmed"`
+ ShellState uint32 `json:"shell_state,omitempty"`
 }
 func chimeRectValid(r chimeRect)bool{return r.Right>r.Left&&r.Bottom>r.Top}
 func chimeIntersection(a,b chimeRect)chimeRect{return chimeRect{max(a.Left,b.Left),max(a.Top,b.Top),min(a.Right,b.Right),min(a.Bottom,b.Bottom)}}
@@ -45,19 +48,23 @@ func chimePlacement(g chimeGeometry)(chimeRect,string){
  // Full-monitor borderless or exclusive presentation stays protected.
  // A decorated window with a measurable *visible* title bar is not excluded merely
  // because it is maximized, scaled, or nearly fills the desktop.
- if !caption&&chimeCovers(g.Frame,g.Monitor,8){return chimeRect{},"fullscreen-or-borderless"}
+ mode:="windowed"
+ if !caption&&chimeCovers(g.Frame,g.Monitor,8){
+  if g.PresentationHint!="Borderless"||g.ExclusiveConfirmed{return chimeRect{},"fullscreen-or-borderless"}
+  mode="borderless"
+ }
  // Fit to the intersection of real client, real outer window, and monitor.
  // This also guards against a coordinate mismatch or out-of-screen placement.
  v:=chimeIntersection(chimeIntersection(g.Client,g.Frame),g.Monitor)
  if g.TitleVisible&&caption&&chimeRectValid(g.Title){v.Top=max(v.Top,g.Title.Bottom)}
  if v.Right-v.Left<chimePanelW+2*chimePanelMargin||v.Bottom-v.Top<chimePanelH+2*chimePanelMargin{return chimeRect{},"client-too-small"}
  x,y:=v.Right-chimePanelMargin-chimePanelW,v.Top+chimePanelMargin
- return chimeRect{x,y,x+chimePanelW,y+chimePanelH},"windowed"
+ return chimeRect{x,y,x+chimePanelW,y+chimePanelH},mode
 }
 // A key press while the HUD is suppressed or still waiting requests display,
 // rather than turning off an unseen panel. Only a visible HUD can be hidden.
 func chimeHUDKey(want,visible bool,mode string)bool{
- if mode=="windowed"&&visible{return false}
+ if (mode=="windowed"||mode=="borderless")&&visible{return false}
  return true
 }
 type chimeHUDPolicy struct{window uintptr;rect chimeRect;mode string;since int64;shown bool;last chimeRect}
@@ -69,7 +76,7 @@ func(p *chimeHUDPolicy) step(now int64,window uintptr,rect chimeRect,mode string
   if p.shown{p.shown=false;return chimeHUDHide,false}
  }
  stable:=window!=0&&now-p.since>=chimeHUDWaitMS
- show:=stable&&mode=="windowed"&&want
+ show:=stable&&(mode=="windowed"||mode=="borderless")&&want
  if !show&&p.shown{p.shown=false;return chimeHUDHide,stable}
  if show&&!p.shown{p.shown=true;p.last=rect;return chimeHUDShow,stable}
  return chimeHUDNone,stable

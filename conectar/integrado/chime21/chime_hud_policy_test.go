@@ -51,3 +51,18 @@ func TestChimeHUDUnseenF10RequestsShow(t *testing.T){
  r,mode:=chimePlacement(g)
  if mode!="windowed"||r.Right!=1006||r.Top!=44{t.Fatal(r,mode)}
 }
+
+func TestChimeVerifiedBorderless(t *testing.T){
+ m:=chimeRect{0,0,1920,1080}
+ g:=chimeGeometry{Client:m,Frame:m,Monitor:m,PresentationHint:"Borderless"}
+ r,mode:=chimePlacement(g)
+ if mode!="borderless"||r!=(chimeRect{1522,8,1912,243}){t.Fatal(mode,r)}
+ var p chimeHUDPolicy
+ if a,_:=p.step(0,1,r,mode,true);a!=chimeHUDNone{t.Fatal(a)}
+ if a,_:=p.step(1801,1,r,mode,true);a!=chimeHUDShow{t.Fatal(a)}
+ if chimeHUDKey(true,true,mode){t.Fatal("F10 failed to hide")}
+ g.ExclusiveConfirmed=true
+ r,mode=chimePlacement(g)
+ if mode!="fullscreen-or-borderless"{t.Fatal(mode)}
+ if a,_:=p.step(2000,1,r,mode,true);a!=chimeHUDHide{t.Fatal(a)}
+}

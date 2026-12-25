@@ -1,0 +1,7 @@
+# CHIME V0.10 — presentación compatible con F10
+
+El diagnóstico anterior confirma que el panel se creó y recibió F10, pero no se autorizó mostrarlo en una superficie de monitor completo sin marco. V0.10 utiliza el modo nativo Borderless del perfil verificado del juego cuando el modo original es Fullscreen. Si ya está en ventana o sin bordes, lo conserva. Solo se modifica temporalmente el campo JSON window-mode del juego con un diario de restauración; no se modifican otros ajustes, archivos de juego ni guardados. Al cerrar, se restaura el modo anterior; si el usuario eligió otro modo durante la sesión, se conserva ese cambio. Una sesión interrumpida se recupera al siguiente arranque. Si no se puede verificar la configuración, no se cambia.
+
+F10 sigue siendo pasivo y superior derecho. Se permite un HUD de monitor completo únicamente cuando el modo sin bordes fue verificado y Windows no informa presentación D3D exclusiva. La protección de modo exclusivo continúa; no se activa, mueve ni cambia el estilo de la ventana del juego. Mantener Ctrl al abrir inicia una ventana normal. Alternativas explícitas: Chime IA.exe --ventana; Chime IA.exe --sin-bordes; Chime IA.exe --sin-panel (mantiene el modo original).
+
+Se conservan traducción, memoria, catálogo, los otros 20 motores y modelos. El diagnóstico incorpora la transición de modo y su restauración. Pruebas neutrales y Windows con ventanas sintéticas; la presentación en una partida real requiere comprobarse en el PC de prueba.

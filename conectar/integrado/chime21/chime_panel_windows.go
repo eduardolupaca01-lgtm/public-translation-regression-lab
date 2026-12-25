@@ -11,6 +11,7 @@ import(
  "time"
  "unsafe"
 )
+var chimeShell=syscall.NewLazyDLL("shell32.dll").NewProc("SHQueryUserNotificationState")
 var chimeGDI=syscall.NewLazyDLL("gdi32.dll")
 type chimePoint struct{X,Y int32}
 type chimePaint struct{DC uintptr;Erase int32;Rect chimeRect;Restore,IncUpdate int32;Reserved [32]byte}
@@ -35,6 +36,7 @@ type chimePanelStats struct {
 }
 type chimeHUD struct{
  q *chimeQueue
+ presentationHint string
  pid atomic.Uint32
  applied atomic.Int64
  live atomic.Int64
@@ -71,8 +73,8 @@ var chimeHUDActive *chimeHUD // Only the locked panel thread touches this pointe
 func chimeWide(s string)*uint16{p,_:=syscall.UTF16PtrFromString(s);return p}
 func (h *chimeHUD) label()string{
  c:=h.q.count();state:="preparando";if h.ready.Load(){state="ready"};if c.Pending==0{state="cola procesada"}
- if h.preparing.Load(){return fmt.Sprintf("IA Traductora | CHIME V0.9\nOPUS %s · preparación completa\nÍndice %d · En cola %d\nMemoria %d · Nuevas %d\nDiccionario %d · Rechazos %d\nCerrar ventana: guardar y jugar ahora",state,c.Indexed,c.Pending,c.Cached,c.New,c.Dictionary,c.Rejected)}
- return fmt.Sprintf("IA Traductora | CHIME V0.9 | F10\nOPUS %s · catálogo local\nÍndice %d · En cola %d\nMemoria %d · Nuevas %d\nDiccionario %d · Rechazos %d\nEn recursos %d · RAM catálogo %d\nArchivos %d · Imágenes por revisar %d\nF10 / F9 / Ctrl+Mayús+T",state,c.Indexed,c.Pending,c.Cached,c.New,c.Dictionary,c.Rejected,h.applied.Load(),h.live.Load(),h.resourceEntries.Load(),h.imageCandidates.Load())
+ if h.preparing.Load(){return fmt.Sprintf("IA Traductora | CHIME V0.10\nOPUS %s · preparación completa\nÍndice %d · En cola %d\nMemoria %d · Nuevas %d\nDiccionario %d · Rechazos %d\nCerrar ventana: guardar y jugar ahora",state,c.Indexed,c.Pending,c.Cached,c.New,c.Dictionary,c.Rejected)}
+ return fmt.Sprintf("IA Traductora | CHIME V0.10 | F10\nOPUS %s · catálogo local\nÍndice %d · En cola %d\nMemoria %d · Nuevas %d\nDiccionario %d · Rechazos %d\nEn recursos %d · RAM catálogo %d\nArchivos %d · Imágenes por revisar %d\nF10 / F9 / Ctrl+Mayús+T",state,c.Indexed,c.Pending,c.Cached,c.New,c.Dictionary,c.Rejected,h.applied.Load(),h.live.Load(),h.resourceEntries.Load(),h.imageCandidates.Load())
 }
 func chimeWndProc(w,m,wp,lp uintptr)uintptr{
  h:=chimeHUDActive
@@ -105,8 +107,9 @@ func chimeWndProc(w,m,wp,lp uintptr)uintptr{
  n,_,_:=probeUser32.NewProc("DefWindowProcW").Call(w,m,wp,lp);return n
 }
 func chimeKey(key uintptr)bool{n,_,_:=probeUser32.NewProc("GetAsyncKeyState").Call(key);return n&0x8000!=0}
-func chimeNewHUD(q *chimeQueue,ready *atomic.Bool,prep bool)*chimeHUD{
+func chimeNewHUD(q *chimeQueue,ready *atomic.Bool,prep bool,hint ...string)*chimeHUD{
  h:=&chimeHUD{modes:map[string]int64{},samples:map[string]chimeGeometry{},q:q,ready:ready,done:make(chan struct{}),skip:make(chan struct{},1),stopped:make(chan struct{})}
+ if len(hint)>0{h.presentationHint=hint[0]}
  h.preparing.Store(prep);h.show.Store(true);h.displayMode.Store("waiting");go h.run();return h
 }
 func (h *chimeHUD) run(){
@@ -114,7 +117,7 @@ func (h *chimeHUD) run(){
  dpi,restore:=chimeHUDDPI();defer restore();h.dpiMode.Store(dpi)
  chimeHUDActive=h;defer func(){chimeHUDActive=nil}()
  instance,_,_:=probeKernel32.NewProc("GetModuleHandleW").Call(0)
- name:=chimeWide("IAChimePurplePanelV09");title:=chimeWide("IA Traductora · CHIME")
+ name:=chimeWide("IAChimePurplePanelV10");title:=chimeWide("IA Traductora · CHIME")
  c:=chimeClass{Size:uint32(unsafe.Sizeof(chimeClass{})),WndProc:syscall.NewCallback(chimeWndProc),Instance:instance,ClassName:name}
  registered,_,_:=probeUser32.NewProc("RegisterClassExW").Call(uintptr(unsafe.Pointer(&c)))
  if registered==0{return}
@@ -149,7 +152,7 @@ func (h *chimeHUD) run(){
    h.foreground.Add(1)
    if fg!=lastFG{h.focusChanges.Add(1);lastFG=fg}
    down:=chimeKey(0x79)||chimeKey(0x78)||(chimeKey(0x11)&&chimeKey(0x10)&&chimeKey(0x54))
-   if fg!=geometryWindow||geometryAt.IsZero()||time.Since(geometryAt)>=120*time.Millisecond{r,mode,geometry=chimeGamePlacement(fg,dpi);geometryWindow=fg;geometryAt=time.Now()}
+   if fg!=geometryWindow||geometryAt.IsZero()||time.Since(geometryAt)>=120*time.Millisecond{r,mode,geometry=chimeGamePlacement(fg,dpi,h.presentationHint);geometryWindow=fg;geometryAt=time.Now()}
    if down&&!wasDown&&fg!=0{h.show.Store(chimeHUDKey(h.show.Load(),h.visible.Load(),mode));h.toggles.Add(1)}
    wasDown=down
    h.displayMode.Store(mode)
@@ -206,7 +209,7 @@ func chimeShowHUD(w uintptr,r chimeRect)bool{
  if ok==0{return false}
  visible,_,_:=probeUser32.NewProc("IsWindowVisible").Call(w);return visible!=0
 }
-func chimeGamePlacement(fg uintptr,dpiMode string)(chimeRect,string,chimeGeometry){
+func chimeGamePlacement(fg uintptr,dpiMode string,hint ...string)(chimeRect,string,chimeGeometry){
  g:=chimeGeometry{DPIMode:dpiMode}
  if fg==0{return chimeRect{},"background",g}
  // WINDOWINFO provides client and outer frame in screen coordinates on the
@@ -234,6 +237,13 @@ func chimeGamePlacement(fg uintptr,dpiMode string)(chimeRect,string,chimeGeometr
  ok,_,_=probeUser32.NewProc("GetTitleBarInfo").Call(fg,uintptr(unsafe.Pointer(&title)))
  if ok!=0{g.Title=title.Rect;g.TitleVisible=title.State[0]&(0x8000|0x10000)==0&&chimeRectValid(g.Title)}
  p:=probeUser32.NewProc("GetDpiForWindow");if p.Find()==nil{d,_,_:=p.Call(fg);g.DPI=uint32(d)}
+ if len(hint)>0{g.PresentationHint=hint[0]}
+ if g.PresentationHint=="Borderless"&&chimeCovers(g.Frame,g.Monitor,8)&&!chimeCaptionEvidence(g)&&chimeShell.Find()==nil{
+  // The shell can positively signal exclusive D3D presentation. Never
+  // show an external topmost HUD in that state, even with a mode hint.
+  var state uint32
+  hr,_,_:=chimeShell.Call(uintptr(unsafe.Pointer(&state)));if hr==0{g.ShellState=state;g.ExclusiveConfirmed=state==3}
+ }
  r,mode:=chimePlacement(g);return r,mode,g
 }
 func (h *chimeHUD) close(){close(h.done);<-h.stopped}
