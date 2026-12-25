@@ -12,7 +12,7 @@ import (
 )
 
 const chimeEntryName = "Chime IA.exe"
-const chimeRevision3 = "presentation-v0.3-stable"
+const chimeRevision3 = "native-contiguous-v0.4"
 
 var chimeStableLabels = map[string]string{
  "Options":"Ajustes", "Cancel":"Anular", "Help":"Guia",
@@ -21,8 +21,8 @@ var chimeStableLabels = map[string]string{
 type chimeRange struct { start, end int }
 type chimeVariantSet struct {
  SourceSHA string
- Entries, Changed int
- Original, Stable, Legacy []byte
+ Entries, Changed, StableChanged int
+ Original, Stable, Legacy, Fixed []byte
 }
 func chimeOverlap(a,b chimeRange)bool{return a.start<b.end&&b.start<a.end}
 func chimeStableMO(blob []byte)([]byte,int,error){
@@ -74,12 +74,15 @@ func chimeVariants(root string)(chimeVariantSet,error){
  var v chimeVariantSet
  source,e:=chimeSourceMO(filepath.Join(root,chimeProbeBase));if e!=nil{return v,e}
  m,e:=chimeReadMO(source);if e!=nil{return v,e}
- fixed,n,e:=chimeStableMO(source);if e!=nil{return v,e}
- v.Stable,e=chimeProbeMakeArchive(fixed);if e!=nil{return v,e}
+ if e=chimeNativeSequentialMO(source);e!=nil{return v,e}
+ stable,ns,e:=chimeStableMO(source);if e!=nil{return v,e}
+ v.Stable,e=chimeProbeMakeArchive(stable);if e!=nil{return v,e}
+ fixed,n,e:=chimeOrderedMO(source);if e!=nil{return v,e}
+ v.Fixed,e=chimeProbeMakeArchive(fixed);if e!=nil{return v,e}
  v.Original,e=chimeProbeMakeArchive(source);if e!=nil{return v,e}
  old,_,e:=chimeProbeMO(source);if e!=nil{return v,e}
  v.Legacy,e=chimeProbeMakeArchive(old);if e!=nil{return v,e}
- v.SourceSHA=chimeSHA(source);v.Entries=m.Keys;v.Changed=n
+ v.SourceSHA=chimeSHA(source);v.Entries=m.Keys;v.Changed=n;v.StableChanged=ns
  return v,nil
 }
 // Only a byte-exact known IA package may be replaced or removed. A failed
@@ -89,7 +92,7 @@ func chimeOwnedPack(root string,v chimeVariantSet)(string,error){
  st,e:=os.Lstat(p);if os.IsNotExist(e){return "none",nil};if e!=nil{return "",e}
  if !st.Mode().IsRegular()||st.Size()>chimeMaxCatalog+64{return "",chimeErr("FOREIGN_PACK")}
  b,e:=os.ReadFile(p);if e!=nil{return "",e}
- for _,x:=range []struct{name string;data []byte}{{"stable",v.Stable},{"identity",v.Original},{"v02",v.Legacy}}{
+ for _,x:=range []struct{name string;data []byte}{{"fixed",v.Fixed},{"stable",v.Stable},{"identity",v.Original},{"v02",v.Legacy}}{
   if bytes.Equal(b,x.data){return x.name,nil}
  }
  return "",chimeErr("FOREIGN_PACK")
@@ -98,10 +101,10 @@ func chimeSelectPack(root,mode string,v chimeVariantSet)error{
  if e:=chimeProbeDirectory(root);e!=nil{return e}
  current,e:=chimeOwnedPack(root,v);if e!=nil{return e}
  var desired []byte
- switch mode{case "stable":desired=v.Stable;case "identity":desired=v.Original;case "original":default:return chimeErr("BAD_MODE")}
+ switch mode{case "fixed":desired=v.Fixed;case "stable":desired=v.Stable;case "identity":desired=v.Original;case "original":default:return chimeErr("BAD_MODE")}
  if current==mode||(current=="none"&&mode=="original"){return nil}
  if current!="none"{
-  known:=map[string][]byte{"stable":v.Stable,"identity":v.Original,"v02":v.Legacy}
+  known:=map[string][]byte{"fixed":v.Fixed,"stable":v.Stable,"identity":v.Original,"v02":v.Legacy}
   if e=chimeProbeRemove(root,known[current]);e!=nil{return e}
  }
  if mode=="original"{return nil}

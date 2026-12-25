@@ -101,7 +101,7 @@ def build():
         (ui/file).write_bytes(workers[name])
     launcher=ui/"chime21.bin"
     run("go","build","-trimpath","-ldflags","-H=windowsgui -s -w","-o",launcher,
-        *[HERE/name for name in ["chime_inspect.go","chime_probe.go","chime_safe.go","chime_windows_common.go","chime_launcher_windows.go"]])
+        *[HERE/name for name in ["chime_inspect.go","chime_probe.go","chime_safe.go","chime_ordered.go","chime_windows_common.go","chime_launcher_windows.go"]])
     # Check the actual embedded PE entry as a temporary executable. It is
     # not distributed separately. No game is needed for this test.
     probe=out/"chime-smoke.exe";shutil.copyfile(launcher,probe)

@@ -33,10 +33,10 @@ func TestChimeSwitchMigrationAndOriginal(t *testing.T){
  root:=t.TempDir();source:=syntheticCFSI(probeNeutralMO(binary.LittleEndian))
  path:=filepath.Join(root,chimeProbeBase)
  if e:=os.WriteFile(path,source,0600);e!=nil{t.Fatal(e)}
- v,e:=chimeVariants(root);if e!=nil||v.Changed!=1{t.Fatal(v.Changed,e)}
+ v,e:=chimeVariants(root);if e!=nil||v.Changed!=3||v.StableChanged!=1{t.Fatal(v.Changed,e)}
  if len(v.Stable)!=len(v.Original)||len(v.Stable)==0{t.Fatal("SIZE")}
  if e=chimeProbeInstall(root,v.Legacy);e!=nil{t.Fatal(e)}
- for _,mode:=range []string{"stable","identity","stable","original"}{
+ for _,mode:=range []string{"fixed","stable","identity","fixed","original"}{
   if e=chimeSelectPack(root,mode,v);e!=nil{t.Fatal(mode,e)}
   got,e:=chimeOwnedPack(root,v);want:=mode;if mode=="original"{want="none"}
   if e!=nil||got!=want{t.Fatal(got,want,e)}

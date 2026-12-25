@@ -50,8 +50,9 @@ func chimeWriteStatus(root string,s chimeSession3)error{
 }
 func chimeLaunch(root,exe,mode string,v chimeVariantSet)error{
  prev,e:=chimeOwnedPack(root,v);if e!=nil{return e}
- s:=chimeSession3{Schema:"ia-chime-presentation-v3",Motor:21,Revision:chimeRevision3,State:"preparing",Mode:mode,Entries:v.Entries,CatalogSHA:v.SourceSHA,PreviousPack:prev,Started:time.Now().Unix()}
- if mode=="stable"{s.Prepared=v.Changed;s.PackSHA=chimeSHA(v.Stable)}
+ s:=chimeSession3{Schema:"ia-chime-presentation-v4",Motor:21,Revision:chimeRevision3,State:"preparing",Mode:mode,Entries:v.Entries,CatalogSHA:v.SourceSHA,PreviousPack:prev,Started:time.Now().Unix()}
+ if mode=="fixed"{s.Prepared=v.Changed;s.PackSHA=chimeSHA(v.Fixed)}
+ if mode=="stable"{s.Prepared=v.StableChanged;s.PackSHA=chimeSHA(v.Stable)}
  if mode=="identity"{s.PackSHA=chimeSHA(v.Original)}
  finish:=func(state string,err error){s.State=state;if err!=nil{s.Error=err.Error()};_ = chimeWriteStatus(root,s)}
  if e=chimeWriteStatus(root,s);e!=nil{return e}
@@ -78,15 +79,15 @@ func main(){
  if e=probeGameClosed();e!=nil{probeError(e);return}
  if e=chimeProbeCheckExe(exe);e!=nil{probeError(e);return}
  v,e:=chimeVariants(root);if e!=nil{probeError(e);return}
- mode:="stable"
+ mode:="fixed"
  if len(os.Args)==2{
-  switch os.Args[1]{case "--identidad":mode="identity";case "--original":mode="original";case "--restaurar":
+  switch os.Args[1]{case "--estable":mode="stable";case "--identidad":mode="identity";case "--original":mode="original";case "--restaurar":
    if e=chimeSelectPack(root,"original",v);e!=nil{probeError(e);return}
    probeMessage("Paquete propio retirado; se conserva el juego original.",0x40);return
   default:probeError(chimeErr("BAD_ARGUMENT"));return}
  }else if len(os.Args)!=1{probeError(chimeErr("BAD_ARGUMENT"));return
  }else{
-  choice:=probeMessage(fmt.Sprintf("Motor 21 · Chime CFSI\n\n%d entradas leídas. %d etiquetas ASCII de longitud idéntica preparadas.\n\nSí: abrir el juego con la corrección de presentación.\nNo: prueba de control con el catálogo inglés intacto.\nCancelar: no abrir.\n\nOPUS y F10 en partida todavía no verificados.",v.Entries,v.Changed),0x23)
+  choice:=probeMessage(fmt.Sprintf("Motor 21 · Chime CFSI\n\n%d entradas leídas. %d etiquetas con catálogo reconstruido en orden nativo.\n\nSí: abrir el juego con el catálogo corregido.\nNo: prueba de control con el catálogo inglés intacto.\nCancelar: no abrir.\n\nOPUS y F10 en partida todavía no verificados.",v.Entries,v.Changed),0x23)
   if choice==7{mode="identity"}else if choice!=6{return}
  }
  if e=chimeLaunch(root,exe,mode,v);e!=nil{probeError(e)}

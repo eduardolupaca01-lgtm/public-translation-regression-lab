@@ -56,7 +56,7 @@ def apply(ui):
           'if _,nav:=iaNavigationCaption(id);nav{previousFont,_,_=iaGdi.NewProc("SelectObject").Call(data.Device,iaThemeFontNav)}else if iaIsVisualNovelButton(id)||iaIsSoftpalButton(id)||iaIsCatButton(id)||iaIsQLIEButton(id)||iaIsMAGESButton(id)||iaIsREALLIVEButton(id)||iaIsTYRANOButton(id)||iaIsNEXASButton(id){previousFont,_,_=iaGdi.NewProc("SelectObject").Call(data.Device,iaThemeFontButton)}')
     c=p.read_text("utf8")
     c=one(c,'19:"JavaScript"}\nfunc cnHuella','19:"JavaScript",20:"Chime CFSI"}\nfunc cnHuella')
-    c=one(c,'func cnDescription(i int)string{','func cnDescription(i int)string{\n if i==20{return "[IA_CHIME] Motor 21 · Chime CFSI · presentación V0.3 con catálogo de posiciones y tamaños conservados, prueba de control. Instala Chime IA.exe; OPUS y F10 pendientes de validar."}')
+    c=one(c,'func cnDescription(i int)string{','func cnDescription(i int)string{\n if i==20{return "[IA_CHIME] Motor 21 · Chime CFSI · presentación V0.4 con catálogo contiguo según el lector nativo, prueba de control. Instala Chime IA.exe; OPUS y F10 pendientes de validar."}')
     c=one(c,'info:=cnDetecta(p,ui.cnPage)','''if ui.cnPage==20{
   if e:=chimeProbeCheckExe(p);e!=nil{iaNEXASLog(ui,"[IA_CHIME_PERFIL_NO_VERIFICADO] "+iaSafeInstallCode(e.Error()));iaSet(ui.nexasStatus,"Perfil exacto no verificado.");return}
   result,e:=chimeInspect(p)
@@ -64,7 +64,7 @@ def apply(ui):
   v,e:=chimeVariants(filepath.Dir(p))
   if e!=nil{iaNEXASLog(ui,"[IA_CHIME_CATALOGO_NO_VERIFICADO] "+iaSafeInstallCode(e.Error()));iaSet(ui.nexasStatus,"Catálogo no verificado.");return}
   if _,e:=chimeOwnedPack(filepath.Dir(p),v);e!=nil{iaNEXASLog(ui,"[IA_CHIME_PAQUETE_AJENO] "+iaSafeInstallCode(e.Error()));iaSet(ui.nexasStatus,"Paquete externo conservado.");return}
-  ui.nexasFile=p;iaNEXASLog(ui,"[IA_CHIME_RECURSOS] "+result);iaNEXASLog(ui,fmt.Sprintf("[IA_CHIME_CANDIDATOS] %d etiquetas del catálogo conservan longitud y posición.",v.Changed));ui.cnTab[4].status="Recursos verificados. Instala Chime IA.exe con el juego cerrado.";iaSet(ui.nexasStatus,ui.cnTab[4].status);return
+  ui.nexasFile=p;iaNEXASLog(ui,"[IA_CHIME_RECURSOS] "+result);iaNEXASLog(ui,fmt.Sprintf("[IA_CHIME_CANDIDATOS] %d etiquetas reconstruidas en orden nativo; lectura consecutiva verificada.",v.Changed));ui.cnTab[4].status="Recursos verificados. Instala Chime IA.exe con el juego cerrado.";iaSet(ui.nexasStatus,ui.cnTab[4].status);return
  }
  info:=cnDetecta(p,ui.cnPage)''')
     c=one(c,'func cnReport(ui *iaUI)string{','func cnReport(ui *iaUI)string{\n if ui.cnPage==20{if ui.nexasFile==""{return ui.nexasLogText};return ui.nexasLogText+chimeServerReport(ui.nexasFile)}')
@@ -72,7 +72,7 @@ def apply(ui):
     d=n.read_text("utf8")
     d=one(d,'if r=="IA_NATIVA_INSTALADA"&&out!=""{','if ui.cnPage==20&&r=="IA_CHIME_ENTRADA_LISTA"&&out!=""{iaSet(ui.nexasStatus,"Abre Chime IA.exe. Comprueba la presentación en español.");iaNEXASStatus(ui);return}\n if r=="IA_NATIVA_INSTALADA"&&out!=""{')
     for path,data in ((u,a),(t,b),(p,c),(n,d)):path.write_text(data,encoding="utf8")
-    for name in ("chime_inspect.go","chime_probe.go","chime_safe.go","chime_windows_common.go","chime_integrated_windows.go"):
+    for name in ("chime_inspect.go","chime_probe.go","chime_safe.go","chime_ordered.go","chime_windows_common.go","chime_integrated_windows.go"):
         shutil.copyfile(HERE/name,ui/name)
     print("CHIME21_MENU_OVERLAY_OK",len(new))
 if __name__=="__main__":apply(Path(sys.argv[1]) if len(sys.argv)>1 else Path("cmd/servidor"))
