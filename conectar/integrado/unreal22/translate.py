@@ -61,6 +61,10 @@ class Work:
             t=self.mem.get(key(s))
             return t if good(s,t) else None
     def translated(self,s):return replace(s,self.lookup)
+    def complete(self,s):
+        with self.lock:
+            if any(self.lookup(f) is None for f in fragments(s)):return s
+            return replace(s,self.lookup)
     def count(self):
         with self.lock:return {"indexed":len(self.tasks),"ready":sum(k in self.mem for k in self.tasks),"pending":sum(k not in self.mem and k not in self.rejected for k in self.tasks),"rejected":len(self.rejected),"new":self.new,"cached":self.cache,"opus":self.state}
     def details(self):

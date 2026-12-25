@@ -18,7 +18,7 @@ import (
 var unrealLauncherBytes []byte
 const unrealEntry="Unreal IA.exe"
 const unrealReceipt=".ia-unreal-install-v2"
-const unrealRevision="unreal-v0.1"
+const unrealRevision="unreal-v0.2"
 var unrealProfileHashes=map[string]string{
  "GoblinSlayerNF.exe":"d5eeba21c8695fee2372766d769fe9dc9b353d5d79645722ff549641660b45cd",
  "pakchunk0-Windows.pak":"1889f77eb9d35aec4140c4d26da1bdedfc7c84a91e6d479f01dc118980f25f9d",
@@ -62,23 +62,42 @@ func unrealServerInstall(game string)(string,error){
  p:=filepath.Join(filepath.Dir(game),unrealEntry);receipt:=filepath.Join(root,unrealReceipt)
  if len(unrealLauncherBytes)<1024||string(unrealLauncherBytes[:2])!="MZ"{return "",errors.New("IA_UNREAL_LAUNCHER_BUILD")}
  pin:=chimeSHA(unrealLauncherBytes);pins,e:=chimePayloadPins();if e!=nil{return "",e}
- record,e:=json.Marshal(map[string]any{"schema":"ia-unreal-install-v2","motor":22,"revision":unrealRevision,"launcher_sha256":pin,"opus":pins});if e!=nil{return "",e}
- prior:=false
- if st,x:=os.Lstat(p);x==nil{if !st.Mode().IsRegular()||chimeFileHash(p)!=pin{return "",errors.New("IA_UNREAL_FOREIGN_LAUNCHER")};prior=true}else if !os.IsNotExist(x){return "",x}
+ makeRecord:=func(rev,launcher string)([]byte,error){return json.Marshal(map[string]any{"schema":"ia-unreal-install-v2","motor":22,"revision":rev,"launcher_sha256":launcher,"opus":pins})}
+ record,e:=makeRecord(unrealRevision,pin);if e!=nil{return "",e}
+ prior:="";var oldRecord []byte
+ if st,x:=os.Lstat(p);x==nil{
+  if !st.Mode().IsRegular(){return "",errors.New("IA_UNREAL_FOREIGN_LAUNCHER")}
+  prior=chimeFileHash(p)
+  if prior==pin{oldRecord=record}else if len(unrealV01LauncherSHA)==64&&prior==unrealV01LauncherSHA{oldRecord,e=makeRecord("unreal-v0.1",prior);if e!=nil{return "",e}}else{return "",errors.New("IA_UNREAL_FOREIGN_LAUNCHER")}
+ }else if !os.IsNotExist(x){return "",x}
  rp:=false
  if st,x:=os.Lstat(receipt);x==nil{
-  if !st.Mode().IsRegular()||st.Size()>8192||chimeFileHash(receipt)!=chimeSHA(record){return "",errors.New("IA_UNREAL_FOREIGN_RECEIPT")};rp=true
+  if prior==""||!st.Mode().IsRegular()||st.Size()>8192||chimeFileHash(receipt)!=chimeSHA(oldRecord){return "",errors.New("IA_UNREAL_FOREIGN_RECEIPT")};rp=true
  }else if !os.IsNotExist(x){return "",x}
- if rp!=prior{return "",errors.New("IA_UNREAL_INSTALL_INCOMPLETE")}
+ if rp!=(prior!=""){return "",errors.New("IA_UNREAL_INSTALL_INCOMPLETE")}
  ia:=filepath.Join(root,"IA Traductora");local:=filepath.Join(ia,".local");side:=filepath.Join(local,"UNREAL")
  for _,d:=range []string{ia,local,side}{if e=os.Mkdir(d,0700);e!=nil&&!os.IsExist(e){return "",e};if !godotDir(d){return "",errors.New("IA_UNREAL_SIDE_PATH")}}
  self,e:=os.Executable();if e!=nil{return "",e};pkg,e:=readPackage(self);if e!=nil{return "",e};defer pkg.Close()
  if e=chimeInstallEngine(side,pkg);e!=nil{return "",e}
- if prior{return p,nil}
+ if prior==pin{return p,nil}
  if e=unrealClosed();e!=nil{return "",e}
- if e=cnEscribe(p,unrealLauncherBytes);e!=nil{return "",e}
- if chimeFileHash(p)!=pin{return "",errors.New("IA_UNREAL_LAUNCHER_VERIFY")}
- if e=cnEscribe(receipt,record);e!=nil{if chimeFileHash(p)==pin{_ = os.Remove(p)};return "",e}
+ if prior!=""{
+  // Exact previous distributable and receipt only; preserve all OPUS journals.
+  backup:=filepath.Join(side,"Unreal-v01-"+prior[:16]+".bak")
+  if _,x:=os.Lstat(backup);os.IsNotExist(x){if e=os.Link(p,backup);e!=nil{return "",e}}else if x!=nil||chimeFileHash(backup)!=prior{return "",errors.New("IA_UNREAL_FOREIGN_BACKUP")}
+  if chimeFileHash(p)!=prior||chimeFileHash(receipt)!=chimeSHA(oldRecord){return "",errors.New("IA_UNREAL_INSTALL_CHANGED")}
+  if e=chimeAtomic(p,unrealLauncherBytes);e!=nil{return "",e}
+  if e=chimeAtomic(receipt,record);e!=nil{
+   if old,x:=os.ReadFile(backup);x==nil&&chimeSHA(old)==prior{_ = chimeAtomic(p,old)}
+   return "",e
+  }
+ }else{
+  if e=cnEscribe(p,unrealLauncherBytes);e!=nil{return "",e}
+  if chimeFileHash(p)!=pin{return "",errors.New("IA_UNREAL_LAUNCHER_VERIFY")}
+  if e=cnEscribe(receipt,record);e!=nil{if chimeFileHash(p)==pin{_ = os.Remove(p)};return "",e}
+ }
+ if chimeFileHash(p)!=pin||chimeFileHash(receipt)!=chimeSHA(record){return "",errors.New("IA_UNREAL_INSTALL_VERIFY")}
+
  return p,nil
 }
 func unrealServerReport(game string)string{
@@ -94,7 +113,7 @@ func unrealServerReport(game string)string{
 }
 func unrealServerStart(ui *iaUI){
  if !ui.nexasActive||ui.nexasFile==""||ui.busy{return}
- question:="Motor 22: instala Unreal IA.exe con OPUS local. Cierra el juego. La primera versión prepara un PAK reversible y prueba captura de textos UMG durante la partida mediante un adaptador temporal UE4SS. Ctrl al abrir permite solo el PAK; Mayús amplía la preparación. Los archivos originales se conservan. ¿Continuar?"
+ question:="Motor 22: instala Unreal IA.exe con OPUS local. Cierra el juego. V0.2 conserva la memoria y añade captura ADV de diálogos completos antes de dibujar caracteres, además de los textos UMG. El adaptador temporal UE4SS sigue en prueba. Ctrl al abrir permite solo el PAK; Mayús amplía la preparación. Los archivos originales se conservan. ¿Continuar?"
  yes,_,_:=iaUser32.NewProc("MessageBoxW").Call(ui.hwnd,uintptr(unsafe.Pointer(iaUTF16(question))),uintptr(unsafe.Pointer(iaUTF16("Servidor · UNREAL ENGINE"))),0x24|0x100)
  if yes!=6{return}
  game:=ui.nexasFile;ui.busy=true;ui.nexasOutput="";iaRefreshNEXAS(ui);iaSet(ui.nexasStatus,"Verificando perfil y OPUS local...")

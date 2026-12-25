@@ -57,7 +57,8 @@ class Owned:
         if not self.files and self.path.exists():self.path.unlink()
     def runtime(self,bundle):
         # Never replace another mod installation. The proxy is deployed last.
-        if any((self.exe.parent/n).exists() for n in ("dwmapi.dll","UE4SS.dll","UE4SS-settings.ini","Mods","ue4ss","override.txt")):return "foreign-loader-preserved"
+        foreign=[n for n in ("dwmapi.dll","UE4SS.dll","UE4SS-settings.ini","Mods","ue4ss","override.txt") if (self.exe.parent/n).exists()]
+        if foreign:return "foreign-loader-preserved:"+",".join(foreign)
         with zipfile.ZipFile(bundle/"ue4ss_payload.zip") as z:
             data={n:z.read(n) for n in ("UE4SS.dll","dwmapi.dll","UE4SS-settings.ini")}
         data["Mods/mods.txt"]=b"IATraductoraUnreal : 1\n"
@@ -86,42 +87,92 @@ def game_closed():
     if any(n=="goblinslayernf.exe" for _,n in processes()):raise ValueError("CLOSE_GAME_FIRST")
 
 class RuntimeBridge:
-    def __init__(self,directory,work,stop):
-        self.path=Path(directory);self.path.mkdir(exist_ok=False);self.work=work;self.stop=stop;self.seen=set();self.sent=set();self.pos=0;self.applied=0;self.captured=0;self.errors=0
+    def __init__(self,directory,work,stop,dialogues=None):
+        self.path=Path(directory);self.path.mkdir(exist_ok=False);self.work=work;self.stop=stop
+        self.dialogues=dialogues;self.seen={};self.sent={};self.published_scenes=set();self.pos=0
+        self.applied=0;self.captured=0;self.errors=0;self.dialogue_captures=0;self.dialogue_applied=0
+        self.hooks=0;self.loads=0;self.talks=0;self.parses=0;self.rows=0;self.active_scene="";self.bridge_errors=0
+    def _requests(self):
+        request=self.path/"requests.tsv"
+        if not request.exists() or request.stat().st_size>=64*1024*1024:return
+        with request.open("rb") as f:
+            f.seek(self.pos)
+            for _ in range(1000):
+                line=f.readline(60000)
+                if not line.endswith(b"\n"):break
+                self.pos=f.tell()
+                try:
+                    raw=line.strip().decode("ascii")
+                    kind,h=raw.split("\t",1) if "\t" in raw else ("U",raw)
+                    s=bytes.fromhex(h).decode("utf8")
+                except (ValueError,UnicodeError):continue
+                if kind=="S" and self.dialogues:
+                    scene=self.dialogues.prioritize_scene(self.work,s)
+                    if scene:self.active_scene=scene
+                    continue
+                if kind not in ("D","U") or not s or len(s)>14000:continue
+                old=self.seen.get(s)
+                if old=="D" or old==kind or len(self.seen)>=30000:continue
+                self.seen[s]=kind
+                if kind=="D" and self.dialogues:
+                    scene=self.dialogues.prioritize_after(self.work,s)
+                    if scene:self.active_scene=scene
+                self.work.add(s,"runtime/ADV" if kind=="D" else "runtime/UMG",True,urgent=True)
+    def publish(self):
+        from dialogues import variants
+        answer=self.path/"answers.tsv";records={};completed=set()
+        def add(s,t):
+            if s!=t and s not in self.sent and s not in records and len(s.encode("utf8"))<=28000 and len(t.encode("utf8"))<=28000:
+                records[s]=t
+        # The visible message is first. An entire source slot is published
+        # only when all of its translatable fragments are available.
+        for s in list(self.seen):
+            if s in self.sent:continue
+            t=self.work.complete(s)
+            if t!=s:
+                for a,b in variants(s,t).items():add(a,b)
+        if self.dialogues:
+            with self.work.lock:
+                ready=set(self.work.mem)
+            for s in self.dialogues.surfaces:
+                if s in self.published_scenes or not all(k in ready for k in self.dialogues.dependencies[s]):continue
+                t=self.work.complete(s)
+                completed.add(s)
+                if t!=s:
+                    for a,b in variants(s,t).items():add(a,b)
+        with self.work.lock:sources=list(self.work.tasks.values())
+        for s in sources:
+            if s in self.sent:continue
+            t=self.work.lookup(s)
+            if t is not None:add(s,t)
+        if records:
+            rows=[s.encode().hex()+"\t"+t.encode().hex()+"\tEND\n" for s,t in records.items()]
+            with answer.open("ab") as f:f.write("".join(rows).encode("ascii"));f.flush()
+            self.sent.update(records)
+        self.published_scenes.update(completed)
+        return len(records)
     def run(self):
-        request=self.path/"requests.tsv";answer=self.path/"answers.tsv"
-        # Seed available dictionary / static texts. Only exact matches are reused.
         while not self.stop.is_set():
             try:
-                if request.exists() and request.stat().st_size<64*1024*1024:
-                    with request.open("rb") as f:
-                        f.seek(self.pos)
-                        for _ in range(1000):
-                            start=f.tell();line=f.readline(60000)
-                            if not line.endswith(b"\n"):break
-                            self.pos=f.tell()
-                            try:s=bytes.fromhex(line.strip().decode("ascii")).decode("utf8")
-                            except (ValueError,UnicodeError):continue
-                            if s not in self.seen and len(self.seen)<20000:
-                                self.seen.add(s);self.work.add(s,"runtime/UMG",True,urgent=True)
-                # Write complete records in one append; Lua reads only full lines.
-                with self.work.lock: sources=list(self.seen)+[s for s in self.work.tasks.values() if self.work.lookup(s) is not None]
-                rows=[]
-                for s in sources:
-                    if s in self.sent:continue
-                    t=self.work.translated(s)
-                    if t!=s and len(t)<14000:
-                        rows.append(s.encode().hex()+"\t"+t.encode().hex()+"\tEND\n");self.sent.add(s)
-                    if len(rows)>=1000:break
-                if rows:
-                    with answer.open("ab") as f:f.write("".join(rows).encode("ascii"));f.flush()
+                self._requests()
+                self.publish()
                 stat=self.path/"runtime-state.txt"
                 if stat.exists():
-                    try:self.captured,self.applied,self.errors=map(int,stat.read_text().strip().split(","))
+                    try:
+                        nums=list(map(int,stat.read_text().strip().split(",")))
+                        if len(nums)==10:
+                            (self.captured,self.applied,self.errors,self.dialogue_captures,self.dialogue_applied,
+                             self.hooks,self.loads,self.talks,self.parses,self.rows)=nums
+                        elif len(nums)==3:self.captured,self.applied,self.errors=nums
                     except ValueError:pass
-            except Exception:self.errors+=1
-            self.stop.wait(.5)
+            except Exception:self.bridge_errors+=1
+            self.stop.wait(.35)
     def ready(self):return (self.path/"runtime-boot.txt").exists()
+    def metrics(self):
+        return {"dialogue_captures":self.dialogue_captures,"dialogue_applied":self.dialogue_applied,
+                "dialogue_hooks":self.hooks,"load_calls":self.loads,"talk_calls":self.talks,
+                "parse_calls":self.parses,"row_calls":self.rows,"active_scene":self.active_scene,
+                "dialogue_maps":len(self.published_scenes),"runtime_maps":len(self.sent),"bridge_errors":self.bridge_errors}
 
 def message(t):
     if os.name=="nt":ctypes.windll.user32.MessageBoxW(None,str(t),"IA Traductora | UNREAL",0x40)

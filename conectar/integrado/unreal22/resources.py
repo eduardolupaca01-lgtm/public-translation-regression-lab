@@ -9,6 +9,7 @@ from container_index import PakIndex,IoIndex
 from zen_profile import script_classes,package_exports
 from pak_patch import build_patch
 from translate import visible,fragments
+from dialogues import DialogueIndex,scene_order
 
 CULTURE="en"
 PROFILE={"GoblinSlayerNF.exe":"d5eeba21c8695fee2372766d769fe9dc9b353d5d79645722ff549641660b45cd","pakchunk0-Windows.pak":"1889f77eb9d35aec4140c4d26da1bdedfc7c84a91e6d479f01dc118980f25f9d","pakchunk1-Windows.pak":"63380b76518b14d5bf3fb8cc5caf70a360280a0897b948efda47d97620880a74","pakchunk1-Windows.utoc":"48748fdec27371bbebf790ae90b6c7ae7af7b81191d712cb3def8565dba8c1fe","global.utoc":"5a9eab75a25e446a1c59101a97801ff38fe7a40f8d30ea34a36d84cf9455bdd2"}
@@ -41,6 +42,7 @@ class Resources:
                 elif path.endswith(".sc"):self.counts["scripts"]+=1
         self.counts.update({"catalogs":len(self.catalogs),"catalog_entries":sum(len(c.entries) for c in self.catalogs.values()),"scenes":len(self.scenes),"dialog_slots":sum(s.nonempty for s in self.scenes.values()),"other_tables":len(self.plain)})
         if self.counts["catalogs"]!=2 or self.counts["scenes"]!=39 or self.counts["scripts"]!=20:raise FormatError("PROFILE_RESOURCE_COUNTS")
+        self.dialogues=DialogueIndex(self.scenes)
         self.en=next(c for p,c in self.catalogs.items() if "/en/" in p)
         self.en_by={(e.namespace,e.key,e.source_hash):e.text for e in self.en.entries}
     def add(self,work):
@@ -49,8 +51,9 @@ class Resources:
         # Initial scene and English before later scenes; Japanese-only file also queued, no fake counterpart.
         for path,(bom,text) in sorted(self.plain.items(),key=lambda a:("_en.tab" not in a[0],a[0])):
             for part in re.split(r"[,\r\n]",text):work.add(part,path,True)
-        for path,s in sorted(self.scenes.items(),key=lambda a:("_en.tab" not in a[0],a[0])):
-            for slot in s.slots:work.add(slot,path, "/scenario01_en.tab" in path.lower() or "/battle_ev_10101_en.tab" in path.lower())
+        for path,s in self.dialogues.ordered:
+            for slot in s.slots:work.add(slot,path, "scenario01_en.tab" in path.lower())
+        self.dialogues.prioritize_opening(work)
     def patch(self,work):
         entries={};counts=Counter()
         for path,c in self.catalogs.items():
@@ -67,7 +70,7 @@ class Resources:
         for path,s in self.scenes.items():
             rep={}
             for idx,slot in enumerate(s.slots):
-                dst=work.translated(slot)
+                dst=work.complete(slot)
                 if dst!=slot:rep[idx]=dst
             if rep:
                 raw=s.write(rep);assert len(Scenario.read(raw).slots)==len(s.slots)

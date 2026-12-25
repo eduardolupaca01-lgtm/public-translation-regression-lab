@@ -8,7 +8,7 @@ from decoder import LocalDecoder
 from translate import Work,atomic
 from session import Owned,RuntimeBridge,HUD,game_closed,message,PATCH_NAME,regular,clean_path
 
-REV="unreal-v0.1"
+REV="unreal-v0.2"
 def bundle():return Path(getattr(sys,"_MEIPASS",Path(__file__).parent))
 def side_for(exe):return exe.parent.parent.parent.parent/"IA Traductora"/".local"/"UNREAL"
 def receipt_for(exe):return exe.parent.parent.parent.parent/".ia-unreal-install-v2"
@@ -29,10 +29,10 @@ def verify(exe,self,side):
         if not regular(p) or digest(p)!=h:raise ValueError("OPUS_FILE_HASH")
     return side/"engine"/"IATraductoraSiglus.exe"
 
-def prepare_window(root,work,full,initial,time_limit=15):
+def prepare_window(root,work,full,dialogues,time_limit=15):
     import tkinter as tk
     root.title("Preparando Unreal Engine - IA Traductora");root.configure(bg="#241a30");root.resizable(False,False)
-    root.geometry("490x175")
+    root.geometry("490x195")
     text=tk.Label(root,text="",fg="#eadff4",bg="#241a30",font=("Segoe UI",11),justify="left",anchor="w",padx=16,pady=8);text.pack(fill="both",expand=True)
     done=Event()
     btn=tk.Button(root,text="Jugar ahora",command=done.set,bg="#77489f",fg="white",font=("Segoe UI",10,"bold"),relief="flat",padx=16,pady=5);btn.pack(pady=(0,8))
@@ -41,7 +41,8 @@ def prepare_window(root,work,full,initial,time_limit=15):
     start=time.monotonic()
     while not done.is_set():
         c=work.count();elapsed=time.monotonic()-start
-        text.config(text=f"Preparando catálogos, diálogos y jugabilidad.\nÍndice {c['indexed']} · Pendientes {c['pending']} · Rechazos {c['rejected']}\nMemoria {c['cached']} · Nuevas {c['new']}\n{'Preparación completa (opcional)' if full else 'Arranque automático en '+str(max(0,int(time_limit-elapsed)))+' s'}")
+        nr,nt=dialogues.opening_status(work)
+        text.config(text=f"Preparando catálogos, diálogos y jugabilidad.\nÍndice {c['indexed']} · Pendientes {c['pending']} · Rechazos {c['rejected']}\nMemoria {c['cached']} · Nuevas {c['new']}\nDiálogos iniciales listos {nr}/{nt}\n{'Preparación completa (opcional)' if full else 'Arranque automático en '+str(max(0,int(time_limit-elapsed)))+' s'}")
         root.update()
         if (c["pending"]==0 or c["opus"].startswith("worker-error")) or (not full and elapsed>=time_limit):break
         time.sleep(.1)
@@ -65,21 +66,22 @@ def launch(exe,self,side,args):
         prefetch_thread=Thread(target=audit,daemon=True);prefetch_thread.start()
         root=tk.Tk();root.withdraw()
         full="--preparar" in args or bool(ctypes.windll.user32.GetAsyncKeyState(0x10)&0x8000)
-        prepare_window(root,work,full,True,15)
+        prepare_window(root,work,full,res.dialogues,15)
         pack,counts,entries=res.patch(work)
         if pack:
             owned.create(PATCH_NAME,pack)
             from container_index import PakIndex
             p=PakIndex(paks/PATCH_NAME)
             if set(p.resources)!=set(entries) or any(p.read(k)!=v for k,v in entries.items()):raise ValueError("PATCH_READBACK")
-        data["patch_applied"]=counts;data["patch_files"]=len(entries)
+        data["patch_applied"]=counts;data["patch_files"]=len(entries);data["opening_dialogues"]=dict(zip(("ready","total"),res.dialogues.opening_status(work)))
         # Experimental runtime is separately bounded; the ordinary game can be
         # launched with --estatico (or hold Ctrl) without any DLL/mod files.
         static="--estatico" in args or bool(ctypes.windll.user32.GetAsyncKeyState(0x11)&0x8000)
         if not static:
-            bridge=RuntimeBridge(side/("sesion-"+uuid.uuid4().hex),work,stop)
+            bridge=RuntimeBridge(side/("sesion-"+uuid.uuid4().hex),work,stop,res.dialogues)
             data["runtime"]=owned.runtime(bundle())
             if data["runtime"]=="candidate-installed":
+                bridge.publish() # Seed full slots before the game first reads them.
                 runtime_thread=Thread(target=bridge.run,daemon=True);runtime_thread.start()
         else:data["runtime"]="static-requested"
         env=os.environ.copy()
@@ -95,8 +97,9 @@ def launch(exe,self,side,args):
             q=work.count()
             if bridge and bridge.ready():
                 data["runtime"]="boot-observed";data["native_replacements"]=bridge.applied;data["runtime_captures"]=bridge.captured;data["runtime_errors"]=bridge.errors
+                data.update(bridge.metrics())
                 if bridge.applied>0:data["presentation_verified"]=True
-            hud.tick(proc.pid,f"OPUS {q['opus']}\nÍndice {q['indexed']} · En cola {q['pending']}\nMemoria {q['cached']} · Nuevas {q['new']}\nRecursos: {sum(counts.values())} · Paquetes: {len(entries)}\nEn motor: {data['native_replacements']} · Runtime: {data['runtime']}\nSin resolver: {q['pending']} · Rechazos: {q['rejected']}")
+            hud.tick(proc.pid,f"OPUS {q['opus']}\nÍndice {q['indexed']} · En cola {q['pending']}\nMemoria {q['cached']} · Nuevas {q['new']}\nRecursos: {sum(counts.values())} · Paquetes: {len(entries)}\nEn motor: {data['native_replacements']} · Runtime: {data['runtime']}\nADV: {data.get('dialogue_applied',0)} reemplazos / {data.get('dialogue_captures',0)} capturas · Hooks {data.get('dialogue_hooks',0)}/4\nLoad {data.get('load_calls',0)} · Talk {data.get('talk_calls',0)} · Parse {data.get('parse_calls',0)} · Row {data.get('row_calls',0)}\nSin resolver: {q['pending']} · Rechazos: {q['rejected']}")
             root.update()
             if time.monotonic()-last>=1:
                 data["queue"]=q;data["f10_visible"]=hud.shown;data["f10_panel"]=hud.expanded;status(side,data);last=time.monotonic()
@@ -116,6 +119,13 @@ def launch(exe,self,side,args):
             game_closed();owned.cleanup();data["restore"]="verified-own-files-removed"
         except Exception as e:data["restore"]="pending:"+str(e)[:150]
         try:
+            if bridge:
+                data.update(bridge.metrics())
+                data["native_replacements"]=bridge.applied
+                data["runtime_captures"]=bridge.captured
+                # Preserve a bounded copy for local diagnostics only.
+                log=exe.parent/"UE4SS.log"
+                if regular(log) and log.stat().st_size<=4*1024*1024:atomic(bridge.path/"UE4SS.log",log.read_bytes())
             data["queue"]=work.count()
             atomic(side/"fallos-y-pendientes.json",json.dumps(work.details(),ensure_ascii=False,indent=2).encode())
             status(side,data)
