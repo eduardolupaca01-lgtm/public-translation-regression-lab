@@ -6,6 +6,7 @@ import(
  "fmt"
  "runtime"
  "sync/atomic"
+ "sync"
  "syscall"
  "time"
  "unsafe"
@@ -26,14 +27,22 @@ type chimePanelStats struct {
  DisplayMode string `json:"display_mode"`
  Position string `json:"position"`
  ClickThrough bool `json:"click_through"`
+ Requested bool `json:"requested"`
+ ShowFailures int64 `json:"show_failures"`
+ ModeChecks map[string]int64 `json:"mode_checks"`
 }
 type chimeHUD struct{
  q *chimeQueue
  pid atomic.Uint32
  applied atomic.Int64
  live atomic.Int64
+ resourceEntries atomic.Int64
+ imageCandidates atomic.Int64
  visible atomic.Bool
  paints,toggles,foreground,shows,focusChanges atomic.Int64
+ showFailures atomic.Int64
+ modesMu sync.Mutex
+ modes map[string]int64
  hwnd atomic.Uintptr
  focusStable atomic.Bool
  clickThrough atomic.Bool
@@ -50,14 +59,15 @@ type chimeHUD struct{
 }
 func (h *chimeHUD) stats()chimePanelStats{
  mode,_:=h.displayMode.Load().(string)
- return chimePanelStats{Created:h.available.Load(),Visible:h.visible.Load(),Paints:h.paints.Load(),Toggles:h.toggles.Load(),ForegroundChecks:h.foreground.Load(),Shows:h.shows.Load(),FocusChanges:h.focusChanges.Load(),DisplayMode:mode,Position:"top-right",ClickThrough:h.clickThrough.Load()}
+ h.modesMu.Lock();modes:=make(map[string]int64,len(h.modes));for k,v:=range h.modes{modes[k]=v};h.modesMu.Unlock()
+ return chimePanelStats{Created:h.available.Load(),Visible:h.visible.Load(),Paints:h.paints.Load(),Toggles:h.toggles.Load(),ForegroundChecks:h.foreground.Load(),Shows:h.shows.Load(),FocusChanges:h.focusChanges.Load(),DisplayMode:mode,Position:"top-right",ClickThrough:h.clickThrough.Load(),Requested:h.show.Load(),ShowFailures:h.showFailures.Load(),ModeChecks:modes}
 }
 var chimeHUDActive *chimeHUD // Only the locked panel thread touches this pointer.
 func chimeWide(s string)*uint16{p,_:=syscall.UTF16PtrFromString(s);return p}
 func (h *chimeHUD) label()string{
  c:=h.q.count();state:="preparando";if h.ready.Load(){state="ready"};if c.Pending==0{state="cola procesada"}
- if h.preparing.Load(){return fmt.Sprintf("IA Traductora | CHIME V0.7\nOPUS %s · preparación completa\nÍndice %d · En cola %d\nMemoria %d · Nuevas %d\nDiccionario %d · Rechazos %d\nCerrar ventana: guardar y jugar ahora",state,c.Indexed,c.Pending,c.Cached,c.New,c.Dictionary,c.Rejected)}
- return fmt.Sprintf("IA Traductora | CHIME V0.7 | F10\nOPUS %s · catálogo local\nÍndice %d · En cola %d\nMemoria %d · Nuevas %d\nDiccionario %d · Rechazos %d\nEn recursos %d · RAM catálogo %d\nF10 / F9 / Ctrl+Mayús+T\nPresentación en pantalla: por verificar",state,c.Indexed,c.Pending,c.Cached,c.New,c.Dictionary,c.Rejected,h.applied.Load(),h.live.Load())
+ if h.preparing.Load(){return fmt.Sprintf("IA Traductora | CHIME V0.8\nOPUS %s · preparación completa\nÍndice %d · En cola %d\nMemoria %d · Nuevas %d\nDiccionario %d · Rechazos %d\nCerrar ventana: guardar y jugar ahora",state,c.Indexed,c.Pending,c.Cached,c.New,c.Dictionary,c.Rejected)}
+ return fmt.Sprintf("IA Traductora | CHIME V0.8 | F10\nOPUS %s · catálogo local\nÍndice %d · En cola %d\nMemoria %d · Nuevas %d\nDiccionario %d · Rechazos %d\nEn recursos %d · RAM catálogo %d\nArchivos %d · Imágenes por revisar %d\nF10 / F9 / Ctrl+Mayús+T",state,c.Indexed,c.Pending,c.Cached,c.New,c.Dictionary,c.Rejected,h.applied.Load(),h.live.Load(),h.resourceEntries.Load(),h.imageCandidates.Load())
 }
 func chimeWndProc(w,m,wp,lp uintptr)uintptr{
  h:=chimeHUDActive
@@ -91,14 +101,14 @@ func chimeWndProc(w,m,wp,lp uintptr)uintptr{
 }
 func chimeKey(key uintptr)bool{n,_,_:=probeUser32.NewProc("GetAsyncKeyState").Call(key);return n&0x8000!=0}
 func chimeNewHUD(q *chimeQueue,ready *atomic.Bool,prep bool)*chimeHUD{
- h:=&chimeHUD{q:q,ready:ready,done:make(chan struct{}),skip:make(chan struct{},1),stopped:make(chan struct{})}
+ h:=&chimeHUD{modes:map[string]int64{},q:q,ready:ready,done:make(chan struct{}),skip:make(chan struct{},1),stopped:make(chan struct{})}
  h.preparing.Store(prep);h.show.Store(true);h.displayMode.Store("waiting");go h.run();return h
 }
 func (h *chimeHUD) run(){
  runtime.LockOSThread();defer runtime.UnlockOSThread();defer close(h.stopped)
  chimeHUDActive=h;defer func(){chimeHUDActive=nil}()
  instance,_,_:=probeKernel32.NewProc("GetModuleHandleW").Call(0)
- name:=chimeWide("IAChimePurplePanelV07");title:=chimeWide("IA Traductora · CHIME")
+ name:=chimeWide("IAChimePurplePanelV08");title:=chimeWide("IA Traductora · CHIME")
  c:=chimeClass{Size:uint32(unsafe.Sizeof(chimeClass{})),WndProc:syscall.NewCallback(chimeWndProc),Instance:instance,ClassName:name}
  registered,_,_:=probeUser32.NewProc("RegisterClassExW").Call(uintptr(unsafe.Pointer(&c)))
  if registered==0{return}
@@ -132,10 +142,11 @@ func (h *chimeHUD) run(){
    h.foreground.Add(1)
    if fg!=lastFG{h.focusChanges.Add(1);lastFG=fg}
    down:=chimeKey(0x79)||chimeKey(0x78)||(chimeKey(0x11)&&chimeKey(0x10)&&chimeKey(0x54))
-   if down&&!wasDown&&fg!=0{h.show.Store(!h.show.Load());h.toggles.Add(1)}
-   wasDown=down
    r,mode:=chimeGamePlacement(fg)
+   if down&&!wasDown&&fg!=0{h.show.Store(chimeHUDKey(h.show.Load(),h.visible.Load(),mode));h.toggles.Add(1)}
+   wasDown=down
    h.displayMode.Store(mode)
+   h.modesMu.Lock();h.modes[mode]++;h.modesMu.Unlock()
    action,stable:=policy.step(time.Since(clock).Milliseconds(),fg,r,mode,h.show.Load())
    h.focusStable.Store(stable)
    switch action{
@@ -145,7 +156,7 @@ func (h *chimeHUD) run(){
     // Only on a transition after 1.8 s of stable, decorated window geometry.
     // Never call SetForegroundWindow, SetFocus, BringWindowToTop or move the game.
     ok,_,_:=probeUser32.NewProc("SetWindowPos").Call(w,^uintptr(0),uintptr(int64(r.Left)),uintptr(int64(r.Top)),uintptr(r.Right-r.Left),uintptr(r.Bottom-r.Top),0x10|0x40|0x200)
-    if ok!=0{h.shows.Add(1)}else{h.displayMode.Store("show-failed")}
+    if ok!=0{h.shows.Add(1)}else{h.showFailures.Add(1);h.displayMode.Store("show-failed");policy.shown=false;policy.since=time.Since(clock).Milliseconds()}
    }
    actual,_,_:=probeUser32.NewProc("IsWindowVisible").Call(w);h.visible.Store(actual!=0)
   }

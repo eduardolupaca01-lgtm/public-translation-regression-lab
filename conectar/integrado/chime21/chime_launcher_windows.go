@@ -63,7 +63,7 @@ func chimeWriteStatus(root string,s chimeSession3)error{
 }
 func chimeLaunch(root,exe,mode string,v chimeVariantSet)error{
  prev,e:=chimeOwnedPack(root,v);if e!=nil{return e}
- s:=chimeSession3{Schema:"ia-chime-presentation-v7",Motor:21,Revision:chimeRevision3,State:"preparing",Mode:mode,Entries:v.Entries,CatalogSHA:v.SourceSHA,PreviousPack:prev,Started:time.Now().Unix(),InstallReceipt:true}
+ s:=chimeSession3{Schema:"ia-chime-presentation-v8",Motor:21,Revision:chimeRevision3,State:"preparing",Mode:mode,Entries:v.Entries,CatalogSHA:v.SourceSHA,PreviousPack:prev,Started:time.Now().Unix(),InstallReceipt:true}
  if mode=="fixed"{s.Prepared=v.Changed;s.PackSHA=chimeSHA(v.Fixed)}
  if mode=="stable"{s.Prepared=v.StableChanged;s.PackSHA=chimeSHA(v.Stable)}
  if mode=="identity"{s.PackSHA=chimeSHA(v.Original)}
@@ -113,10 +113,11 @@ func chimeFullLaunch(root,exe string,v chimeVariantSet,prepare,dynamic,panel boo
  source,e:=chimeSourceMO(filepath.Join(root,chimeProbeBase));if e!=nil{return e}
  if chimeSHA(source)!=v.SourceSHA{return chimeErr("SOURCE_CHANGED")}
  q,e:=chimeQueueFromMO(source);if e!=nil{return e}
- priority,priorityErr:=chimePrioritizeArchive(q,filepath.Join(root,chimeProbeBase))
+ priority,audit,priorityErr:=chimePrioritizeArchive(q,filepath.Join(root,chimeProbeBase))
+ if data,err:=json.MarshalIndent(audit,"","  ");err==nil{_ = chimeAtomic(filepath.Join(side,"cobertura-recursos.json"),data)}
  if e=q.openMemory(side);e!=nil{return e};defer q.journal.Close()
  prev,e:=chimeOwnedPack(root,v);if e!=nil{return e}
- s:=chimeSession3{Schema:"ia-chime-presentation-v7",Motor:21,Revision:chimeRevision3,State:"preparing",Mode:"full",Entries:v.Entries,CatalogSHA:v.SourceSHA,PreviousPack:prev,Started:time.Now().Unix(),OPUSState:"starting",Priority:priority,InstallReceipt:true}
+ s:=chimeSession3{Schema:"ia-chime-presentation-v8",Motor:21,Revision:chimeRevision3,State:"preparing",Mode:"full",Entries:v.Entries,CatalogSHA:v.SourceSHA,PreviousPack:prev,Started:time.Now().Unix(),OPUSState:"starting",Priority:priority,InstallReceipt:true}
  if priorityErr!=nil{s.PriorityError=priorityErr.Error()}
  var opusReady atomic.Bool
  ctx,cancel:=context.WithCancel(context.Background());defer cancel()
@@ -159,7 +160,7 @@ func chimeFullLaunch(root,exe string,v chimeVariantSet,prepare,dynamic,panel boo
  cmd:=exec.Command(exe);cmd.Dir=root
  if e=cmd.Start();e!=nil{s.State="launch-error";s.Error=e.Error();write();if probeGameClosed()==nil{_ = chimeSelectPack(root,"original",v)};return e}
  var hud *chimeHUD
- if panel{hud=chimeNewHUD(q,&opusReady,false);hud.pid.Store(uint32(cmd.Process.Pid));hud.applied.Store(int64(s.Prepared));defer hud.close()}else{s.Panel.DisplayMode="disabled";s.Panel.Position="top-right"}
+ if panel{hud=chimeNewHUD(q,&opusReady,false);hud.pid.Store(uint32(cmd.Process.Pid));hud.applied.Store(int64(s.Prepared));hud.resourceEntries.Store(int64(priority.Resources.Entries));hud.imageCandidates.Store(int64(priority.Resources.EnglishTextures));defer hud.close()}else{s.Panel.DisplayMode="disabled";s.Panel.Position="top-right"}
  capturePanel:=func(){if hud!=nil{s.F10=hud.available.Load();s.Panel=hud.stats()}}
  focusStreak:=0
  var live *chimeLive;defer func(){if live!=nil{live.close()}}()
@@ -189,5 +190,6 @@ func chimeFullLaunch(root,exe string,v chimeVariantSet,prepare,dynamic,panel boo
  capturePanel()
  if e!=nil{s.Error=e.Error()};write()
  if data,err:=json.MarshalIndent(q.failureDetails(),"","  ");err==nil{_ = chimeAtomic(filepath.Join(side,"fallos-catalogo.json"),data)}
+ if data,err:=json.MarshalIndent(q.pendingDetails(),"","  ");err==nil{_ = chimeAtomic(filepath.Join(side,"pendientes-catalogo.json"),data)}
  return e
 }

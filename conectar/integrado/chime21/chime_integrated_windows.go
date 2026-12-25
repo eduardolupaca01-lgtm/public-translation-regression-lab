@@ -49,7 +49,7 @@ func chimeServerInstall(game string)(string,error){
  if st,x:=os.Lstat(p);x==nil{
   if !st.Mode().IsRegular(){return "",chimeErr("FOREIGN_LAUNCHER")}
   prior=chimeFileHash(p)
-  if prior!=chimeSHA(chimeLauncherBytes)&&(len(chimeOldLauncherSHA)!=64||prior!=chimeOldLauncherSHA)&&prior!=chimePreviousLauncherSHA&&prior!=chimeV06LauncherSHA{return "",chimeErr("FOREIGN_LAUNCHER")}
+  if prior!=chimeSHA(chimeLauncherBytes)&&(len(chimeOldLauncherSHA)!=64||prior!=chimeOldLauncherSHA)&&prior!=chimePreviousLauncherSHA&&prior!=chimeV06LauncherSHA&&prior!=chimeV07LauncherSHA{return "",chimeErr("FOREIGN_LAUNCHER")}
  }else if !os.IsNotExist(x){return "",x}
  if receipt,x:=chimeReadReceipt(root);x==nil{
   if !chimeReceiptAllowed(receipt,v,prior,chimeSHA(chimeLauncherBytes)){return "",chimeErr("RECEIPT_FOREIGN")}
@@ -77,12 +77,12 @@ func chimeServerInstall(game string)(string,error){
 }
 func chimeServerReport(game string)string{
  root:=filepath.Dir(game);p:=filepath.Join(root,chimeEntryName)
- s:="\r\n[IA_CHIME] Motor 21 | "+chimeRevision3+" | OPUS local, memoria por catálogo y F10; prioridad por escenas y catálogo dinámico. F10 arriba a la derecha en modo ventana; se oculta en pantalla completa."
+ s:="\r\n[IA_CHIME] Motor 21 | "+chimeRevision3+" | OPUS local, memoria por catálogo y F10; prioridad por escenas y catálogo dinámico. F10 superior derecho en modo ventana; pantalla completa sin superposición. Inventario de recursos y pendientes en .local/CHIME."
  if chimeFileHash(p)==chimeSHA(chimeLauncherBytes){s+="\r\n[IA_CHIME_ENTRADA_LISTA] "+chimeEntryName;if v,e:=chimeVariants(root);e==nil&&chimeVerifyReceipt(root,v,chimeFileHash(p))==nil{s+="\r\n[IA_CHIME_INSTALL_VERIFIED] "+chimeReceiptName}else{s+="\r\n[IA_CHIME_INSTALL_RECEIPT_MISSING_OR_INVALID]"}}
  path:=filepath.Join(root,"IA Traductora",".local","CHIME","diagnostico.json")
  if st,e:=os.Lstat(path);e==nil&&st.Mode().IsRegular()&&st.Size()<32768{
   var data map[string]any
-  if b,e:=os.ReadFile(path);e==nil&&json.Unmarshal(b,&data)==nil&&data["schema"]=="ia-chime-presentation-v7"&&data["motor"]==float64(21)&&data["revision"]==chimeRevision3{
+  if b,e:=os.ReadFile(path);e==nil&&json.Unmarshal(b,&data)==nil&&data["schema"]=="ia-chime-presentation-v8"&&data["motor"]==float64(21)&&data["revision"]==chimeRevision3{
    s+="\r\n[IA_CHIME_SESION] "+string(b)
   }
  }

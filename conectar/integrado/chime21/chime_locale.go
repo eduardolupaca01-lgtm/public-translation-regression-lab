@@ -166,3 +166,15 @@ func (q *chimeQueue) failureDetails()[]map[string]any{
  for _,t:=range q.tasks{if rec,ok:=q.records[chimeSHA([]byte(t.Text))];ok&&rec.Target==""&&rec.Reason!=""{out=append(out,map[string]any{"resource":"locale/en.mo","entry_index":t.ID,"occurrences":t.Count,"source_sha256":chimeSHA([]byte(t.Text)),"reason":rec.Reason})}}
  return out
 }
+
+// Per-entry queue state, including rejected entries, without exporting dialogue.
+func(q *chimeQueue) pendingDetails()[]map[string]any{
+ q.mu.Lock();defer q.mu.Unlock();out:=[]map[string]any{}
+ for _,t:=range q.tasks{
+  key:=chimeSHA([]byte(t.Text));rec,ok:=q.records[key]
+  state:="PENDING_OPUS"
+  if ok{if rec.Target!=""{continue};if rec.Reason!=""{state=rec.Reason}}
+  out=append(out,map[string]any{"resource":"locale/en.mo","entry_index":t.ID,"occurrences":t.Count,"source_sha256":key,"reason":state})
+ }
+ return out
+}

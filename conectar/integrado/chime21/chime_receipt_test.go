@@ -13,3 +13,17 @@ func TestChimeV06ReceiptMigration(t *testing.T){
  if e=chimePublishReceipt(root,v,newSHA,chimeV06LauncherSHA);e!=nil{t.Fatal(e)}
  if e=chimeVerifyReceipt(root,v,newSHA);e!=nil{t.Fatal(e)}
 }
+
+func TestChimeV07ReceiptMigration(t *testing.T){
+ v:=chimeVariantSet{SourceSHA:chimeSHA([]byte("neutral synthetic catalogue"))}
+ newSHA:=chimeSHA([]byte("new launcher"))
+ old:=chimeMakeReceipt(v,chimeV07LauncherSHA);old.Revision="native-opus-v0.7"
+ if !chimeReceiptAllowed(old,v,chimeV07LauncherSHA,newSHA){t.Fatal("V07 receipt refused")}
+ bad:=old;bad.LauncherSHA=chimeSHA([]byte("foreign launcher"))
+ if chimeReceiptAllowed(bad,v,chimeV07LauncherSHA,newSHA){t.Fatal("foreign receipt accepted")}
+ root:=t.TempDir();p:=filepath.Join(root,chimeReceiptName)
+ b,e:=json.Marshal(old);if e!=nil{t.Fatal(e)}
+ if e=os.WriteFile(p,b,0600);e!=nil{t.Fatal(e)}
+ if e=chimePublishReceipt(root,v,newSHA,chimeV07LauncherSHA);e!=nil{t.Fatal(e)}
+ if e=chimeVerifyReceipt(root,v,newSHA);e!=nil{t.Fatal(e)}
+}

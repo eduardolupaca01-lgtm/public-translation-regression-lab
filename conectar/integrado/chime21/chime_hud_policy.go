@@ -8,16 +8,23 @@ const chimePanelH int32=235
 const chimePanelMargin int32=8
 const chimeHUDWaitMS int64=1800
 func chimePlacement(client,monitor chimeRect,decorated bool)(chimeRect,string){
- if !decorated{return chimeRect{},"fullscreen-or-borderless"}
  if client.Right<=client.Left||client.Bottom<=client.Top||monitor.Right<=monitor.Left||monitor.Bottom<=monitor.Top{return chimeRect{},"geometry-unavailable"}
- // Even a window which reports a title bar can be backing an exclusive
- // presentation surface. Never show a foreign overlay over a full monitor.
+ // Guard by real monitor coverage even if the game reports a caption.
+ // SDL can implement ordinary windows without the entire WS_CAPTION mask.
  if client.Left<=monitor.Left+8&&client.Top<=monitor.Top+8&&client.Right>=monitor.Right-8&&client.Bottom>=monitor.Bottom-8{return chimeRect{},"fullscreen-or-borderless"}
  x0,y0:=max(client.Left,monitor.Left),max(client.Top,monitor.Top)
  x1,y1:=min(client.Right,monitor.Right),min(client.Bottom,monitor.Bottom)
+ // An undecorated window with an inset on at least one axis is windowed.
+ // A full-monitor popup is always suppressed by the coverage check above.
  if x1-x0<chimePanelW+2*chimePanelMargin||y1-y0<chimePanelH+2*chimePanelMargin{return chimeRect{},"client-too-small"}
  x,y:=x1-chimePanelMargin-chimePanelW,y0+chimePanelMargin
  return chimeRect{x,y,x+chimePanelW,y+chimePanelH},"windowed"
+}
+// A key press while the HUD is suppressed or still waiting requests display,
+ // rather than turning off an unseen panel. Only a visible HUD can be hidden.
+func chimeHUDKey(want,visible bool,mode string)bool{
+ if mode=="windowed"&&visible{return false}
+ return true
 }
 type chimeHUDPolicy struct{window uintptr;rect chimeRect;mode string;since int64;shown bool;last chimeRect}
 type chimeHUDAction int
