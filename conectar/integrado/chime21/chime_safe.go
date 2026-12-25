@@ -12,7 +12,7 @@ import (
 )
 
 const chimeEntryName = "Chime IA.exe"
-const chimeRevision3 = "native-contiguous-v0.4"
+const chimeRevision3 = "native-opus-v0.5"
 
 var chimeStableLabels = map[string]string{
  "Options":"Ajustes", "Cancel":"Anular", "Help":"Guia",
@@ -22,7 +22,7 @@ type chimeRange struct { start, end int }
 type chimeVariantSet struct {
  SourceSHA string
  Entries, Changed, StableChanged int
- Original, Stable, Legacy, Fixed []byte
+ Original, Stable, Legacy, Fixed, Full []byte
 }
 func chimeOverlap(a,b chimeRange)bool{return a.start<b.end&&b.start<a.end}
 func chimeStableMO(blob []byte)([]byte,int,error){
@@ -95,19 +95,52 @@ func chimeOwnedPack(root string,v chimeVariantSet)(string,error){
  for _,x:=range []struct{name string;data []byte}{{"fixed",v.Fixed},{"stable",v.Stable},{"identity",v.Original},{"v02",v.Legacy}}{
   if bytes.Equal(b,x.data){return x.name,nil}
  }
+ if owned:=chimeActivePack(root,v);len(owned)>0&&bytes.Equal(b,owned){return "full",nil}
  return "",chimeErr("FOREIGN_PACK")
 }
 func chimeSelectPack(root,mode string,v chimeVariantSet)error{
  if e:=chimeProbeDirectory(root);e!=nil{return e}
  current,e:=chimeOwnedPack(root,v);if e!=nil{return e}
  var desired []byte
- switch mode{case "fixed":desired=v.Fixed;case "stable":desired=v.Stable;case "identity":desired=v.Original;case "original":default:return chimeErr("BAD_MODE")}
- if current==mode||(current=="none"&&mode=="original"){return nil}
+ switch mode{case "full":desired=v.Full;if len(desired)==0{return chimeErr("FULL_EMPTY")};case "fixed":desired=v.Fixed;case "stable":desired=v.Stable;case "identity":desired=v.Original;case "original":default:return chimeErr("BAD_MODE")}
+ if (current==mode&&mode!="full")||(current=="none"&&mode=="original"){return nil}
  if current!="none"{
   known:=map[string][]byte{"fixed":v.Fixed,"stable":v.Stable,"identity":v.Original,"v02":v.Legacy}
+  if current=="full"{known[current]=chimeActivePack(root,v)}
   if e=chimeProbeRemove(root,known[current]);e!=nil{return e}
  }
  if mode=="original"{return nil}
+ if mode=="full"{
+  dir,e:=chimeLocalDir(root,true);if e!=nil{return e}
+  if e=chimeAtomic(filepath.Join(dir,"activo-"+v.SourceSHA+".cfsi"),desired);e!=nil{return e}
+ }
  if e=chimeProbeInstall(root,desired);e!=nil{return fmt.Errorf("IA_CHIME_STABLE_PUBLISH: %w",e)}
  return nil
+}
+
+
+// The local snapshot is kept solely as exact ownership evidence for a crashed
+// session. It is never used to translate a different catalogue.
+func chimeLocalDir(root string,create bool)(string,error){
+ for _,part:=range []string{"IA Traductora",".local","CHIME"}{
+  root=filepath.Join(root,part)
+  if create{if e:=os.Mkdir(root,0700);e!=nil&&!os.IsExist(e){return "",e}}
+  s,e:=os.Lstat(root);if e!=nil||!s.IsDir()||s.Mode()&os.ModeSymlink!=0{return "",chimeErr("LOCAL_PATH")}
+ }
+ return root,nil
+}
+func chimeActivePack(root string,v chimeVariantSet)[]byte{
+ dir,e:=chimeLocalDir(root,false);if e!=nil{return nil}
+ p:=filepath.Join(dir,"activo-"+v.SourceSHA+".cfsi")
+ st,e:=os.Lstat(p);if e!=nil||!st.Mode().IsRegular()||st.Size()>chimeMaxCatalog+64{return nil}
+ b,e:=os.ReadFile(p);if e!=nil{return nil}
+ idx,e:=chimeReadIndex(bytes.NewReader(b),int64(len(b)))
+ if e!=nil||len(idx.entries)!=1||idx.entries[0].name!="locale/en.mo"{return nil}
+ x:=idx.entries[0];mo:=b[x.off:x.off+x.size]
+ if chimeNativeSequentialMO(mo)!=nil{return nil}
+ // Original archive has padding; extract the MO using its actual descriptor.
+ ix,e:=chimeReadIndex(bytes.NewReader(v.Original),int64(len(v.Original)));if e!=nil||len(ix.entries)!=1{return nil}
+ y:=ix.entries[0];a,e:=chimeReadMO(v.Original[y.off:y.off+y.size]);if e!=nil{return nil}
+ target,e:=chimeReadMO(mo);if e!=nil||target.KeyDigest!=a.KeyDigest||target.Keys!=a.Keys{return nil}
+ return b
 }

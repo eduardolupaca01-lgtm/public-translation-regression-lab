@@ -27,7 +27,8 @@ func chimeNativeSequentialMO(blob []byte)error{
  }
  return nil
 }
-func chimeOrderedMO(blob []byte)([]byte,int,error){
+func chimeOrderedMO(blob []byte)([]byte,int,error){return chimeOrderedTargets(blob,chimeProbeLabels,true)}
+func chimeOrderedTargets(blob []byte,targets map[string]string,requireChanged bool)([]byte,int,error){
  before,e:=chimeReadMO(blob);if e!=nil{return nil,0,e}
  order:=chimeMOOrder(blob)
  n,ko,vo,hn,ho:=int(order.Uint32(blob[8:12])),int(order.Uint32(blob[12:16])),int(order.Uint32(blob[16:20])),int(order.Uint32(blob[20:24])),int(order.Uint32(blob[24:28]))
@@ -43,7 +44,7 @@ func chimeOrderedMO(blob []byte)([]byte,int,error){
    p:=pair[0]+8*i;l,off:=int(order.Uint32(blob[p:p+4])),int(order.Uint32(blob[p+4:p+8]))
    value:=blob[off:off+l]
    if pair[0]==vo&&i>0{
-    if target,ok:=chimeProbeLabels[string(value)];ok&&target!=string(value){value=[]byte(target);changed++}
+    if target,ok:=targets[string(value)];ok&&target!=string(value){value=[]byte(target);changed++}
    }
    if int64(len(out))+int64(len(value))+1>chimeMaxCatalog{return nil,0,chimeErr("ORDERED_MO_LIMIT")}
    p=pair[1]+8*i
@@ -51,14 +52,14 @@ func chimeOrderedMO(blob []byte)([]byte,int,error){
    out=append(out,value...);out=append(out,0)
   }
  }
- if changed==0{return nil,0,chimeErr("ORDERED_NO_LABELS")}
+ if changed==0&&requireChanged{return nil,0,chimeErr("ORDERED_NO_LABELS")}
  after,e:=chimeReadMO(out);if e!=nil||after.KeyDigest!=before.KeyDigest||after.Keys!=before.Keys{return nil,0,chimeErr("ORDERED_REVERIFY")}
  if e=chimeNativeSequentialMO(out);e!=nil{return nil,0,e}
  // Verify every value, including unmodified values and the header.
  read:=func(b []byte,t,i int)[]byte{p:=t+8*i;l,off:=int(order.Uint32(b[p:p+4])),int(order.Uint32(b[p+4:p+8]));return b[off:off+l]}
  for i:=0;i<n;i++{
   expect:=read(blob,vo,i)
-  if i!=0{if target,ok:=chimeProbeLabels[string(expect)];ok{expect=[]byte(target)}}
+  if i!=0{if target,ok:=targets[string(expect)];ok{expect=[]byte(target)}}
   if !bytes.Equal(expect,read(out,vt,i)){return nil,0,chimeErr("ORDERED_VALUE_VERIFY")}
  }
  return out,changed,nil

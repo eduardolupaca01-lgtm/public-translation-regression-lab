@@ -3,12 +3,14 @@
 package main
 
 import (
+ "context"
  "encoding/json"
  "fmt"
  "os"
  "os/exec"
  "path/filepath"
  "runtime"
+ "sync/atomic"
  "time"
 )
 
@@ -28,6 +30,12 @@ type chimeSession3 struct {
  F10 bool `json:"f10_active"`
  Error string `json:"error,omitempty"`
  Started int64 `json:"started_unix"`
+ Counts chimeCounts `json:"counts"`
+ Failures map[string]int `json:"failure_reasons,omitempty"`
+ OPUSState string `json:"opus_state,omitempty"`
+ ReloadRequired bool `json:"reload_required"`
+ NativeReplacements int `json:"native_replacements"`
+ PID int `json:"pid,omitempty"`
 }
 func chimeStatusDir(root string)(string,error){
  for _,part:=range []string{"IA Traductora",".local","CHIME"}{
@@ -50,7 +58,7 @@ func chimeWriteStatus(root string,s chimeSession3)error{
 }
 func chimeLaunch(root,exe,mode string,v chimeVariantSet)error{
  prev,e:=chimeOwnedPack(root,v);if e!=nil{return e}
- s:=chimeSession3{Schema:"ia-chime-presentation-v4",Motor:21,Revision:chimeRevision3,State:"preparing",Mode:mode,Entries:v.Entries,CatalogSHA:v.SourceSHA,PreviousPack:prev,Started:time.Now().Unix()}
+ s:=chimeSession3{Schema:"ia-chime-presentation-v5",Motor:21,Revision:chimeRevision3,State:"preparing",Mode:mode,Entries:v.Entries,CatalogSHA:v.SourceSHA,PreviousPack:prev,Started:time.Now().Unix()}
  if mode=="fixed"{s.Prepared=v.Changed;s.PackSHA=chimeSHA(v.Fixed)}
  if mode=="stable"{s.Prepared=v.StableChanged;s.PackSHA=chimeSHA(v.Stable)}
  if mode=="identity"{s.PackSHA=chimeSHA(v.Original)}
@@ -76,19 +84,85 @@ func main(){
  if len(os.Args)==2&&os.Args[1]=="--version"{return}
  self,e:=os.Executable();if e!=nil{probeError(e);return}
  root:=filepath.Dir(self);exe:=filepath.Join(root,"ReZERO-TPT.exe")
+ release,e:=chimeLock(root);if e!=nil{probeError(e);return};defer release()
  if e=probeGameClosed();e!=nil{probeError(e);return}
  if e=chimeProbeCheckExe(exe);e!=nil{probeError(e);return}
  v,e:=chimeVariants(root);if e!=nil{probeError(e);return}
- mode:="fixed"
+ mode:="full"
+ prepare:=chimeKey(0x10)
  if len(os.Args)==2{
-  switch os.Args[1]{case "--estable":mode="stable";case "--identidad":mode="identity";case "--original":mode="original";case "--restaurar":
+  switch os.Args[1]{case "--preparar":prepare=true;case "--fijo":mode="fixed";case "--estable":mode="stable";case "--identidad":mode="identity";case "--original":mode="original";case "--restaurar":
    if e=chimeSelectPack(root,"original",v);e!=nil{probeError(e);return}
    probeMessage("Paquete propio retirado; se conserva el juego original.",0x40);return
   default:probeError(chimeErr("BAD_ARGUMENT"));return}
  }else if len(os.Args)!=1{probeError(chimeErr("BAD_ARGUMENT"));return
- }else{
-  choice:=probeMessage(fmt.Sprintf("Motor 21 · Chime CFSI\n\n%d entradas leídas. %d etiquetas con catálogo reconstruido en orden nativo.\n\nSí: abrir el juego con el catálogo corregido.\nNo: prueba de control con el catálogo inglés intacto.\nCancelar: no abrir.\n\nOPUS y F10 en partida todavía no verificados.",v.Entries,v.Changed),0x23)
-  if choice==7{mode="identity"}else if choice!=6{return}
  }
+ if mode=="full"{if e=chimeFullLaunch(root,exe,v,prepare);e!=nil{probeError(e)};return}
  if e=chimeLaunch(root,exe,mode,v);e!=nil{probeError(e)}
+}
+
+func chimeFullLaunch(root,exe string,v chimeVariantSet,prepare bool)error{
+ side,e:=chimeStatusDir(root);if e!=nil{return e}
+ source,e:=chimeSourceMO(filepath.Join(root,chimeProbeBase));if e!=nil{return e}
+ if chimeSHA(source)!=v.SourceSHA{return chimeErr("SOURCE_CHANGED")}
+ q,e:=chimeQueueFromMO(source);if e!=nil{return e}
+ if e=q.openMemory(side);e!=nil{return e};defer q.journal.Close()
+ prev,e:=chimeOwnedPack(root,v);if e!=nil{return e}
+ s:=chimeSession3{Schema:"ia-chime-presentation-v5",Motor:21,Revision:chimeRevision3,State:"preparing",Mode:"full",Entries:v.Entries,CatalogSHA:v.SourceSHA,PreviousPack:prev,Started:time.Now().Unix(),OPUSState:"starting"}
+ var opusReady atomic.Bool
+ ctx,cancel:=context.WithCancel(context.Background());defer cancel()
+ done:=make(chan error,1)
+ worker,e:=chimeVerifyEngine(side)
+ if e!=nil{s.OPUSState="invalid";s.Error=e.Error();_ = chimeWriteStatus(root,s);return e}
+ if q.count().Pending==0{done<-nil}else{
+  go func(){done<-chimeRunOPUS(ctx,worker,filepath.Join(side,"opus-cache-"+v.SourceSHA),q,func(){opusReady.Store(true)})}()
+ }
+ opusFinished:=false
+ accept:=func(e error){opusFinished=true;if e!=nil&&ctx.Err()==nil{s.OPUSState="worker-error";s.Error=e.Error()}else if ctx.Err()!=nil{s.OPUSState="paused"}else{s.OPUSState="complete"}}
+ write:=func(){s.Counts=q.count();s.Counts.Applied=s.Prepared;s.OPUS=opusReady.Load();if s.OPUS&&s.OPUSState=="starting"{s.OPUSState="ready"};s.ReloadRequired=s.Counts.Ready>s.Prepared;s.Failures=q.failures();_ = chimeWriteStatus(root,s)}
+ // Persist last completed batches even if the game closes before the rest.
+ defer func(){cancel();if !opusFinished{accept(<-done)}}()
+ var prepHUD *chimeHUD
+ if prepare{prepHUD=chimeNewHUD(q,&opusReady,true);time.Sleep(200*time.Millisecond);if !prepHUD.available.Load(){prepHUD.close();prepHUD=nil;prepare=false}}
+ limit:=15*time.Second;if q.count().Cached>0{limit=500*time.Millisecond};timer:=time.NewTimer(limit);defer timer.Stop()
+ tick:=time.NewTicker(time.Second);defer tick.Stop()
+ write()
+ if prepare{
+ waiting:for{
+   select{case err:=<-done:accept(err);break waiting;case <-prepHUD.skip:break waiting;case <-tick.C:write()}
+  }
+  prepHUD.close()
+ }else{
+  waiting:for{
+   select{case err:=<-done:accept(err);break waiting;case <-timer.C:break waiting;case <-tick.C:write()}
+  }
+ }
+ _,targets:=q.snapshot()
+ v.Full,s.Prepared,e=chimeBuildFull(source,targets);if e!=nil{s.State="pack-error";s.Error=e.Error();write();return e}
+ s.PackSHA=chimeSHA(v.Full)
+ if e=probeGameClosed();e!=nil{return e}
+ if e=chimeSelectPack(root,"full",v);e!=nil{s.State="pack-error";s.Error=e.Error();write();return e}
+ s.State="prepared-render-pending";write()
+ cmd:=exec.Command(exe);cmd.Dir=root
+ if e=cmd.Start();e!=nil{s.State="launch-error";s.Error=e.Error();write();if probeGameClosed()==nil{_ = chimeSelectPack(root,"original",v)};return e}
+ hud:=chimeNewHUD(q,&opusReady,false);hud.pid.Store(uint32(cmd.Process.Pid));hud.applied.Store(int64(s.Prepared));defer hud.close()
+ s.PID=cmd.Process.Pid;s.State="running-render-pending";write()
+ gameDone:=make(chan error,1);go func(){gameDone<-cmd.Wait()}()
+ gameLoop:for{
+  select{
+  case e=<-gameDone:break gameLoop
+  case err:=<-done:accept(err);write()
+  case <-tick.C:s.F10=hud.available.Load();write()
+  }
+ }
+ cancel()
+ if !opusFinished{accept(<-done)}
+ if probeGameClosed()==nil{
+  if clean:=chimeSelectPack(root,"original",v);clean!=nil{s.State="cleanup-pending";s.Error=clean.Error();write();return clean}
+  s.State="exited-restored"
+ }else{s.State="handoff-pending"}
+ s.F10=hud.available.Load()
+ if e!=nil{s.Error=e.Error()};write()
+ if data,err:=json.MarshalIndent(q.failureDetails(),"","  ");err==nil{_ = chimeAtomic(filepath.Join(side,"fallos-catalogo.json"),data)}
+ return e
 }

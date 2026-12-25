@@ -79,3 +79,12 @@ func probeError(e error){
  probeMessage(text,0x10)
 }
 
+
+func chimeLock(root string)(func(),error){
+ name:=chimeSHA([]byte(strings.ToLower(root)))
+ p,_:=syscall.UTF16PtrFromString("Local\\IAChimeSession-"+name)
+ h,_,e:=probeKernel32.NewProc("CreateMutexW").Call(0,1,uintptr(unsafe.Pointer(p)))
+ if h==0{return nil,e}
+ if e==syscall.Errno(183){probeKernel32.NewProc("CloseHandle").Call(h);return nil,chimeErr("SESSION_ACTIVE")}
+ return func(){probeKernel32.NewProc("ReleaseMutex").Call(h);probeKernel32.NewProc("CloseHandle").Call(h)},nil
+}

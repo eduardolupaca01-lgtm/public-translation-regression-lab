@@ -86,6 +86,28 @@ def verify_catalog(base,head):
     from unity_ra_experimental import read_experimental_catalog
     if len(read_experimental_catalog(dst.parent))!=11:raise ValueError("CHIME21_CATALOG_REVALIDATION")
     return old["IATraductora.exe"],len(old)
+def prepare_chime_payload(base, out, ui):
+    # Pin exactly the existing worker and both local models. Neither is rebuilt.
+    with zipfile.ZipFile(base) as z:
+        manifest=json.loads(z.read("manifest.json"))["files"]
+        pins={n:h for n,h in manifest.items() if n=="siglus/IATraductoraSiglus.exe" or n.startswith(("models/opus_en_es/","models/opus_ja_es/"))}
+        if len(pins)<11 or "siglus/IATraductoraSiglus.exe" not in pins:raise ValueError("CHIME21_OPUS_PAYLOAD")
+        check=out/"chime-opus-check";check.mkdir(exist_ok=True)
+        for n,h in pins.items():
+            dst=check/("IATraductoraSiglus.exe" if n.startswith("siglus/") else n)
+            dst.parent.mkdir(parents=True,exist_ok=True)
+            with z.open(n) as src,dst.open("wb") as f:shutil.copyfileobj(src,f)
+            if digest(dst)!=h:raise ValueError("CHIME21_OPUS_PIN")
+    old=Path(os.environ["CHIME_OLD_SERVER"])
+    old_head=get_head(old,out/"old-chime-head.exe")
+    old_pin=hashlib.sha256(embedded_workers(old_head)["main.chimeLauncherBytes"]).hexdigest()
+    old_head.unlink()
+    payload="package main\nvar chimePayloadJSON = "+json.dumps(json.dumps(pins,separators=(",",":")))+"\nvar chimeOldLauncherSHA = "+json.dumps(old_pin)+"\n"
+    generated=HERE/"chime_payload_generated.go"
+    generated.write_text(payload,encoding="utf8")
+    (ui/generated.name).write_text(payload,encoding="utf8")
+    print("CHIME21_OPUS_PIN_COUNT",len(pins), "V04_UPGRADE_SHA",old_pin,flush=True)
+    return check/"IATraductoraSiglus.exe"
 def build():
     base=Path(os.environ["CN_SERVER"])
     sha=os.environ["CN_SERVER_SHA"]
@@ -97,15 +119,18 @@ def build():
     if len(workers["main.lecturaIA"])!=74720840:raise ValueError("CHIME21_LATEST_WORKER_LENGTH")
     overlay()
     apply(ui)
+    opus=prepare_chime_payload(base,out,ui)
     for name,file in (("main.inicioIA","inicio.bin"),("main.lecturaIA","lectura.bin")):
         (ui/file).write_bytes(workers[name])
     launcher=ui/"chime21.bin"
     run("go","build","-trimpath","-ldflags","-H=windowsgui -s -w","-o",launcher,
-        *[HERE/name for name in ["chime_inspect.go","chime_probe.go","chime_safe.go","chime_ordered.go","chime_windows_common.go","chime_launcher_windows.go"]])
+        *[HERE/name for name in ["chime_inspect.go","chime_probe.go","chime_safe.go","chime_ordered.go","chime_locale.go","chime_payload.go","chime_payload_generated.go","chime_windows_common.go","chime_opus_windows.go","chime_panel_windows.go","chime_launcher_windows.go"]])
     # Check the actual embedded PE entry as a temporary executable. It is
     # not distributed separately. No game is needed for this test.
     probe=out/"chime-smoke.exe";shutil.copyfile(launcher,probe)
     run(probe,"--version");probe.unlink()
+    os.environ["CHIME_TEST_WORKER"]=str(opus)
+    subprocess.run(["go","test",*[str(HERE/name) for name in ["chime_inspect.go","chime_probe.go","chime_safe.go","chime_ordered.go","chime_locale.go","chime_windows_common.go","chime_opus_windows.go","chime_panel_windows.go","chime_probe_test.go","chime_real_windows_test.go"]],"-run","^TestChimeRealOPUS$","-v","-count=1"],check=True,timeout=240,cwd=HERE)
     flags=f"-H=windowsgui -X main.flashWorkerPin={worker_pin} -X main.srpgWorkerPin={worker_pin}"
     dest=out/"Servidor.exe"
     run("go","build","-trimpath","-ldflags",flags,"-o",dest,"./cmd/servidor")
