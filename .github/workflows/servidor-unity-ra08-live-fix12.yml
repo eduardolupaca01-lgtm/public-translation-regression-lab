@@ -78,6 +78,47 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "RA08_FIX11_SOURCE_OVERLAY_FAILED" }
           python servidor_v2/tools/apply_ra08_live_fix12.py
           if ($LASTEXITCODE -ne 0) { throw "RA08_FIX11_SOURCE_RECEIPT_FAILED" }
+      # Resolve the source before running expensive native builds.
+      - name: Retrieve authenticated current Servidor model source
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD)) { throw "RA12_MODEL_SOURCE_LOCKED" }
+          # Same authenticated 17-engine model source used by WOLF V35.1.
+          # Old V95 artifact expired; this reference is pinned by archive and EXE.
+          $downloaded=$false
+          for ($attempt=1; $attempt -le 3; $attempt++) {
+            $location=Join-Path $env:RUNNER_TEMP "ra12-model-reference-$attempt"
+            New-Item -ItemType Directory -Path $location | Out-Null
+            gh run download 50458357554 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name Servidor-Windows-x64-NEXAS-17 --dir $location | Out-Null
+            if ($LASTEXITCODE -eq 0) { $downloaded=$true; break }
+            if ($attempt -lt 3) { Start-Sleep -Seconds (5*$attempt) }
+          }
+          if (!$downloaded) { throw "RA12_MODEL_SOURCE_ARTIFACT_UNAVAILABLE" }
+          $archives=@(Get-ChildItem -LiteralPath $location -Filter '*.7z' -File)
+          if ($archives.Count -ne 1) { throw "RA12_MODEL_SOURCE_ARCHIVE_AMBIGUOUS" }
+          $sha=(Get-FileHash -LiteralPath $archives[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($sha -ne "e894c74a0c2530e71ec41c77563ef9b5ea7de9ca53a3b758740e90e40de8a1af") { throw "RA12_MODEL_SOURCE_ARCHIVE_PIN_INVALID" }
+          $seven="C:\Program Files\7-Zip\7z.exe"
+          if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
+          $destination=Join-Path $env:RUNNER_TEMP "ia-v2-decoded-source"
+          New-Item -ItemType Directory -Path $destination | Out-Null
+          & $seven e "-p$env:IA_PASSWORD" "-o$destination" -y $archives[0].FullName Servidor.exe | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "RA12_MODEL_SOURCE_ARCHIVE_DECODE" }
+          $source=Join-Path $destination "Servidor.exe"
+          if (!(Test-Path -LiteralPath $source -PathType Leaf)) { throw "RA12_MODEL_SOURCE_EXE_MISSING" }
+          $exeSha=(Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($exeSha -ne "371a7008581ca712b42a2f1ac669ac8d2af8534ec924ea507b10d2d295384cd8") { throw "RA12_MODEL_SOURCE_EXE_PIN_INVALID" }
+      - name: Verify and extract only original OPUS models and licenses
+        shell: pwsh
+        run: |
+          $source=Join-Path $env:RUNNER_TEMP "ia-v2-decoded-source\Servidor.exe"
+          $dest=Join-Path $env:RUNNER_TEMP "ia-v2-models"
+          python servidor_v2/tools/extract_ra12_verified_models.py --source $source --out $dest
+          if ($LASTEXITCODE -ne 0) { throw "RA12_MODEL_SOURCE_VERIFICATION_FAILED" }
       - uses: actions/setup-go@v5
         with:
           go-version: '1.23.2'
@@ -118,62 +159,6 @@ jobs:
           cargo build --release --manifest-path servidor_v2/vxace-helper/Cargo.toml --bins
           if ($LASTEXITCODE -ne 0) { throw "RA07_VXACE_BUILD_FAILED" }
           servidor_v2/tools/build_webhost.ps1 -Output (Join-Path $env:RUNNER_TEMP "ia-webhost")
-      - name: Retrieve pinned Servidor model source
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
-        run: |
-          $location=Join-Path $env:RUNNER_TEMP "ia-v2-old-verified-source"
-          New-Item -ItemType Directory -Force -Path $location | Out-Null
-          gh run download 45117163135 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name SERVIDOR-RPG-MV-WIN10-V95-CIFRADO --dir $location | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "IA_CI_ORIGINAL_VERIFIED_MODELS_UNAVAILABLE" }
-          $archives=@(Get-ChildItem -LiteralPath $location -Filter '*.7z' -File)
-          if ($archives.Count -ne 1) { throw "IA_CI_ORIGINAL_ARCHIVE_AMBIGUOUS" }
-          $sha=(Get-FileHash -LiteralPath $archives[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($sha -ne "74848905ad3313c08f8af7781c73234338de293e3a08fc2b06fb89b7b3971c57") { throw "IA_CI_ORIGINAL_ARCHIVE_PIN_INVALID" }
-          $seven="C:\Program Files\7-Zip\7z.exe"
-          if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
-          $destination=Join-Path $env:RUNNER_TEMP "ia-v2-decoded-source"
-          New-Item -ItemType Directory -Force -Path $destination | Out-Null
-          & $seven x "-p$env:IA_PASSWORD" "-o$destination" -y $archives[0].FullName | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "IA_MODELOS_ORIGINALES_NO_DESCIFRADOS" }
-          if (!(Test-Path -LiteralPath (Join-Path $destination "Servidor.exe") -PathType Leaf)) { throw "IA_FUENTE_ORIGINAL_AUSENTE" }
-      - name: Extract only verified model assets in isolated fixture
-        shell: pwsh
-        run: |
-          $old=Join-Path $env:RUNNER_TEMP "ia-v2-decoded-source\Servidor.exe"
-          $game=Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-source-日本語"
-          $js=Join-Path $game "www\js"
-          $data=Join-Path $game "www\data"
-          New-Item -ItemType Directory -Force -Path (Join-Path $js "plugins"),$data | Out-Null
-          [IO.File]::WriteAllBytes((Join-Path $game 'Game.exe'),[byte[]]@(77,90,0,0))
-          'var $plugins = [];' | Set-Content -LiteralPath (Join-Path $js 'plugins.js') -Encoding UTF8
-          '// MV synthetic fixture - not executed' | Set-Content -LiteralPath (Join-Path $js 'rpg_core.js') -Encoding UTF8
-          '// MV synthetic fixture - not executed' | Set-Content -LiteralPath (Join-Path $js 'rpg_managers.js') -Encoding UTF8
-          '{}' | Set-Content -LiteralPath (Join-Path $data 'System.json') -Encoding UTF8
-          $env:TX771_PORTABLE_GAME_EXE=Join-Path $game "Game.exe"
-          $env:TX541_RPG_DIAGNOSTIC_FILE=Join-Path $env:RUNNER_TEMP "ia-v2-old-private-diagnostic.txt"
-          $output=Join-Path $env:RUNNER_TEMP "ia-v2-old-private-output.txt"
-          $errors=Join-Path $env:RUNNER_TEMP "ia-v2-old-private-errors.txt"
-          $p=Start-Process -FilePath $old -ArgumentList "--rpg-onefile-portable-smoke" -Wait -PassThru -RedirectStandardOutput $output -RedirectStandardError $errors -ErrorAction Stop
-          if ($null -eq $p -or $p.ExitCode -ne 0) { throw "IA_FUENTE_VERIFICADA_NO_EXTRAE_MODELOS_HOLD" }
-          $engine=Join-Path $game "Tenshixgame-IA\.local\TENSHIXGAME-RPG\engine\engine"
-          $owner=Join-Path $game "Tenshixgame-IA\portable-owner-v1.json"
-          $worker=Join-Path $engine "TenshixgameAI.exe"
-          if (!(Test-Path -LiteralPath $worker -PathType Leaf) -or !(Test-Path -LiteralPath $owner -PathType Leaf)) { throw "IA_MODELO_ORIGINAL_Y_PROPIEDAD_NO_VERIFICABLE" }
-          $ownerData=Get-Content -LiteralPath $owner -Raw | ConvertFrom-Json
-          $sha=(Get-FileHash -LiteralPath $worker -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($ownerData.worker_sha256 -ne $sha -or $ownerData.schema -ne "tenshixgame-rpg-portable-owner-v1") { throw "IA_FIRMA_DEL_MODELO_ORIGINAL_INVALIDA" }
-          if (!(Test-Path -LiteralPath (Join-Path $engine "bundle_manifest.json"))) { throw "IA_MODELOS_ORIGINALES_SIN_MANIFIESTO" }
-          $dest=Join-Path $env:RUNNER_TEMP "ia-v2-models"
-          New-Item -ItemType Directory -Force -Path $dest | Out-Null
-          foreach($name in @("opus_ja_es","opus_en_es")) {
-            Copy-Item -LiteralPath (Join-Path $engine "models\$name") -Destination (Join-Path $dest $name) -Recurse -ErrorAction Stop
-            $model=Join-Path $dest "$name\model.bin"
-            if (!(Test-Path $model) -or (Get-Item $model).Length -lt 50000000) { throw "IA_MODELO_OPUS_PESO_INVALIDO" }
-            if (!(Test-Path -LiteralPath (Join-Path $dest "$name\OPUS_LICENSE.txt"))) { throw "IA_LICENCIA_OPUS_FALTANTE" }
-          }
       - name: Freeze the existing shared OPUS worker
         shell: pwsh
         run: |
@@ -250,4 +235,3 @@ jobs:
             servidor_v2/docs/UNITY_RA08_LIVE_FIX11.md
           if-no-files-found: error
           retention-days: 7
-

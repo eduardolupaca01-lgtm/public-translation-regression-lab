@@ -152,6 +152,10 @@ def summary(s):
     return one(s, "IA Traductora - Unity RA08 Fix11 | F10", "IA Traductora | Unity Fix12 | F10")
 
 
+def retry_build_downloads(s):
+    return one(s, 'def download(url, cap=LIMIT):\n    with urllib.request.urlopen(urllib.request.Request(url,headers={"User-Agent":"Servidor-RA08-build"}),timeout=90) as response:\n        if not response.geturl().startswith("https://"):raise RuntimeError("RA08_HTTPS_REQUIRED")\n        data=response.read(cap+1)\n    if not 0<len(data)<=cap:raise RuntimeError("RA08_DOWNLOAD_LIMIT")\n    return data\n', 'def download(url, cap=LIMIT):\n    # Retry only transient transport errors; retain HTTPS, size and all\n    # existing caller-side content/loader/license hash checks.\n    import http.client\n    import time\n    import urllib.error\n    transient = {408, 429, 500, 502, 503, 504}\n    for attempt in range(4):\n        try:\n            with urllib.request.urlopen(urllib.request.Request(url,headers={"User-Agent":"Servidor-RA08-build"}),timeout=90) as response:\n                if not response.geturl().startswith("https://"):raise RuntimeError("RA08_HTTPS_REQUIRED")\n                data=response.read(cap+1)\n            if not 0<len(data)<=cap:raise RuntimeError("RA08_DOWNLOAD_LIMIT")\n            return data\n        except urllib.error.HTTPError as error:\n            if error.code not in transient or attempt == 3: raise\n        except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.IncompleteRead):\n            if attempt == 3: raise\n        print("RA12_BUILD_DOWNLOAD_RETRY",attempt+1,flush=True)\n        time.sleep(2 ** attempt)\n    raise RuntimeError("RA12_DOWNLOAD_RETRY_EXHAUSTED")\n    \n')
+
+
 def apply(root=ROOT):
     root=Path(root)
     receipt=root/STAMP
@@ -170,6 +174,7 @@ def apply(root=ROOT):
         "unity_ra_native/tests/LiveHudShims.cs":shims,
         "unity_ra_native/tests/LiveHudTests.cs":hud_tests,
         "tools/build_unity_ra10_il2cpp.py":packaging,
+        "tools/build_unity_ra08.py":retry_build_downloads,
         "unity_ra_native/il2cpp/Il2CppPlugin.cs":bump,
         "unity_ra_native/mono/MonoPlugin.cs":bump,
         "unity_ra_native/common/BootRecord.cs":boot_record,
@@ -178,7 +183,7 @@ def apply(root=ROOT):
     }
     # Verify exact source anchors before any modification.
     updates={p:fn((root/p).read_text("utf-8")) for p,fn in transforms.items()}
-    extra={"tools/build_unity_ra12_interop.py","tools/apply_ra08_live_fix12.py","tests/test_unity_ra08_fix12.py"}
+    extra={"tools/build_unity_ra12_interop.py","tools/apply_ra08_live_fix12.py","tests/test_unity_ra08_fix12.py","tools/extract_ra12_verified_models.py","tests/test_unity_ra12_model_source.py","tests/test_unity_ra12_build_retry.py"}
     for p in extra:
         if not (root/p).is_file(): raise RuntimeError("RA12_SOURCE_MISSING:"+p)
     for p,value in updates.items(): (root/p).write_bytes(value.encode("utf-8"))
