@@ -52,7 +52,7 @@ class Resources:
         for path,(bom,text) in sorted(self.plain.items(),key=lambda a:("_en.tab" not in a[0],a[0])):
             for part in re.split(r"[,\r\n]",text):work.add(part,path,True)
         for path,s in self.dialogues.ordered:
-            for slot in s.slots:work.add(slot,path, "scenario01_en.tab" in path.lower())
+            for slot in s.slots:work.add(slot,path, "_en.tab" in path.lower())
         self.dialogues.prioritize_opening(work)
     def patch(self,work):
         entries={};counts=Counter()
@@ -120,7 +120,7 @@ def prefetch(paks,decoder,work,stop):
                     # Only typed data and widget exports; no modifications to IoStore.
                     if "/data/" in path and (e.class_name=="DataTable" or e.class_name.endswith("Asset")) and e.size<4*1024*1024 and ("_en.uasset" in path or "/ui/" in path):
                         for s in fstrings(i.read_range(i.resources[path].index,e.offset,e.size)):
-                            work.add(s,path,True);result["candidates"]+=1
+                            work.add(s,path,False);result["candidates"]+=1
             except Exception as e:result["errors"].append({"resource":path,"reason":type(e).__name__})
     except Exception as e:result["errors"].append({"resource":"IoStore","reason":type(e).__name__})
     return result

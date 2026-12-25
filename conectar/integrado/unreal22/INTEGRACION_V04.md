@@ -1,0 +1,14 @@
+# Motor 22 Unreal V0.4 — barrido de capítulos y anticipación
+
+## Evidencia de la partida V0.3
+La prueba real cerró normalmente (exit 0), 60 llamadas TalkStart, 0 llamadas SetTextRow, 18 sustituciones ADV, 1 captura ADV, 0 errores de runtime, 4468 nuevas traducciones y 9381 pendientes al cierre. La única captura ADV correspondía a la última fila del primer escenario (404). Las tres capturas sin traducir corresponden a las posiciones 41, 45 y 59 del mismo recurso. Todas estaban traducidas y publicadas en answers.tsv al finalizar la sesión; no hay prueba de que estuviesen listas en el preciso instante de la captura. Orden del journal: fragmentos 488–514. El lector anterior limitaba el barrido a una ventana desde el parámetro StartRow y lo saturaba a la última fila; el valor exacto recibido en V0.3 no se registraba.
+
+## Cambios V0.4
+- En TalkStart se recorre el TArray<FString> MessageData completo, no una ventana basada en StartRow. No se redimensiona la tabla, no se toca el ejecutable y solo se escriben traducciones completas disponibles. El índice reportado solo prioriza solicitudes, no restringe las sustituciones.
+- Se escanean de nuevo todas las filas en cada llamada, incluyendo tras una carga distinta y cuando se publican respuestas posteriores. Se conserva el conjunto de dos hooks sin parámetros de salida de V0.3; no se activa LoadMessageData ni ParseTalk.
+- Las primeras 96 entradas EN se adelantan de manera contigua, con las primeras 8 JA como recurso alternativo. Se priorizan los capítulos EN en su orden; los recursos IoStore de fondo no compiten con la narrativa prioritaria. Las anclas de la tabla activa identifican el capítulo, y se anticipan el capítulo actual completo y el siguiente. Se mejora el orden de peticiones actuales.
+- F10 y diagnóstico registran barridos, filas examinadas, índice comunicado, filas listas/pendientes en la tabla y cobertura de la escena. Se mantiene recuperación por fallo y preparación inicial normal acotada a 15 s (Mayús para preparación completa), con salida temprana si la apertura y primer capítulo ya están en memoria.
+- Actualización verificada desde V0.1–V0.3 sin eliminar memoria local, mismo servidor y otros 21 motores.
+
+## Validación
+18 pruebas locales, incluido array sintético de 405 filas con índice 404 y luego inválido, traducción tardía, nueva escena reutilizando el mismo objeto, orden de anticipación y preservación de controles. Reproducción privada de los tres primeros recursos con la memoria del usuario: 1248 filas verificadas por el Lua real con objetos Unreal simulados, 1845 posiciones de PAK verificadas al releer, cobertura EN 400/400, 478/478, 370/371. El código no contiene recursos/copias de texto o memoria del juego. Sigue pendiente probar in-game, no se garantiza que un jugador que avance instantáneamente nunca supere la velocidad de OPUS local.

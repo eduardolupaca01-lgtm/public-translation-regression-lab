@@ -8,7 +8,7 @@ from decoder import LocalDecoder
 from translate import Work,atomic
 from session import Owned,RuntimeBridge,HUD,game_closed,message,PATCH_NAME,regular,clean_path,runtime_mode,previous_status,runtime_failure
 
-REV="unreal-v0.3"
+REV="unreal-v0.4"
 def bundle():return Path(getattr(sys,"_MEIPASS",Path(__file__).parent))
 def side_for(exe):return exe.parent.parent.parent.parent/"IA Traductora"/".local"/"UNREAL"
 def receipt_for(exe):return exe.parent.parent.parent.parent/".ia-unreal-install-v2"
@@ -42,9 +42,10 @@ def prepare_window(root,work,full,dialogues,time_limit=15):
     while not done.is_set():
         c=work.count();elapsed=time.monotonic()-start
         nr,nt=dialogues.opening_status(work)
-        text.config(text=f"Preparando catálogos, diálogos y jugabilidad.\nÍndice {c['indexed']} · Pendientes {c['pending']} · Rechazos {c['rejected']}\nMemoria {c['cached']} · Nuevas {c['new']}\nDiálogos iniciales listos {nr}/{nt}\n{'Preparación completa (opcional)' if full else 'Arranque automático en '+str(max(0,int(time_limit-elapsed)))+' s'}")
+        cr,ct=dialogues.scene_status(work,"scenario01_en.tab")
+        text.config(text=f"Preparando catálogos, diálogos y jugabilidad.\nÍndice {c['indexed']} · Pendientes {c['pending']} · Rechazos {c['rejected']}\nMemoria {c['cached']} · Nuevas {c['new']}\nDiálogos iniciales listos {nr}/{nt} · Capítulo 1 {cr}/{ct}\n{'Preparación completa (opcional)' if full else 'Arranque automático en '+str(max(0,int(time_limit-elapsed)))+' s'}")
         root.update()
-        if (c["pending"]==0 or c["opus"].startswith("worker-error")) or (not full and elapsed>=time_limit):break
+        if (c["pending"]==0 or c["opus"].startswith("worker-error")) or (not full and (elapsed>=time_limit or (ct>0 and cr==ct and nr==nt))):break
         time.sleep(.1)
     root.withdraw();text.destroy();btn.destroy();root.protocol("WM_DELETE_WINDOW",lambda:None)
 
@@ -101,7 +102,7 @@ def launch(exe,self,side,args):
                 data["runtime"]="boot-observed";data["native_replacements"]=bridge.applied;data["runtime_captures"]=bridge.captured;data["runtime_errors"]=bridge.errors
                 data.update(bridge.metrics())
                 if bridge.applied>0:data["presentation_verified"]=True
-            hud.tick(proc.pid,f"OPUS {q['opus']}\nÍndice {q['indexed']} · En cola {q['pending']}\nMemoria {q['cached']} · Nuevas {q['new']}\nRecursos: {sum(counts.values())} · Paquetes: {len(entries)}\nEn motor: {data['native_replacements']} · Runtime: {data['runtime']}\nADV: {data.get('dialogue_applied',0)} reemplazos / {data.get('dialogue_captures',0)} capturas · Hooks {data.get('dialogue_hooks',0)}/{data['dialogue_hooks_expected']}\nTalk {data.get('talk_calls',0)} · Row {data.get('row_calls',0)} · Modo {mode}\nSin resolver: {q['pending']} · Rechazos: {q['rejected']}")
+            hud.tick(proc.pid,f"OPUS {q['opus']}\nÍndice {q['indexed']} · En cola {q['pending']}\nMemoria {q['cached']} · Nuevas {q['new']}\nRecursos: {sum(counts.values())} · Paquetes: {len(entries)}\nEn motor: {data['native_replacements']} · Runtime: {data['runtime']}\nADV: {data.get('dialogue_applied',0)} reemplazos / {data.get('dialogue_captures',0)} capturas · Hooks {data.get('dialogue_hooks',0)}/{data['dialogue_hooks_expected']}\nTalk {data.get('talk_calls',0)} · Barridos {data.get('adv_sweeps',0)} · Modo {mode}\nEscena {Path(data.get('active_scene','')).name} · {data.get('scene_ready',0)}/{data.get('scene_total',0)} listas\nTabla activa: {data.get('adv_array_ready',0)}/{data.get('adv_array_rows',0)} · faltan {data.get('adv_array_missing',0)}\nSin resolver: {q['pending']} · Rechazos: {q['rejected']}")
             root.update()
             if time.monotonic()-last>=1:
                 data["queue"]=q;data["f10_visible"]=hud.shown;data["f10_panel"]=hud.expanded;status(side,data);last=time.monotonic()

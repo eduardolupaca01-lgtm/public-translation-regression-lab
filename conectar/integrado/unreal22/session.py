@@ -91,7 +91,7 @@ def runtime_mode(previous,static=False,ui_only=False,retry=False):
     if static:return "static"
     if ui_only:return "umg-only"
     if retry:return "adv"
-    if previous.get("revision")!="unreal-v0.3":return "adv"
+    if previous.get("revision")!="unreal-v0.4":return "adv"
     last=previous.get("runtime_mode")
     if previous.get("state")=="game-error":
         if last=="umg-only" or previous.get("runtime")!="boot-observed":return "static"
@@ -124,9 +124,16 @@ class RuntimeBridge:
         self.dialogues=dialogues;self.seen={};self.sent={};self.published_scenes=set();self.pos=0
         self.applied=0;self.captured=0;self.errors=0;self.dialogue_captures=0;self.dialogue_applied=0
         self.hooks=0;self.loads=0;self.talks=0;self.parses=0;self.rows=0;self.active_scene="";self.bridge_errors=0;self.activity=""
+        self.sweeps=self.scanned=self.array_rows=self.array_ready=self.array_missing=self.anchors=0;self.reported_row=-1;self.scene_changes=0
+    def activate(self,path,offset=0):
+        if path and self.dialogues and path!=self.active_scene:
+            prior=self.dialogues.prioritize_active(self.work,path,offset)
+            if prior:
+                self.active_scene=prior;self.scene_changes+=1
     def _requests(self):
         request=self.path/"requests.tsv"
         if not request.exists() or request.stat().st_size>=64*1024*1024:return
+        urgent=[]
         with request.open("rb") as f:
             f.seek(self.pos)
             for _ in range(1000):
@@ -139,17 +146,29 @@ class RuntimeBridge:
                     s=bytes.fromhex(h).decode("utf8")
                 except (ValueError,UnicodeError):continue
                 if kind=="S" and self.dialogues:
-                    scene=self.dialogues.prioritize_scene(self.work,s)
-                    if scene:self.active_scene=scene
+                    from dialogues import scene_name
+                    name=scene_name(s)
+                    if name and s.lower().endswith(".sc"):
+                        name=name[:-4]+"_en.tab" if name[:-4]+"_en.tab" in self.dialogues.scenes else name
+                    pair=self.dialogues.scenes.get(name)
+                    if pair:self.activate(pair[0])
+                    continue
+                if kind=="A" and self.dialogues:
+                    loc=self.dialogues.locate(s)
+                    if loc:self.activate(*loc)
                     continue
                 if kind not in ("D","U") or not s or len(s)>14000:continue
                 old=self.seen.get(s)
                 if old=="D" or old==kind or len(self.seen)>=30000:continue
                 self.seen[s]=kind
                 if kind=="D" and self.dialogues:
-                    scene=self.dialogues.prioritize_after(self.work,s)
-                    if scene:self.active_scene=scene
-                self.work.add(s,"runtime/ADV" if kind=="D" else "runtime/UMG",True,urgent=True)
+                    loc=self.dialogues.locate(s)
+                    if loc:self.activate(*loc)
+                urgent.append((kind,s))
+        # appendleft is LIFO; reverse the received order so the current
+        # row, rather than the final requested row, is translated first.
+        for kind,s in reversed(urgent):
+            self.work.add(s,"runtime/ADV" if kind=="D" else "runtime/UMG",True,urgent=True)
     def publish(self):
         from dialogues import variants
         answer=self.path/"answers.tsv";records={};completed=set()
@@ -193,9 +212,11 @@ class RuntimeBridge:
                 if stat.exists():
                     try:
                         nums=list(map(int,stat.read_text().strip().split(",")))
-                        if len(nums)==10:
+                        if len(nums) in (10,17):
                             (self.captured,self.applied,self.errors,self.dialogue_captures,self.dialogue_applied,
-                             self.hooks,self.loads,self.talks,self.parses,self.rows)=nums
+                             self.hooks,self.loads,self.talks,self.parses,self.rows)=nums[:10]
+                            if len(nums)==17:
+                                (self.sweeps,self.scanned,self.array_rows,self.reported_row,self.array_ready,self.array_missing,self.anchors)=nums[10:]
                         elif len(nums)==3:self.captured,self.applied,self.errors=nums
                     except ValueError:pass
             except Exception:self.bridge_errors+=1
@@ -209,7 +230,12 @@ class RuntimeBridge:
             except (OSError,UnicodeError):pass
     def ready(self):return (self.path/"runtime-boot.txt").exists()
     def metrics(self):
-        return {"dialogue_captures":self.dialogue_captures,"dialogue_applied":self.dialogue_applied,
+        ready,total=self.dialogues.scene_status(self.work,self.active_scene) if self.dialogues else (0,0)
+        return {"scene_ready":ready,"scene_total":total,"scene_changes":self.scene_changes,
+                "adv_sweeps":self.sweeps,"adv_rows_scanned":self.scanned,
+                "adv_array_rows":self.array_rows,"adv_reported_row":self.reported_row,
+                "adv_array_ready":self.array_ready,"adv_array_missing":self.array_missing,"adv_anchors":self.anchors,
+                "dialogue_captures":self.dialogue_captures,"dialogue_applied":self.dialogue_applied,
                 "dialogue_hooks":self.hooks,"load_calls":self.loads,"talk_calls":self.talks,
                 "parse_calls":self.parses,"row_calls":self.rows,"active_scene":self.active_scene,
                 "dialogue_maps":len(self.published_scenes),"runtime_maps":len(self.sent),"bridge_errors":self.bridge_errors,"last_native_activity":self.activity}

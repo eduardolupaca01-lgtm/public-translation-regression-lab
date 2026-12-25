@@ -19,7 +19,7 @@ def apply(ui):
         b=one(b,"case 318,319,320,321: "+suffix,"case 318,319,320,321,322: "+suffix)
     c=p.read_text("utf8")
     c=one(c,'20:"Chime CFSI"}\nfunc cnHuella','20:"Chime CFSI",21:"Unreal Engine"}\nfunc cnHuella')
-    c=one(c,'func cnDescription(i int)string{','func cnDescription(i int)string{\n if i==21{return "[IA_UNREAL] Motor 22 · Unreal Engine · V0.3 · perfil Dice UE5.2.1 x64. Catálogos, guiones completos, anticipación ADV, hooks de entrada y recuperación de fallos UE4SS; OPUS local, memoria, F10 y sustitución nativa experimental. Instala y abre Unreal IA.exe. Mantén Mayús para preparar más; Ctrl para modo estático. No modifica PAK/UCAS originales."}')
+    c=one(c,'func cnDescription(i int)string{','func cnDescription(i int)string{\n if i==21{return "[IA_UNREAL] Motor 22 · Unreal Engine · V0.4 · perfil Dice UE5.2.1 x64. Catálogos, guiones completos, barrido ADV completo y anticipación de escenas, hooks de entrada y recuperación de fallos UE4SS; OPUS local, memoria, F10 y sustitución nativa experimental. Instala y abre Unreal IA.exe. Mantén Mayús para preparar más; Ctrl para modo estático. No modifica PAK/UCAS originales."}')
     c=one(c,'info:=cnDetecta(p,ui.cnPage)','''if ui.cnPage==21{
   if _,e:=unrealProfile(p);e!=nil{iaNEXASLog(ui,"[IA_UNREAL_PERFIL_NO_VERIFICADO] "+iaSafeInstallCode(e.Error()));iaSet(ui.nexasStatus,"Perfil exacto no verificado.");return}
   ui.nexasFile=p;ui.cnTab[5].status="Perfil UE5.2.1 Dice verificado. Instala Unreal IA.exe con el juego cerrado."
