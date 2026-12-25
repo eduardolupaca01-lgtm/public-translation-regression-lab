@@ -25,6 +25,7 @@ jobs:
           python conectar/base.py
           python conectar/integrado/unity417/test_package_preservation.py
           python conectar/integrado/unity417/test_latest_test.py
+          python conectar/integrado/unity417/test_pinned_github.py
           python conectar/integrado/unity417/prepare_latest_test.py --audit
   wolf-neutral:
     needs: base

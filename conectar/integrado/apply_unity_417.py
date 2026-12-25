@@ -40,6 +40,7 @@ def apply():
     # Only the new genuine IL2CPP build uses these modified native sources.
     # Earlier packages (including all Mono variants) are retained byte-for-byte.
     shutil.copyfile(SRC/"build_unity_ra12_interop.py",Path("tools")/"build_unity_ra12_interop.py")
+    shutil.copyfile(SRC/"pinned_github.py",Path("tools")/"pinned_github.py")
     p=Path("unity_ra_native/il2cpp/DynamicIl2Cpp.cs")
     p.write_text(il2cpp_hud(p.read_text("utf8")),encoding="utf8")
     edit("unity_ra_native/il2cpp/Il2CppPlugin.cs",'"0.8.11"','"0.8.17"')

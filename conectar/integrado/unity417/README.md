@@ -42,3 +42,12 @@ runs a temporary copy of the full WOLF test with only that exact expected
 hash changed; the test still checks actual model input and all original
 assertions. A source-pin inventory runs in the base job to catch unexpected
 old baseline references before native compilation. No WOLF sources changed.
+
+Third CI correction: HTTP 503 Backend.max_conn reached interrupted the
+raw GitHub delivery of compile-only UnityEngine.CoreModule.dll after the
+guarded runtime compiled. The official Git blob API, raw URL, and a
+pinned-commit Git fallback (BepInEx only) now retrieve the exact original
+blob, enforcing both Git object identity and existing SHA-256 pins. All
+four source references/notices are verified before the native build;
+longer backoff is used for transient upstream failures. No dependency
+version or existing engine payload is changed.
