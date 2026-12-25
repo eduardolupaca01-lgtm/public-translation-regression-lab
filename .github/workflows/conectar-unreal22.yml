@@ -103,7 +103,9 @@ jobs:
           $gcc="C:\msys64\mingw64\bin\g++.exe"
           if (!(Test-Path $gcc)) {$gcc=(Get-Command g++).Source}
           & $gcc "-O2" "-msse4.1" "-static" "-static-libgcc" "-static-libstdc++" -o "$dep/decoder.exe" thirdparty/ooz/decoder_main.cpp thirdparty/ooz/kraken.cpp thirdparty/ooz/lzna.cpp thirdparty/ooz/bitknit.cpp
-          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name UnrealIA --distpath "$dep/dist" --workpath "$dep/build" --specpath $dep --add-binary "$dep/decoder.exe;." --add-data "$dep/ue4ss_payload.zip;." --add-data "$dep/ooz-source.zip;." --add-data "bridge.lua;." launcher.py
+          $bridge=(Resolve-Path bridge.lua).Path
+          $script=(Resolve-Path launcher.py).Path
+          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name UnrealIA --distpath "$dep/dist" --workpath "$dep/build" --specpath $dep --add-binary "$dep/decoder.exe;." --add-data "$dep/ue4ss_payload.zip;." --add-data "$dep/ooz-source.zip;." --add-data "$bridge;." $script
           $launcher=Join-Path $dep "dist/UnrealIA.exe"
           $smoke=Start-Process -FilePath $launcher -ArgumentList "--self-test" -PassThru -Wait
           if ($smoke.ExitCode -ne 0) {throw "UNREAL_LAUNCHER_SELF_TEST"}
