@@ -1,4 +1,4 @@
-name: Motor 21 · Chime CFSI · laboratorio independiente
+name: Motor 21 · Chime CFSI · prueba de presentación V0.2
 on:
   push:
     branches: [feature/engine-21-chime-cfsi]
@@ -9,7 +9,7 @@ permissions:
 jobs:
   neutral:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,7 +28,7 @@ jobs:
         run: python -B conectar/integrado/chime21/test_menu21.py
   native:
     runs-on: windows-2022
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,4 +39,30 @@ jobs:
           cache: false
       - name: Lector nativo sin datos del juego
         working-directory: conectar/integrado/chime21
-        run: go test chime_inspect.go chime_inspect_test.go -v -count=1
+        run: go test chime_inspect.go chime_probe.go chime_probe_windows.go chime_inspect_test.go chime_probe_test.go chime_probe_windows_test.go -v -count=1
+      - name: Compilar utilidad independiente Windows x64
+        working-directory: conectar/integrado/chime21
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:RUNNER_TEMP 'chime-probe'
+          New-Item -ItemType Directory -Path $out -Force | Out-Null
+          $env:GOOS = 'windows'
+          $env:GOARCH = 'amd64'
+          $env:CGO_ENABLED = '0'
+          $exe = Join-Path $out 'Chime CFSI Prueba.exe'
+          go build -trimpath -ldflags '-H=windowsgui -s -w' -o $exe chime_inspect.go chime_probe.go chime_probe_windows.go
+          if ($LASTEXITCODE -ne 0) { throw 'CHIME_BUILD' }
+          $child = Start-Process -FilePath $exe -ArgumentList '--version' -Wait -PassThru
+          if ($child.ExitCode -ne 0) { throw 'CHIME_START' }
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash.ToLower()
+          "$hash  Chime CFSI Prueba.exe" | Set-Content -Encoding utf8 (Join-Path $out 'SHA256.txt')
+          Copy-Item PRUEBA_V02.md (Join-Path $out 'LEEME.md')
+          Write-Host "CHIME_PROBE_EXE_BYTES=$((Get-Item $exe).Length)"
+          Write-Host "CHIME_PROBE_EXE_SHA256=$hash"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Chime-CFSI-Prueba-v0.2-x64
+          path: ${{ runner.temp }}/chime-probe/*
+          if-no-files-found: error
+          retention-days: 14
