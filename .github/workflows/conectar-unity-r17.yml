@@ -24,6 +24,7 @@ jobs:
           python servidor_v2/tools/verify_engine_isolation.py --head 3d9515c9cef2f06a1f7d2d26ba0410f8445600b8
           python conectar/base.py
           python conectar/integrado/unity417/test_package_preservation.py
+          python conectar/integrado/unity417/test_latest_test.py
   wolf-neutral:
     needs: base
     runs-on: ubuntu-latest
@@ -92,6 +93,7 @@ jobs:
           $exe=Join-Path $location "Servidor.exe"
           if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw "LATEST20_EXE_MISSING" }
           $hash=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne '2b4fec123dbeac7230658b9678e1ca59abf700c8418eeca21bac96aea0a86160') { throw "LATEST20_EXE_HASH" }
           "CN_SERVER=$exe" >> $env:GITHUB_ENV
           "CN_SERVER_SHA=$hash" >> $env:GITHUB_ENV
           "CN_DATA=$env:RUNNER_TEMP/neutral" >> $env:GITHUB_ENV
@@ -157,7 +159,7 @@ jobs:
           go test ./unity_ra -run '^Test(Unity413|Unity414|Unity417|Fix11)' -v -count=1
           python ../conectar/integrado/build_unity_417.py
       - name: Probar OPUS local con datos neutrales
-        run: python conectar/pc/test_extra.py
+        run: python conectar/integrado/unity417/prepare_latest_test.py --opus
       - name: Compilar lector de archivos WOLF desde código fijado
         working-directory: conectar/integrado
         run: |

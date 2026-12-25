@@ -29,3 +29,9 @@ runs existing source, WOLF neutral, other engine and menu regressions.
 
 Build and corresponding LGPL source recipe: build_unity_ra12_interop.py
 (same scoped guard as RA08 Fix12, used by the integrated R17 profile).
+
+CI correction: the former OPUS preview fixture hardcoded the previous 17-engine
+EXE hash (VERSION_SERVIDOR). Both the archive and extracted WOLF V35.1 EXE
+now have independent fixed SHA-256 pins. The CI-only wrapper retargets the
+existing OPUS sample to the validated 20-engine EXE, retaining the preview
+hash check and all existing sample assertions; no production preview change.
