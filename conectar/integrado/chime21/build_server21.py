@@ -98,10 +98,9 @@ def prepare_chime_payload(base, out, ui):
             dst.parent.mkdir(parents=True,exist_ok=True)
             with z.open(n) as src,dst.open("wb") as f:shutil.copyfileobj(src,f)
             if digest(dst)!=h:raise ValueError("CHIME21_OPUS_PIN")
-    old=Path(os.environ["CHIME_OLD_SERVER"])
-    old_head=get_head(old,out/"old-chime-head.exe")
-    old_pin=hashlib.sha256(embedded_workers(old_head)["main.chimeLauncherBytes"]).hexdigest()
-    old_head.unlink()
+    # Extracted from the *verified* prior V0.4 server artifact in run
+    # 51810648930, whose protected archive SHA was pinned before extraction.
+    old_pin="21fb6e2f70b371c6a9185b7ad5b9985499766d7067cfe44404a39807aba45d4c"
     payload="package main\nvar chimePayloadJSON = "+json.dumps(json.dumps(pins,separators=(",",":")))+"\nvar chimeOldLauncherSHA = "+json.dumps(old_pin)+"\n"
     generated=HERE/"chime_payload_generated.go"
     generated.write_text(payload,encoding="utf8")

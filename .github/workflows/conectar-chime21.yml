@@ -76,15 +76,6 @@ jobs:
           "CN_SERVER=$exe" >> $env:GITHUB_ENV
           "CN_SERVER_SHA=$hash" >> $env:GITHUB_ENV
           Write-Output "VERIFIED_EXACT_LATEST20_R17_ARTIFACT"
-          $old=Join-Path $env:RUNNER_TEMP "chime-v04"
-          New-Item -ItemType Directory -Path $old | Out-Null
-          gh run download 51808718554 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name Servidor-21-Chime-V0.4-x64 --dir $old
-          if ($LASTEXITCODE -ne 0) { throw "CHIME_V04_ARTIFACT_UNAVAILABLE" }
-          $archive=Join-Path $old "Servidor.7z"
-          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'a6ca45cdb5b8419641f1be5f4c2f5038533075cf6c230b974a6e60ae690f62e5') { throw "CHIME_V04_ARCHIVE_HASH" }
-          & "C:\Program Files\7-Zip\7z.exe" e "-p$env:IA_PASSWORD" "-o$old" -y $archive Servidor.exe | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "CHIME_V04_DECRYPT" }
-          "CHIME_OLD_SERVER=$(Join-Path $old 'Servidor.exe')" >> $env:GITHUB_ENV
       - name: Preparar el código auténtico del servidor de 20 motores
         working-directory: servidor_v2
         shell: pwsh

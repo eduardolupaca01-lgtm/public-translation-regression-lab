@@ -132,8 +132,8 @@ func chimeFullLaunch(root,exe string,v chimeVariantSet,prepare bool)error{
   }
   prepHUD.close()
  }else{
-  waiting:for{
-   select{case err:=<-done:accept(err);break waiting;case <-timer.C:break waiting;case <-tick.C:write()}
+  quickWait:for{
+   select{case err:=<-done:accept(err);break quickWait;case <-timer.C:break quickWait;case <-tick.C:write()}
   }
  }
  _,targets:=q.snapshot()
