@@ -17,6 +17,14 @@ func (l *chimeLive) read(a uintptr,n int)[]byte{
  ok,_,_:=probeKernel32.NewProc("ReadProcessMemory").Call(l.handle,a,uintptr(unsafe.Pointer(&b[0])),uintptr(n),uintptr(unsafe.Pointer(&got)))
  if ok==0||got!=uintptr(n){return nil};return b
 }
+// The native domain setter and registry duplicate domain names into
+// separate allocations; compare bounded C-string contents, not addresses.
+func(l *chimeLive) domain(a uintptr)string{
+ if !chimeAddress(a){return ""}
+ var out []byte
+ for i:=0;i<128;i++{b:=l.read(a+uintptr(i),1);if b==nil{return ""};if b[0]==0{return string(out)};if b[0]<32||b[0]>126{return ""};out=append(out,b[0])}
+ return ""
+}
 func (l *chimeLive) ptr(a uintptr)uintptr{b:=l.read(a,8);if b==nil{return 0};return chimePtr(b)}
 func chimeOpenLive(pid uint32,exe string,slots []chimeSlot,count int)(*chimeLive,string){
  if len(slots)<16{return nil,"slots-insufficient"}
@@ -52,16 +60,14 @@ func(l *chimeLive) verifySlot(keys,vals uintptr,s chimeSlot,target string)(uintp
 }
 func(l *chimeLive) locate()(uintptr,uintptr,bool){
  head:=l.ptr(l.base+0xcb7b70);dom:=l.ptr(l.base+0xcbcba8)
- if !chimeAddress(head)||!chimeAddress(dom){return 0,0,false}
+ if !chimeAddress(head)||!chimeAddress(dom){return 0,0,false};domain:=l.domain(dom);if domain==""{return 0,0,false}
  root:=l.ptr(head+8);stack:=[]uintptr{root};seen:=map[uintptr]bool{}
  for len(stack)>0&&len(seen)<64{
   a:=stack[len(stack)-1];stack=stack[:len(stack)-1]
   if !chimeAddress(a)||seen[a]||a==head{continue};seen[a]=true
   d:=l.read(a,48);if d==nil||d[0x19]!=0{continue}
   stack=append(stack,chimePtr(d),chimePtr(d[16:]))
-  // Default domain must be the exact same string pointer. If the game
-  // uses a different domain or copies it, refuse rather than guess.
-  if chimePtr(d[32:])!=dom{continue}
+  if l.domain(chimePtr(d[32:]))!=domain{continue}
   c:=l.read(chimePtr(d[40:]),24);if c==nil||int(binary.LittleEndian.Uint32(c))!=l.count{continue}
   k,v:=chimePtr(c[8:]),chimePtr(c[16:])
   if !chimeAddress(k)||!chimeAddress(v){continue}
