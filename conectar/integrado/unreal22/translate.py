@@ -47,15 +47,15 @@ class Work:
                 try:r=json.loads(line);self.mem[r["key"]]=r["target"]
                 except (ValueError,KeyError,TypeError):continue
         self.cache=len(self.mem)
-    def add(self,text,origin,high=False):
+    def add(self,text,origin,high=False,urgent=False):
         with self.lock:
-            for source in fragments(text):
+            for source in (reversed(list(fragments(text))) if urgent else fragments(text)):
                 k=key(source)
                 if k not in self.tasks:
                     self.tasks[k]=source;self.origins[k]=origin
                     if source in DICTIONARY:self.mem[k]=DICTIONARY[source]
-                    elif not good(source,self.mem.get(k,"")):self.mem.pop(k,None);(self.high if high else self.normal).append(k)
-                elif high and k not in self.mem and k not in self.rejected:self.high.append(k)
+                    elif not good(source,self.mem.get(k,"")):self.mem.pop(k,None);(self.high.appendleft(k) if urgent else (self.high if high else self.normal).append(k))
+                elif (high or urgent) and k not in self.mem and k not in self.rejected and k not in self.inflight:(self.high.appendleft(k) if urgent else self.high.append(k))
     def lookup(self,s):
         with self.lock:
             t=self.mem.get(key(s))
@@ -115,7 +115,9 @@ class Work:
                             if not r.get("error") and good(src,target):
                                 self.mem[k]=target;self.new+=1
                                 journal.write(json.dumps({"key":k,"target":target},ensure_ascii=False).encode()+b"\n")
-                            else:self.rejected[k]="OPUS_REJECTED_OR_CONTROL_INVALID"
+                            else:
+                                reason="OPUS_WORKER_REJECTED" if r.get("error") else ("OPUS_EMPTY_TARGET" if not target else "OPUS_TARGET_INVALID_OR_CONTROL_MISMATCH")
+                                self.rejected[k]=reason
                             self.inflight.discard(k)
                         journal.flush();os.fsync(journal.fileno())
         except Exception as e:

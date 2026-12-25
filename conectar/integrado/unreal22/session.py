@@ -103,7 +103,7 @@ class RuntimeBridge:
                             try:s=bytes.fromhex(line.strip().decode("ascii")).decode("utf8")
                             except (ValueError,UnicodeError):continue
                             if s not in self.seen and len(self.seen)<20000:
-                                self.seen.add(s);self.work.add(s,"runtime/UMG",True)
+                                self.seen.add(s);self.work.add(s,"runtime/UMG",True,urgent=True)
                 # Write complete records in one append; Lua reads only full lines.
                 with self.work.lock: sources=list(self.seen)+[s for s in self.work.tasks.values() if self.work.lookup(s) is not None]
                 rows=[]
@@ -156,14 +156,16 @@ class HUD:
             else:self.details.pack_forget()
         self.held=pressed
         if not h:
-            if self.shown:u.ShowWindow(self.frame,0);self.shown=False
+            if self.shown:self.badge.withdraw();self.shown=False
             return
         self.details.config(text=info);self.badge.update_idletasks()
         r=w.RECT();u.GetClientRect.argtypes=[w.HWND,ctypes.POINTER(w.RECT)];u.GetClientRect(h,ctypes.byref(r))
         p=w.POINT(r.right,r.top);u.ClientToScreen.argtypes=[w.HWND,ctypes.POINTER(w.POINT)];u.ClientToScreen(h,ctypes.byref(p))
         width=self.badge.winfo_reqwidth();height=self.badge.winfo_reqheight()
         u.SetWindowPos.argtypes=[w.HWND,w.HWND,ctypes.c_int,ctypes.c_int,ctypes.c_int,ctypes.c_int,w.UINT]
-        u.ShowWindow.argtypes=[w.HWND,ctypes.c_int]
+        if not self.shown:
+            self.badge.geometry(f"{width}x{height}+{max(0,p.x-width-6)}+{max(0,p.y+6)}")
+            self.badge.deiconify();self.badge.update_idletasks()
         u.SetWindowPos(self.frame,w.HWND(-1),p.x-width-6,p.y+6,width,height,0x10|0x40)
         self.shown=True
     def close(self):self.badge.destroy()

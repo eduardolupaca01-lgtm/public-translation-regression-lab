@@ -23,6 +23,13 @@ class Tests(unittest.TestCase):
             self.assertEqual(w.translated("Options"),"Opciones")
             self.assertEqual(w.count()["pending"],1)
             self.assertEqual(w.details()[0]["reason"],"PENDING_OPUS")
+    def test_runtime_priority(self):
+        with tempfile.TemporaryDirectory() as d:
+            w=Work(Path(d),Path(d)/"worker.exe")
+            for i in range(10):w.add("A queued gameplay phrase "+str(i),"table",True)
+            w.add("Visible NPC dialogue now","runtime/UMG",True,urgent=True)
+            first=w._take()[0]
+            self.assertEqual(w.tasks[first],"Visible NPC dialogue now")
     def test_owned(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d);exe=p/"game.exe";paks=p/"Paks";paks.mkdir();side=p/"side";side.mkdir()

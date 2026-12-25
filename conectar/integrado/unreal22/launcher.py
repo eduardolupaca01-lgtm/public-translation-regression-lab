@@ -145,7 +145,10 @@ def main():
         message("Ya existe una sesión de Unreal IA.");return 2
     try:
         if not side.is_dir() or not clean_path(side):raise ValueError("INSTALL_MISSING")
-        launch(exe,self,side,sys.argv[1:]);return 0
+        args=list(sys.argv[1:])
+        for vk,arg in ((0x10,"--preparar"),(0x11,"--estatico")):
+            if ctypes.windll.user32.GetAsyncKeyState(vk)&0x8000 and arg not in args:args.append(arg)
+        launch(exe,self,side,args);return 0
     except Exception as e:
         message("No se pudo iniciar Unreal IA: "+str(e)[:300]+". No se sustituye el ejecutable original.");return 2
     finally:k.ReleaseMutex(h);k.CloseHandle(h)

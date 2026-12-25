@@ -50,7 +50,7 @@ class Resources:
         for path,(bom,text) in sorted(self.plain.items(),key=lambda a:("_en.tab" not in a[0],a[0])):
             for part in re.split(r"[,\r\n]",text):work.add(part,path,True)
         for path,s in sorted(self.scenes.items(),key=lambda a:("_en.tab" not in a[0],a[0])):
-            for slot in s.slots:work.add(slot,path,False)
+            for slot in s.slots:work.add(slot,path, "/scenario01_en.tab" in path.lower() or "/battle_ev_10101_en.tab" in path.lower())
     def patch(self,work):
         entries={};counts=Counter()
         for path,c in self.catalogs.items():

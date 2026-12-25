@@ -66,6 +66,7 @@ jobs:
           $exe=Join-Path $location "Servidor.exe"
           if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw "LATEST_CHIME12_EXE_MISSING" }
           $hash=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne "059dad184d5a5dbfd13abaaa32ba3f5f4b616b0f5f8639e9518805304c10dac2") {throw "LATEST_CHIME12_EXE_HASH"}
           "CN_SERVER=$exe" >> $env:GITHUB_ENV
           "CN_SERVER_SHA=$hash" >> $env:GITHUB_ENV
           Write-Output "VERIFIED_EXACT_LATEST21_CHIME12_ARTIFACT"
@@ -94,14 +95,14 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          python -m pip install pyinstaller==6.11.1
+          python -m pip install pyinstaller==6.11.1 pyinstaller-hooks-contrib==2024.10 pefile==2023.2.7
           $dep=Join-Path $env:RUNNER_TEMP "unreal-deps"
           New-Item -ItemType Directory -Path $dep | Out-Null
           gh release download v3.0.1 --repo UE4SS-RE/RE-UE4SS --pattern "UE4SS_v3.0.1.zip" --dir $dep
           python prepare_dependencies.py "$dep/UE4SS_v3.0.1.zip" $dep
           $gcc="C:\msys64\mingw64\bin\g++.exe"
           if (!(Test-Path $gcc)) {$gcc=(Get-Command g++).Source}
-          & $gcc -O2 -msse4.1 -static -static-libgcc -static-libstdc++ -o "$dep/decoder.exe" thirdparty/ooz/decoder_main.cpp thirdparty/ooz/kraken.cpp thirdparty/ooz/lzna.cpp thirdparty/ooz/bitknit.cpp
+          & $gcc "-O2" "-msse4.1" "-static" "-static-libgcc" "-static-libstdc++" -o "$dep/decoder.exe" thirdparty/ooz/decoder_main.cpp thirdparty/ooz/kraken.cpp thirdparty/ooz/lzna.cpp thirdparty/ooz/bitknit.cpp
           python -m PyInstaller --noconfirm --clean --onefile --noconsole --name UnrealIA --distpath "$dep/dist" --workpath "$dep/build" --specpath $dep --add-binary "$dep/decoder.exe;." --add-data "$dep/ue4ss_payload.zip;." --add-data "$dep/ooz-source.zip;." --add-data "bridge.lua;." launcher.py
           $launcher=Join-Path $dep "dist/UnrealIA.exe"
           $smoke=Start-Process -FilePath $launcher -ArgumentList "--self-test" -PassThru -Wait

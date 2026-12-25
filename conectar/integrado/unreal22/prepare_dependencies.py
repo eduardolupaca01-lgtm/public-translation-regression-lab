@@ -12,6 +12,8 @@ with zipfile.ZipFile(archive) as src:
         data=src.read(matches[0])
         if base.endswith(".dll"):
             pe=pefile.PE(data=data,fast_load=True);assert pe.FILE_HEADER.Machine==0x8664
+            expected={"UE4SS.dll":"8ac18fbffc1ef96b0662d4a2d537b3f224c26d65caaba7989a9404c566102b26","dwmapi.dll":"ce596412befa68c30b7f88f65beb77d9bdad55e9b96a276a5a9cf690c63f24bb"}
+            if hashlib.sha256(data).hexdigest()!=expected[base]:raise ValueError("UE4SS_RELEASE_HASH:"+base)
         else:
             text=data.decode("utf-8-sig")
             for k,v in {"ConsoleEnabled":"0","GuiConsoleEnabled":"0","GuiConsoleVisible":"0","UseCache":"0","EnableHotReloadSystem":"0","bUseUObjectArrayCache":"false"}.items():
