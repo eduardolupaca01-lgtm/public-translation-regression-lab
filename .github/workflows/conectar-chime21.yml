@@ -1,4 +1,4 @@
-name: Motor 21 · Chime CFSI · prueba de presentación V0.2
+name: Servidor 21 · Chime CFSI V0.3 integrado · presentación
 on:
   push:
     branches: [feature/engine-21-chime-cfsi]
@@ -18,51 +18,111 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.2'
+          cache: false
       - name: Exacta base de 20 motores
         run: |
           git merge-base --is-ancestor e099e430130b0dbf34513f13e08c6c159745a6a7 HEAD
           git diff --name-only e099e430130b0dbf34513f13e08c6c159745a6a7 HEAD | python -c "import sys; assert all(p.startswith('conectar/integrado/chime21/') or p == '.github/workflows/conectar-chime21.yml' for p in sys.stdin.read().splitlines())"
       - name: CFSI y MO neutrales
         run: python -B conectar/integrado/chime21/test_chime_cfsi.py
-      - name: Menú de 21 motores sin tocar la copia base
+      - name: Menú y rutas de los 21 motores
         run: python -B conectar/integrado/chime21/test_menu21.py
-  native:
+      - name: Catálogo sin relocalización ni cambio de tamaño
+        working-directory: conectar/integrado/chime21
+        run: go test chime_inspect.go chime_probe.go chime_safe.go chime_inspect_test.go chime_probe_test.go chime_safe_test.go -v -count=1
+  windows:
+    needs: neutral
     runs-on: windows-2022
-    timeout-minutes: 12
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
       - uses: actions/setup-go@v5
         with:
           go-version: '1.23.2'
           cache: false
-      - name: Lector nativo sin datos del juego
+      - name: Pruebas nativas de catálogos y restauración
         working-directory: conectar/integrado/chime21
-        run: go test chime_inspect.go chime_probe.go chime_probe_windows.go chime_inspect_test.go chime_probe_test.go chime_probe_windows_test.go -v -count=1
-      - name: Compilar utilidad independiente Windows x64
-        working-directory: conectar/integrado/chime21
+        run: go test chime_inspect.go chime_probe.go chime_safe.go chime_windows_common.go chime_inspect_test.go chime_probe_test.go chime_safe_test.go chime_probe_windows_test.go -v -count=1
+      - name: Obtener exclusivamente la última compilación auténtica Unity R17 y WOLF V35.1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $out = Join-Path $env:RUNNER_TEMP 'chime-probe'
-          New-Item -ItemType Directory -Path $out -Force | Out-Null
-          $env:GOOS = 'windows'
-          $env:GOARCH = 'amd64'
-          $env:CGO_ENABLED = '0'
-          $exe = Join-Path $out 'Chime CFSI Prueba.exe'
-          go build -trimpath -ldflags '-H=windowsgui -s -w' -o $exe chime_inspect.go chime_probe.go chime_probe_windows.go
-          if ($LASTEXITCODE -ne 0) { throw 'CHIME_BUILD' }
-          $child = Start-Process -FilePath $exe -ArgumentList '--version' -Wait -PassThru
-          if ($child.ExitCode -ne 0) { throw 'CHIME_START' }
-          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash.ToLower()
-          "$hash  Chime CFSI Prueba.exe" | Set-Content -Encoding utf8 (Join-Path $out 'SHA256.txt')
-          Copy-Item PRUEBA_V02.md (Join-Path $out 'LEEME.md')
-          Write-Host "CHIME_PROBE_EXE_BYTES=$((Get-Item $exe).Length)"
-          Write-Host "CHIME_PROBE_EXE_SHA256=$hash"
+          if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD)) { throw "locked" }
+          $location=Join-Path $env:RUNNER_TEMP "base20-r17"
+          New-Item -ItemType Directory -Path $location | Out-Null
+          gh run download 51733440763 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name Servidor-20-Unity-R17-WOLF-V35.1-x64 --dir $location
+          if ($LASTEXITCODE -ne 0) { throw "LATEST_R17_ARTIFACT_UNAVAILABLE" }
+          $archive=Join-Path $location "Servidor.7z"
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '0e4984d90134ca429ce51dd45f73cfc5b6cd34594071b6ad964b14974bde4cd0') { throw "LATEST_R17_ARCHIVE_HASH" }
+          & "C:\Program Files\7-Zip\7z.exe" e "-p$env:IA_PASSWORD" "-o$location" -y $archive Servidor.exe | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "LATEST_R17_DECRYPT" }
+          $exe=Join-Path $location "Servidor.exe"
+          if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw "LATEST_R17_EXE_MISSING" }
+          $hash=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "CN_SERVER=$exe" >> $env:GITHUB_ENV
+          "CN_SERVER_SHA=$hash" >> $env:GITHUB_ENV
+          Write-Output "VERIFIED_EXACT_LATEST20_R17_ARTIFACT"
+      - name: Preparar el código auténtico del servidor de 20 motores
+        working-directory: servidor_v2
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install fonttools==4.58.5 cryptography==46.0.5 pefile==2024.8.26 pywin32==311
+          python tools/apply_flash_ra16.py
+          foreach($name in @("visual_novel","bgi","softpal","catsystem2","qlie","mages","reallive","nexas")){
+            python "tools/apply_${name}_worker.py"
+            python "tools/apply_${name}_pack.py"
+          }
+          python tools/apply_engine_compatibility.py
+          python ../conectar/integrado/apply_unity_413.py
+          python ../conectar/integrado/apply_unity_414.py
+          python ../conectar/integrado/apply_unity_417.py
+          python tools/flash_ra_glyph_build.py
+      - name: Compilar Servidor.exe con Chime IA.exe incorporado
+        working-directory: servidor_v2
+        run: python ../conectar/integrado/chime21/build_server21.py
+      - name: Ventana real con los 21 botones y tres columnas
+        run: python conectar/integrado/chime21/test_server_window.py
+      - name: Regresión de instalación y conservación de los motores anteriores
+        working-directory: servidor_v2
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          go test ./cmd/servidor -run '^Test(RenpyDetectAndInstallRestore|RenpyClassicZipAndFlatRestore|RenpyPreservePriorMemory|RenpyRefusesForeignHookAndSession|RenpyUpgradeAfterSameClientEngineRebuild|GodotR1Detection|GodotR1RecoverPreservesOriginal|GodotR8LegacyProfileAndActivation|NewInstallerWorksOnClosedCopyAndVerifiesNewPaths|MZDetectionAndInstallation|MVSolDataDetectionInstallRestore|MZCompressedNativeDetectionAndInstallation|R51HybridInstallRestore|RPGXPOrdinaryInstallerActivationAndExactRestore|VXAceCloneOriginalPreparedAndInstalled|VXAceClonePlanPreservesSaveAndExcludesOnlyKnownFiles|RecoverGameOriginalRegistryAndPreservePlayerSaves|RA07PackageAudit|RA07PackageAuditRejects|EXEFilterNeverPanicsAndEndsWithDoubleNUL)$' -count=1 -v
+          go test ./cmd/servidor -run '^Test(BGIInstallCreatesDedicatedLauncherWithoutChangingGame|BGIRestoreRefusesModifiedOwnedLauncher|BGIInstallRefusesForeignLauncher|CatSystem2KIFHeader|RA07FlashRA02PackageSet|MAGESMPKHeader|NEXASPACHeader|NEXASRejectUnknown|QLIEFooter|REALLIVESeen|SiglusLiveInstallVerifyAndRestoreKeepsGameOriginal|SiglusLiveInstallRejectsForeignLauncher|SoftpalQuickInstallDoesNotTranslateBeforePlay|TYRANOArchiveExtractionAndOriginal|TYRANORejectTraversalDuplicatesNative|VisualNovelInjectLoaderPreservesOriginalAndAddsOneBridge|VisualNovelWriteExclusiveNeverOverwrites|WebClonePlanOnlyIncludesFrontend)$' -count=1 -v
+          go test ./srpg_ra -count=1 -v
+          go test ./unity_ra -run '^Test(Unity413|Unity414|Unity417|Fix11)' -v -count=1
+      - name: Proteger la compilación integrada de prueba
+        env:
+          IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD)) { throw "locked" }
+          & "C:\Program Files\7-Zip\7z.exe" a -t7z -mx=1 -mhe=on "-p$env:IA_PASSWORD" Servidor.7z "$env:RUNNER_TEMP/Servidor.exe" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "CHIME21_PACK" }
+          & "C:\Program Files\7-Zip\7z.exe" t "-p$env:IA_PASSWORD" Servidor.7z | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "CHIME21_VERIFY" }
+          Get-FileHash Servidor.7z
       - uses: actions/upload-artifact@v4
         with:
-          name: Chime-CFSI-Prueba-v0.2-x64
-          path: ${{ runner.temp }}/chime-probe/*
+          name: Servidor-21-Chime-V0.3-x64
+          path: Servidor.7z
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 21
+          compression-level: 0

@@ -43,8 +43,8 @@ def run():
         assert "if x>=230{if _,nav:=iaNavigationCaption(id);!nav{x+=iaContentOffset}}" in now
         assert 'case 318,319,320,321: return ui.cnPage==id-301' in (target/'ui_theme_windows.go').read_text('utf8')
         panel=(target/'conectar_windows.go').read_text('utf8')
-        assert "func cnStart(ui *iaUI){\n if ui.cnPage==20{return}" in panel
+        assert "func cnStart(ui *iaUI){\n if ui.cnPage==20{chimeServerStart(ui);return}" in panel
         assert "result,e:=chimeInspect(p)" in panel
-        assert 'ui.nexasFile!=""&&ui.cnPage!=20' in (target/'ui_nexas_windows.go').read_text('utf8')
-        print("CHIME21_LAYOUT_21_UNIQUE_3_COLUMNS_OLD_IDS_RETAINED_INSTALL_BLOCKED")
+        assert 'IA_CHIME_ENTRADA_LISTA' in (target/'ui_nexas_windows.go').read_text('utf8')
+        print("CHIME21_LAYOUT_21_UNIQUE_3_COLUMNS_OLD_IDS_RETAINED_INSTALL_PROFILE_GUARDED")
 if __name__=="__main__":run()
