@@ -66,6 +66,44 @@ class Tests(unittest.TestCase):
         original=signature(img,lines[0]);ImageDraw.Draw(img).rectangle((30,80,230,101),fill='white')
         # A change in one zone does not invalidate the other lines.
         self.assertTrue(same(signature(img,lines[-1]),signature(Image.new('RGB',(600,300),'#202020'),lines[-1])))
+    def test_graphic_menu_word_boxes(self):
+        from visual import ui_label,scale_rows
+        from PIL import Image
+        words=[{'text':t,'x':x,'y':20,'w':w,'h':12} for t,x,w in [('SAVE',10,30),('LOAD',47,30),('CONFIG',84,45),('SKIP',136,25)]]
+        row={'text':'SAVE LOAD CONFIG SKIP','x':10,'y':20,'w':151,'h':12,'words':words}
+        lines=region_lines([row],200,80)
+        self.assertEqual([x[0] for x in lines],['SAVE','LOAD','CONFIG','SKIP'])
+        groups=group_lines(lines);self.assertEqual(len(groups),4)
+        out,n,no,rects=render(Image.new('RGB',(200,80),'#202020'),groups,lambda s:None)
+        self.assertEqual((n,no),(4,0))
+        self.assertTrue(all(rects[i][2]<=rects[i+1][0] for i in range(3)))
+        self.assertEqual(scale_rows([row],2,2)[0]['words'][0]['x'],5)
+    def test_ansi_alias_preserves_original(self):
+        from winlaunch import compatible_path,same_file
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'ゲーム.exe';p.write_bytes(b'neutral')
+            plan=compatible_path(p,legacy=True,acp=1252,shortfn=lambda _:None)
+            self.assertEqual(plan.mode,'ansi-hardlink');self.assertTrue(same_file(plan.actual,p))
+            plan.cleanup();self.assertTrue(p.exists());self.assertFalse(plan.actual.exists())
+            p.with_suffix('.cf').write_bytes(b'config')
+            with self.assertRaises(ValueError):compatible_path(p,legacy=True,acp=1252,shortfn=lambda _:None)
+    def test_prefetch_deduplicates(self):
+        from native import Session
+        with tempfile.TemporaryDirectory() as d:
+            side=Path(d);session=Session(side,Worker())
+            try:
+                p=session.path/'scenes'/'sc1.src'
+                p.write_bytes(encode('test.ks\r\nWelcome, friend.[p]\r\nExplore the garden.[p]'))
+                session.scene(p)
+                k=hashlib.sha256(b'Welcome, friend.').hexdigest()
+                self.assertIn(k,session.preloaded)
+                self.assertNotIn(k,session.pending)
+                old=session.prefetch_count
+                session.prefetch('test.ks')
+                self.assertEqual(session.prefetch_count,old)
+                self.assertFalse(p.exists())
+                self.assertIn('Bienvenido, amigo.',decode(p.with_suffix('.map').read_bytes()))
+            finally:session.close()
     def test_child_env(self):
         import os
         env=clean_environment({'PATH':os.pathsep.join(['/bundle','/normal']),'_PYI_TEST':'x','PYTHONHOME':'bad','NORMAL':'ok'},'/bundle')

@@ -87,7 +87,10 @@ def transformed(text):
         # itself is never code, and original command/tag fragments are copied.
         k=hashlib.sha256(sp.text.encode('utf8')).hexdigest()
         parts.append(text[last:sp.start])
-        parts.append('[ia24wait key='+k+'][emb exp="global.IA24Text(\''+k+'\','+str(int(sp.choice))+')"]')
+        # A fixed hexadecimal encoding of the original text provides a
+        # literal fallback even if a restored parser refers to an absent map.
+        raw=sp.text.encode('utf-16be').hex()
+        parts.append('[ia24wait key='+k+'][emb exp="global.IA24Text(\''+k+'\','+str(int(sp.choice))+',\''+raw+'\')"]')
         mapping[k]=sp.text;choices+=sp.choice;last=sp.end
     parts.append(text[last:])
     return ''.join(parts),mapping,choices
@@ -95,10 +98,10 @@ def transformed(text):
 class Session:
     def __init__(self,side,live,template=None,wait_enabled=True):
         self.side=Path(side);self.live=live;self.nonce=uuid.uuid4().hex
-        top=side/'native-v3';top.mkdir(exist_ok=True)
+        top=side/'native-v4';top.mkdir(exist_ok=True)
         if not safe(top):raise ValueError('NATIVE_SIDE')
         self.path=top/self.nonce;self.path.mkdir()
-        self.relative='IA Traductora/.local/KIRIKIRI/native-v3/'+self.nonce+'/'
+        self.relative='IA Traductora/.local/KIRIKIRI/native-v4/'+self.nonce+'/'
         for n in ('scenes','requests','answers'):(self.path/n).mkdir()
         src=Path(template or Path(__file__).with_name('bridge.tjs'))
         if not src.is_file():
@@ -108,7 +111,7 @@ class Session:
         write(self.path/'bridge.tjs',encode(code))
         guard='try { Scripts.execStorage(System.exePath + "'+self.relative+'bridge.tjs"); } catch(e) { try { ["bridge-error"].save(System.exePath + "'+self.relative+'bridge.err"); } catch(e2) {} }'
         write(self.path/'guard.tjs',encode(guard))
-        self.known={};self.seen=set();self.pending={};self.response_count=0;self.scene_count=0;self.choices=0;self.rejected=0;self.errors=0;self.stop=threading.Event();self.stats={}
+        self.known={};self.seen=set();self.pending={};self.written=set();self.preloaded=set();self.locations={};self.orders={};self.response_count=0;self.prefetch_count=0;self.scene_count=0;self.choices=0;self.rejected=0;self.errors=0;self.stop=threading.Event();self.stats={}
     def argument(self):return "-ovr=Scripts.execStorage(System.exePath+'"+self.relative+"guard.tjs')"
     def start(self):
         self.thread=threading.Thread(target=self.loop,daemon=True,name='KAG-native-IPC');self.thread.start()
@@ -117,44 +120,69 @@ class Session:
         data=p.read_bytes();t=decode(data)
         if t is None:raise ValueError('NATIVE_ENCODING')
         return t
+    def lookup(self,s):
+        return getattr(self.live,'lookup_native',self.live.lookup)(s)
+    def enqueue(self,k,src,urgent=False):
+        if k in self.written or k in self.preloaded:return
+        if k in self.pending and not urgent:return
+        self.live.add(src,'kag-visible' if urgent else 'kag-prefetch',high=True,urgent=True,force=urgent)
+        self.pending[k]=(src,urgent,time.monotonic())
+        if not urgent:self.prefetch_count+=1
+    def prefetch(self,name,start=0,limit=48):
+        ordered=self.orders.get(name,())
+        for k in reversed(ordered[max(0,start):max(0,start)+limit]):
+            if k in self.known:self.enqueue(k,self.known[k])
     def scene(self,p):
         t=self.read_input(p)
-        # Array.save input first line is engine storage name. Exclude internal
-        # and non-KAG files even if a game asks for them.
         n,sep,body=t.partition('\n');n=n.rstrip('\r')
         if not sep or not is_scene(n) or len(n)>512 or '\x00' in n:raise ValueError('NATIVE_SCENE_NAME')
         new,mapping,choices=transformed(body)
         self.known.update(mapping)
-        # Source is validated locally and is not executed as TJS.
-        map_data='\r\n'.join(x for k,v in mapping.items() for x in (k,v))
-        write(p.with_suffix('.map'),encode(map_data))
+        ordered=list(mapping)
+        self.orders[n]=ordered
+        for i,k in enumerate(ordered):self.locations[k]=(n,i)
+        # The map carries existing translations as data, so warm dialogues
+        # do not open thousands of individual files on rapid advancement.
+        rows=[]
+        for k,v in mapping.items():
+            target=self.lookup(v)
+            if valid_target(v,target):
+                self.preloaded.add(k);self.pending.pop(k,None)
+            else:target='~'
+            rows.extend((k,v,target))
+        self.prefetch(n)
+        write(p.with_suffix('.map'),encode('\r\n'.join(rows)))
+        # Publication occurs last, after complete map and queued lookahead.
         write(p.with_suffix('.ks'),encode(new))
-        self.scene_count+=1;self.choices+=choices
-        # Only closely-following lines: no giant ahead-of-player queue.
-        first=list(mapping.items())[:36]
-        for k,v in reversed(first):
-            self.live.add(v,'kag-prefetch',high=True,urgent=True);self.pending.setdefault(k,(v,False,time.monotonic()))
-        self.seen.add(p.name)
-        # Do not retain the complete source/translated scene after TJS has read
-        # it; normal cleanup at close removes the private IPC session.
+        self.scene_count+=1;self.choices+=choices;self.seen.add(p.name)
+        for old in (p,p.with_suffix('.ready')):
+            try:old.unlink()
+            except OSError:pass
     def requests(self):
         for p in list((self.path/'requests').glob('*.rq'))[:256]:
             m=REQ.fullmatch(p.name)
             if not m or not inside_regular(p,self.path):continue
             k=m.group(1);v=self.known.get(k)
+            try:
+                request=self.read_input(p,512).splitlines()
+                if not request or request[0]!=k:continue
+                urgent=len(request)<2 or request[1]=='urgent'
+            except (OSError,ValueError):continue
             if v:
-                self.live.add(v,'kag-visible',high=True,urgent=True,force=True)
-                self.pending[k]=(v,True,time.monotonic())
+                if k in self.locations:
+                    name,i=self.locations[k];self.prefetch(name,i+1,48)
+                if urgent:self.enqueue(k,v,True)
             try:p.unlink()
             except OSError:pass
     def answers(self):
         for k,(src,urgent,started) in list(self.pending.items()):
-            value=self.live.lookup(src)
+            if k in self.written or k in self.preloaded:
+                self.pending.pop(k,None);continue
+            value=self.lookup(src)
             if valid_target(src,value):
                 write(self.path/'answers'/(k+'.txt'),encode(value))
-                self.response_count+=1;self.pending.pop(k,None)
-            elif time.monotonic()-started>30:
-                self.pending.pop(k,None)
+                self.written.add(k);self.response_count+=1;self.pending.pop(k,None)
+            elif time.monotonic()-started>30:self.pending.pop(k,None)
     def step(self):
         # Scene requests are small scripts written by engine; inputs have a
         # separate ready marker so no partial read can become a scenario.
@@ -167,15 +195,15 @@ class Session:
         if state.is_file():
             try:
                 vals=self.read_input(state,256).splitlines()
-                if len(vals)==6 and all(x.isdigit() for x in vals):self.stats=dict(zip(('scenes','transformed','applied','choices','fallback','errors'),map(int,vals)))
+                if len(vals)==8 and all(x.isdigit() for x in vals):self.stats=dict(zip(('scenes','transformed','applied','choices','fallback','errors','scene_cache_hits','wait_ms'),map(int,vals)))
             except (OSError,ValueError):pass
     def loop(self):
         while not self.stop.is_set():
             try:self.step()
             except (OSError,ValueError):self.errors+=1
-            self.stop.wait(.04 if self.pending else .08)
+            self.stop.wait(.016 if self.pending else .025)
     def diagnostics(self):
-        return {'handshake':(self.path/'bridge.ok').is_file(),'bridge_error':(self.path/'bridge.err').is_file(),'prepared':self.scene_count,'indexed':len(self.known),'responses':self.response_count,'ipc_errors':self.errors,**self.stats}
+        return {'handshake':(self.path/'bridge.ok').is_file(),'bridge_error':(self.path/'bridge.err').is_file(),'prepared':self.scene_count,'indexed':len(self.known),'responses':self.response_count,'memory_preloaded':len(self.preloaded),'prefetch':self.prefetch_count,'ipc_errors':self.errors,**self.stats}
     def close(self):
         self.stop.set()
         if hasattr(self,'thread'):self.thread.join(2)

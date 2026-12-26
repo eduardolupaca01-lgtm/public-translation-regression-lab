@@ -22,7 +22,8 @@ import (
 var kirikiriLauncherBytes []byte
 const kiriEntry="KiriKiri IA.exe"
 const kiriReceipt=".ia-kirikiri-install-v1"
-const kiriRevision="kirikiri-v0.3"
+const kiriRevision="kirikiri-v0.4"
+const kiriV02SHA="feaa6097f7ed949375c6996238d3e5d91b490ab5dfffcdd2a080150f40b128d4"
 const kiriV01SHA="8cea77abd67516e879487996f26ba15b6fe51f2dfd15ec049cbfd384371eac72"
 
 type kiriInfo struct {Family string; XP3, Signed, Loose int}
@@ -61,7 +62,7 @@ func kiriProbe(game string)(kiriInfo,error){
  if out.XP3==0&&out.Loose==0{return out,errors.New("IA_KIRIKIRI_RECURSOS_NO_VERIFICADOS")}
  return out,nil
 }
-func kiriSummary(p kiriInfo)string{return fmt.Sprintf("%s · XP3=%d · KS sueltos=%d · firmas raíz=%d. V0.3: arranque original, puente KAG nativo según perfil; F10 diagnóstico, F9 OCR auxiliar, F8 idioma. Originales intactos.",p.Family,p.XP3,p.Loose,p.Signed)}
+func kiriSummary(p kiriInfo)string{return fmt.Sprintf("%s · XP3=%d · KS sueltos=%d · firmas raíz=%d. V0.4: arranque original, puente KAG nativo con caché y avance rápido; F10 diagnóstico, F9 OCR gráfico, F8 idioma. Originales intactos.",p.Family,p.XP3,p.Loose,p.Signed)}
 
 func kiriClosed(game string)error{
  h,_,e:=probeKernel32.NewProc("CreateToolhelp32Snapshot").Call(2,0)
@@ -99,7 +100,7 @@ func kiriInstall(game string)(string,error){
  if _,x:=os.Lstat(pp);x==nil{
   if !chimeRegular(pp){return "",errors.New("IA_KIRIKIRI_ENTRADA_AJENA")}
   h:=chimeFileHash(pp)
-  if h==chimeSHA(kirikiriLauncherBytes){installed=true}else if h==kiriV01SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.1"}else if h==kiriV02SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.2"}else{return "",errors.New("IA_KIRIKIRI_ENTRADA_AJENA")}
+  if h==chimeSHA(kirikiriLauncherBytes){installed=true}else if h==kiriV01SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.1"}else if h==kiriV02SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.2"}else if h==kiriV03SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.3"}else{return "",errors.New("IA_KIRIKIRI_ENTRADA_AJENA")}
  }else if !os.IsNotExist(x){return "",x}
  if _,x:=os.Lstat(rp);x==nil{
   if !chimeRegular(rp){return "",errors.New("IA_KIRIKIRI_RECIBO_AJENO")}
@@ -138,7 +139,7 @@ func kiriReport(game string)string{
 }
 func kiriStart(ui *iaUI){
  if !ui.nexasActive||ui.nexasFile==""||ui.busy{return}
- q:="Cierra el juego. Se instalará KiriKiri IA.exe con OPUS local. V0.3 abre el original sin esperar OPUS ni crear copia. Puente KAG experimental, F10 diagnóstico, OCR auxiliar F9. Mantén Shift al abrir para iniciar sin puente. No se alteran EXE, XP3 ni firmas. Las copias y partidas anteriores se conservan. Prueba primero una partida nueva. ¿Continuar?"
+ q:="Cierra el juego. Se instalará KiriKiri IA.exe con OPUS local. V0.4 abre el original sin esperar OPUS ni crear copia. Puente KAG con caché, F10 diagnóstico, OCR gráfico F9. Compatibilidad ANSI por ruta alternativa del mismo archivo. Mantén Shift al abrir para iniciar sin puente. No se alteran EXE, XP3 ni firmas. Las copias y partidas anteriores se conservan. Prueba primero una partida nueva. ¿Continuar?"
  yes,_,_:=iaUser32.NewProc("MessageBoxW").Call(ui.hwnd,uintptr(unsafe.Pointer(iaUTF16(q))),uintptr(unsafe.Pointer(iaUTF16("Servidor · KIRIKIRI"))),0x24|0x100)
  if yes!=6{return}
  game:=ui.nexasFile;ui.busy=true;ui.nexasOutput="";iaRefreshNEXAS(ui);iaSet(ui.nexasStatus,"Verificando perfil y OPUS local...")

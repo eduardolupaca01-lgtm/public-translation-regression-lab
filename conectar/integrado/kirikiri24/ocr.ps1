@@ -33,11 +33,11 @@ try {
   $lines=@()
   foreach($line in $result.Lines) {
    if ($line.Words.Count -eq 0) { continue }
-   $l=1e9;$t=1e9;$r=0;$b=0
-   foreach($word in $line.Words) {$q=$word.BoundingRect;$l=[Math]::Min($l,$q.X);$t=[Math]::Min($t,$q.Y);$r=[Math]::Max($r,$q.X+$q.Width);$b=[Math]::Max($b,$q.Y+$q.Height)}
-   $lines+=@{text=$line.Text;x=[int]$l;y=[int]$t;w=[int]($r-$l);h=[int]($b-$t)}
+   $l=1e9;$t=1e9;$r=0;$b=0;$words=@()
+   foreach($word in $line.Words) {$q=$word.BoundingRect;$l=[Math]::Min($l,$q.X);$t=[Math]::Min($t,$q.Y);$r=[Math]::Max($r,$q.X+$q.Width);$b=[Math]::Max($b,$q.Y+$q.Height);$words+=@{text=$word.Text;x=[int]$q.X;y=[int]$q.Y;w=[int]$q.Width;h=[int]$q.Height}}
+   $lines+=@{text=$line.Text;x=[int]$l;y=[int]$t;w=[int]($r-$l);h=[int]($b-$t);words=$words}
   }
-  @{language=$engine.RecognizerLanguage.LanguageTag;lines=$lines} | ConvertTo-Json -Depth 4 -Compress
+  @{language=$engine.RecognizerLanguage.LanguageTag;lines=$lines} | ConvertTo-Json -Depth 6 -Compress
  } finally { $bitmap.Dispose() }
 } finally { $stream.Dispose() }
 

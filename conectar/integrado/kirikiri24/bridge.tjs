@@ -3,6 +3,15 @@
 global.IA24Base = System.exePath + "__IA_SESSION_PATH__";
 global.IA24Texts = %[];
 global.IA24Wait = %[];
+global.IA24Values = %[];
+global.IA24SceneCache = %[];
+global.IA24CacheOrder = [];
+global.IA24CacheHits = 0;
+global.IA24CacheChars = 0;
+global.IA24Notifications = %[];
+global.IA24Advance = 0;
+global.IA24LastStats = 0;
+global.IA24WaitMs = 0;
 global.IA24AnswerPaths = %[];
 global.IA24PollCount = %[];
 global.IA24PollAt = %[];
@@ -47,52 +56,84 @@ global.IA24Answer = function(id) {
     }
     return "";
 };
-global.IA24Stats = function() {
-    try { [global.IA24Scene,global.IA24Prepared,global.IA24Applied,global.IA24Choices,global.IA24Fallback,global.IA24Errors].save(global.IA24Base+"state.txt"); } catch(e) {}
+global.IA24Stats = function(force=false) {
+    try {
+        var now=System.getTickCount();
+        if(!force && now-global.IA24LastStats<200) return;
+        global.IA24LastStats=now;
+        [global.IA24Scene,global.IA24Prepared,global.IA24Applied,global.IA24Choices,global.IA24Fallback,global.IA24Errors,global.IA24CacheHits,global.IA24WaitMs].save(global.IA24Base+"state.txt");
+    } catch(e) {}
 };
-global.IA24Text = function(id, choice) {
+global.IA24GetValue = function(id) {
+    if(global.IA24Values[id]!==void) return global.IA24Values[id];
+    var fn=global.IA24Answer(id);
+    if(fn=="") return "";
+    var t=global.IA24Read(fn);
+    if(t!="" && t.indexOf("[")==-1 && t.indexOf("]")==-1 && t.indexOf("\\")==-1 && t.indexOf("\r")==-1 && t.indexOf("\n")==-1) {
+        global.IA24Values[id]=t;
+        return t;
+    }
+    return "";
+};
+global.IA24Notify = function(id, urgent) {
+    var now=System.getTickCount();
+    var last=global.IA24Notifications[id];
+    if(last!==void && now-last<10000) return;
+    global.IA24Notifications[id]=now;
+    [id,urgent ? "urgent" : "advance"].save(global.IA24Base+"requests/"+id+".rq");
+};
+global.IA24Skipping = function() {
+    try { return global.kag.skipMode!==void && global.kag.skipMode!=0; }
+    catch(e) { return false; }
+};
+global.IA24Decode = function(hex) {
+    var out="";
+    for(var i=0;i+3<hex.length;i+=4) out+=$ (+( "0x"+hex.substr(i,4)));
+    return out;
+};
+global.IA24Text = function(id, choice, originalHex="") {
     var src=global.IA24Texts[id];
-    if(src===void) return "";
+    if(src===void) return global.IA24Decode(originalHex);
     var result=src;
     try {
-        var fn=global.IA24Answer(id);
-        if(fn!="") {
-            var t=global.IA24Read(fn);
-            if(t!="" && t.indexOf("[")==-1 && t.indexOf("]")==-1 && t.indexOf("\\")==-1 && t.indexOf("\r")==-1 && t.indexOf("\n")==-1) {
-                result=t;
+        var value=global.IA24GetValue(id);
+        global.IA24Advance++;
+        if(value=="") {
+            global.IA24Notify(id,true);
+            // No Conductor requeue. Fast skip has zero translator wait; normal
+            // playback gets one short, bounded chance to read a pending answer.
+            if(global.IA24WaitEnabled && !global.IA24Skipping()) {
+                var begin=System.getTickCount(), until=begin+110, nextPoll=begin;
+                while(System.getTickCount()<until && value=="") {
+                    var now=System.getTickCount();
+                    if(now<nextPoll) continue;
+                    nextPoll=now+18;
+                    value=global.IA24GetValue(id);
+                }
+                global.IA24WaitMs+=System.getTickCount()-begin;
             }
-        }
+        } else if(global.IA24Advance%4==0) global.IA24Notify(id,false);
+        if(value!="") result=value;
     } catch(e) { global.IA24Errors++; }
-    global.IA24Wait[id]=void; global.IA24PollAt[id]=void;
     if(result!=src) { global.IA24Applied++; if(choice) global.IA24Choices++; }
     else global.IA24Fallback++;
     global.IA24Stats();
     return result;
 };
-global.IA24WaitTag = function(elm) {
-    try {
-        var id=elm.key;
-        if(global.IA24Texts[id]===void) return 0;
-        var now=System.getTickCount();
-        if(global.IA24PollAt[id]===void || now>=global.IA24PollAt[id]) {
-            global.IA24PollAt[id]=now+45;
-            if(global.IA24Answer(id)!="") return 0;
-        }
-        if(global.IA24Wait[id]===void) {
-            global.IA24Wait[id]=now+3000;
-            [id].save(global.IA24Base+"requests/"+id+".rq");
-        }
-        if(!global.IA24WaitEnabled || now>=global.IA24Wait[id]) return 0;
-        // Standard KAG Conductor -5: requeue and return to its event loop.
-        return -5;
-    } catch(e) { global.IA24Errors++; return 0; }
-};
+// Keep the tag for parser compatibility with existing generated scenarios.
+// It never requeues, clears a page, or alters the game's skip state.
+global.IA24WaitTag = function(elm) { return 0; };
 global.IA24Scenario = function(name) {
     var original=(global.IA24Original incontextof global.kag)(name);
     // A custom game's own scenario filter always takes precedence.
     if(original!==true && original!==1) return original;
     try {
         if(Storages.extractStorageExt(name)!=".ks" && Storages.extractStorageExt(name)!=".KS") return original;
+        if(global.IA24SceneCache[name]!==void) {
+            global.IA24CacheHits++;
+            global.IA24Stats();
+            return global.IA24SceneCache[name];
+        }
         global.IA24Stage="read-source";
         global.IA24Scene++;
         var path=global.IA24Base+"scenes/sc"+global.IA24Scene;
@@ -117,13 +158,28 @@ global.IA24Scenario = function(name) {
         global.IA24Stage="read-map";
         var map=new Array();
         map.load(path+".map");
-        if(map.count%2!=0) { global.IA24Stage="odd-map:"+map.count; return original; }
-        for(var i=0;i<map.count;i+=2) global.IA24Texts[map[i]]=map[i+1];
+        if(map.count%3!=0) { global.IA24Stage="bad-map:"+map.count; return original; }
+        for(var i=0;i<map.count;i+=3) {
+            global.IA24Texts[map[i]]=map[i+1];
+            if(map[i+2]!="~") global.IA24Values[map[i]]=map[i+2];
+        }
         global.IA24Stage="read-transformed";
         var text=global.IA24Read(sceneFile);
         global.IA24Stage="prepared";
         global.IA24Prepared++;
-        global.IA24Stats();
+        // Keep bounded immutable scenario results for repeated calls/jumps.
+        if(text.length<=4000000) {
+            while(global.IA24CacheOrder.count>0 && (global.IA24CacheOrder.count>=96 || global.IA24CacheChars+text.length>8000000)) {
+                var old=global.IA24CacheOrder[0];
+                global.IA24CacheChars-=global.IA24SceneCache[old].length;
+                global.IA24SceneCache[old]=void;
+                global.IA24CacheOrder.erase(0);
+            }
+            global.IA24SceneCache[name]=text;
+            global.IA24CacheOrder.add(name);
+            global.IA24CacheChars+=text.length;
+        }
+        global.IA24Stats(true);
         return text;
     } catch(e) { global.IA24LastError=e.message; global.IA24Errors++; global.IA24Stats(); return original; }
 };
@@ -134,6 +190,6 @@ try {
         global.IA24Original=global.kag.onConductorScenarioLoad;
         global.kag.tagHandlers.ia24wait=(global.IA24WaitTag incontextof global.kag);
         global.kag.onConductorScenarioLoad=(global.IA24Scenario incontextof global.kag);
-        ["native-v3"].save(global.IA24Base+"bridge.ok");
+        ["native-v4"].save(global.IA24Base+"bridge.ok");
     }
 } catch(e) { try { ["install-error"].save(global.IA24Base+"bridge.err"); } catch(e2) {} }

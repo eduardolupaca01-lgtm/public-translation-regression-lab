@@ -1,10 +1,10 @@
-"""KIRIKIRI IA V0.3 — original game + prioritized live OCR."""
+"""KIRIKIRI IA V0.4 — original game + prioritized live OCR."""
 import os,sys,ctypes,time,json,hashlib,subprocess,threading
 from pathlib import Path
 import resources as res
 from kag import candidate
 import translate as opus
-REV='kirikiri-v0.3'
+REV='kirikiri-v0.4'
 RECEIPT='.ia-kirikiri-install-v1'
 
 def verify(self,root,side):
@@ -54,7 +54,7 @@ class LiveWork:
         with self.guard:
             if self.stop.is_set():return
             if urgent:
-                if s in self.targets:return
+                if s in self.targets and not origin.startswith("kag-"):return
                 now=time.monotonic()
                 if not force and now-self.urgent.get(s,-100)<5:return
                 self.urgent[s]=now
@@ -63,7 +63,11 @@ class LiveWork:
             elif urgent and len(self.buffer)<1000:self.buffer[s]=True
     def lookup(self,s):
         with self.guard:
-            if not self.work or s in self.targets:return None
+            if s in self.targets:return None
+            return self.lookup_native(s)
+    def lookup_native(self,s):
+        with self.guard:
+            if not self.work:return None
             t=self.work.lookup(s)
             if t:return t
             t=self.work.complete(s)
@@ -84,14 +88,14 @@ def main():
     from hud import HUD
     from visual import Visual
     from native import Session,profile
-    from winlaunch import reset_dll_directory,spawn_game,Tracker,game_running,processes
+    from winlaunch import reset_dll_directory,spawn_game,Tracker,game_running,processes,compatible_path
     from PIL import Image,ImageDraw,ImageFont,ImageGrab,ImageFilter
     try:ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
     except Exception:pass
     self=Path(sys.executable).absolute();root=self.parent;side=root/'IA Traductora'/'.local'/'KIRIKIRI'
     if not all(res.safe(d) and d.is_dir() for d in (root,root/'IA Traductora',side.parent,side)):raise ValueError('DIRECTORIO_NO_VERIFICADO')
-    mutex=lock(root);live=LiveWork();hud=None;vis=None;proc=None;catalog_info={};worker_thread=None;session=None;prof={};profiles={}
-    state={'schema':'ia-kirikiri-live-v3','motor':24,'revision':REV,'copia':False,'native':{'fragmentos':0,'opciones':0},'modo':'kag-native-ipc+ocr-respaldo'}
+    mutex=lock(root);live=LiveWork();hud=None;vis=None;proc=None;catalog_info={};worker_thread=None;session=None;prof={};profiles={};launchpath=None;tracker=None
+    state={'schema':'ia-kirikiri-live-v4','motor':24,'revision':REV,'copia':False,'native':{'fragmentos':0,'opciones':0},'modo':'kag-native-ipc+ocr-respaldo'}
     def report(**kwargs):
         state.update(kwargs)
         try:res.jwrite(side/'diagnostico.json',state)
@@ -132,9 +136,9 @@ def main():
                 catalog_info['estado']='indexado'
             except Exception as e:live.status='worker-error:'+type(e).__name__;catalog_info['estado']='error:'+type(e).__name__
         worker_thread=threading.Thread(target=prepare,daemon=True);worker_thread.start()
-        preexisting=set(processes());proc=spawn_game(exe,flags);elapsed=round((time.monotonic()-start)*1000)
-        report(state='original_iniciado',startup_ms=elapsed,limite_ms=15000,limite_superado=elapsed>15000,original=True,profile=prof,safe_mode=safe_mode,launch_flags=[v for v in flags if not v.startswith('-ovr=')])
-        tracker=Tracker(exe,proc,preexisting)
+        launchpath=compatible_path(exe);preexisting=set(processes());proc=spawn_game(exe,flags,launchpath.actual);elapsed=round((time.monotonic()-start)*1000)
+        report(state='original_iniciado',startup_ms=elapsed,limite_ms=15000,limite_superado=elapsed>15000,original=True,path_mode=launchpath.mode,profile=prof,safe_mode=safe_mode,launch_flags=[v for v in flags if not v.startswith('-ovr=')])
+        tracker=Tracker(exe,proc,preexisting,launchpath.actual)
         try:hud=HUD()
         except Exception as e:report(hud_error=type(e).__name__)
         if hud:
@@ -148,7 +152,7 @@ def main():
                 nd=session.diagnostics() if session else {}
                 if hud:
                     d=hud.diagnostics()
-                    info=f'KIRIKIRI V0.3 · OPUS {c["opus"]}\nInicio original: {elapsed/1000:.1f}s · Sin copia\nListos {c["ready"]}/{c["indexed"]} · Pend. {c["pending"]}\nNativo: {"conectado" if nd.get("handshake") else "sin conexion"} · escenas {nd.get("prepared",0)}\nTexto nativo {nd.get("applied",0)} · opciones {nd.get("choices",0)}\nOCR F9: {vis.status if vis else "no disponible"}\nF8 idioma: {vis.lang if vis else "-"}\nEscaneos {vis.scans if vis else 0} · visibles {vis.applied if vis else 0}\nMostrados total {vis.total if vis else 0} · no caben {vis.no_fit if vis else 0}'
+                    info=f'KIRIKIRI V0.4 · OPUS {c["opus"]}\nInicio original: {elapsed/1000:.1f}s · Sin copia\nListos {c["ready"]}/{c["indexed"]} · Pend. {c["pending"]}\nNativo: {"conectado" if nd.get("handshake") else "sin conexion"} · escenas {nd.get("prepared",0)} · caché {nd.get("scene_cache_hits",0)}\nTexto nativo {nd.get("applied",0)} · opciones {nd.get("choices",0)}\nOCR F9: {vis.status if vis else "no disponible"}\nF8 idioma: {vis.lang if vis else "-"}\nEscaneos {vis.scans if vis else 0} · visibles {vis.applied if vis else 0}\nMostrados total {vis.total if vis else 0} · no caben {vis.no_fit if vis else 0}'
                     hud.tick(tracker.pid,info)
                 report(state='jugando',opus=c,**dict(catalog_info),ocr=vis.diagnostics() if vis else {},native=nd,hud=hud.diagnostics() if hud else {},tracked=len(tracker.live),window_found=tracker.ever)
                 last=now
@@ -166,6 +170,7 @@ def main():
             except Exception:pass
         if hud:hud.close()
         if session:session.close()
+        if launchpath and (proc is None or proc.poll() is not None and (tracker is None or not tracker.live)):launchpath.cleanup()
         live.close()
         ctypes.windll.kernel32.ReleaseMutex(ctypes.c_void_p(mutex));ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(mutex))
 

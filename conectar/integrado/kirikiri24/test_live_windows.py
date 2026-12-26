@@ -2,7 +2,7 @@
 import ctypes as C,os,time,tempfile
 from pathlib import Path
 from PIL import Image,ImageDraw,ImageFont
-from visual import OCR,render,region_lines,group_lines,signature,same
+from visual import OCR,render,region_lines,group_lines,signature,same,scale_rows
 from layered import Layer
 from winlaunch import clean_environment,reset_dll_directory,fg_pid
 
@@ -37,6 +37,18 @@ def run():
                 assert pid==ocr.proc.pid
                 assert all(any('garden' in l['text'].lower() for l in r['lines']) for r in (a,b))
                 print('KIRIKIRI_PERSISTENT_OCR_TWO_FRAMES_OK',flush=True)
+                # Small bitmap buttons rendered on one horizontal line; OCR
+                # words are split and each translation stays inside its box.
+                buttons=Image.new('RGB',(520,100),'#202020');d=ImageDraw.Draw(buttons)
+                small=ImageFont.truetype(str(Path(os.environ['WINDIR'])/'Fonts'/'segoeui.ttf'),19)
+                for x,label in [(15,'SAVE'),(105,'LOAD'),(195,'CONFIG'),(325,'SKIP')]:d.text((x,35),label,font=small,fill='white')
+                buttons.resize((1040,200),Image.Resampling.LANCZOS).save(p)
+                result=ocr.read(p);lines=region_lines(scale_rows(result['lines'],2,2),520,100)
+                assert {v[0].upper() for v in lines}>={'SAVE','LOAD','CONFIG','SKIP'},lines
+                patch,n,nofit,rects=render(buttons,group_lines(lines),lambda _:None)
+                assert n>=4 and nofit==0,(n,nofit,lines)
+                assert all(not (a[0]<b[2] and a[2]>b[0] and a[1]<b[3] and a[3]>b[1]) for i,a in enumerate(rects) for b in rects[i+1:])
+                print('KIRIKIRI_REAL_OCR_BITMAP_MENU_FOUR_SEPARATE_LABELS_OK',flush=True)
         finally:ocr.close()
     finally:layer.close();root.destroy()
 if __name__=='__main__':run()

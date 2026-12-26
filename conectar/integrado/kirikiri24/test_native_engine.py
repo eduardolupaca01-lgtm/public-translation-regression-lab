@@ -7,9 +7,13 @@ from native import Session
 from kag import encode,decode
 from winlaunch import clean_environment
 class Neutral:
-    def __init__(self):self.requests=[]
-    def add(self,s,origin,**kw):self.requests.append((s,origin))
-    def lookup(self,s):return {'Welcome, friend.':'Bienvenido, amigo.','Explore':'Explorar'}.get(s)
+    def __init__(self):self.requests=[];self.delayed=None
+    def add(self,s,origin,**kw):
+        self.requests.append((s,origin))
+        if s=='A new passage.' and self.delayed is None:self.delayed=time.monotonic()+.8
+    def lookup(self,s):
+        if s=='A new passage.':return 'Un nuevo pasaje.' if self.delayed and time.monotonic()>=self.delayed else None
+        return {'Welcome, friend.':'Bienvenido, amigo.','Explore':'Explorar'}.get(s)
 def main():
     original=Path(sys.argv[1])
     with tempfile.TemporaryDirectory(prefix='ia-kag-engine-') as d:
@@ -21,15 +25,16 @@ def main():
         data=root/'data';data.mkdir()
         side=root/'IA Traductora'/'.local'/'KIRIKIRI';side.mkdir(parents=True)
         worker=Neutral();session=Session(side,worker,wait_enabled=True);session.start()
-        text='*start\r\nWelcome, friend.[p]\r\n[link target=*next]Explore[endlink]\r\n[iscript]\r\nvar marker = "not dialogue";\r\n[endscript]\r\n*next\r\n'
+        text='*start\r\nWelcome, friend.[p]\r\n[link target=*next]Explore[endlink]\r\nA new passage.[p]\r\n[iscript]\r\nvar marker = "not dialogue";\r\n[endscript]\r\n*next\r\n'
         (data/'neutral.ks').write_bytes(encode(text))
         k=hashlib.sha256(b'Welcome, friend.').hexdigest()
         c=hashlib.sha256(b'Explore').hexdigest()
+        cold=hashlib.sha256(b'A new passage.').hexdigest()
         # The standard -ovr evaluation and event dispatch are executed in a real
         # TJS interpreter. An initialized KAG-like fixture has the same callback
         # contract; where KAGParser is available, exercise the actual lexer too.
         ts='''class NeutralKag {
- var tagHandlers;
+ var tagHandlers; var skipMode=0;
  function NeutralKag() { tagHandlers=%[]; tagHandlers.ch=function(elm) { return 0; }; }
  function onConductorScenarioLoad(name) { return true; }
 }
@@ -43,16 +48,29 @@ try {
  if(!check || result.indexOf("ia24wait")==-1 || result.indexOf("var marker")==-1 || result.indexOf("target=*next")==-1) throw new Exception("scene; type="+typeof result+"; stage="+global.IA24Stage+"; detail="+global.IA24LastError+"; result="+result);
  var elm=%[]; elm.key="KEY_ONE";
  var begin=System.getTickCount();
- while(global.kag.tagHandlers.ia24wait(elm)==-5 && System.getTickCount()-begin<4000) {}
+ if(global.kag.tagHandlers.ia24wait(elm)!=0) throw new Exception("requeue");
  var a=global.IA24Text("KEY_ONE",0);
  var b=global.IA24Text("KEY_TWO",1);
  if(a!="Bienvenido, amigo." || b!="Explorar") throw new Exception("translation; a="+a+"; b="+b+"; stage="+global.IA24Stage+"; detail="+global.IA24LastError);
- ["NATIVE_OK",a,b].save(System.exePath+"neutral-result.txt");
+ // Reload the same scenario 40 times: no new IPC, same result.
+ for(var j=0;j<40;j++) if(global.kag.onConductorScenarioLoad("neutral.ks")!=result) throw new Exception("cache");
+ global.kag.skipMode=4;
+ var t0=System.getTickCount();
+ var cold=global.IA24Text("KEY_COLD",0);
+ var elapsed=System.getTickCount()-t0;
+ if(cold!="A new passage." || elapsed>180) throw new Exception("cold fallback "+cold+" "+elapsed);
+ if(global.IA24Text("missing",0,"00480069")!="Hi") throw new Exception("literal fallback");
+ var until=System.getTickCount()+1350;
+ while(System.getTickCount()<until) {}
+ var later=global.IA24Text("KEY_COLD",0);
+ if(later!="Un nuevo pasaje.") throw new Exception("late translation "+later);
+ global.IA24Stats(true);
+ ["NATIVE_OK",a,b,cold,later,elapsed].save(System.exePath+"neutral-result.txt");
 } catch(e) {
  ["NATIVE_FAIL",e.message].save(System.exePath+"neutral-result.txt");
 }
 System.exit();
-'''.replace('KEY_ONE',k).replace('KEY_TWO',c)
+'''.replace('KEY_ONE',k).replace('KEY_TWO',c).replace('KEY_COLD',cold)
         (data/'startup.tjs').write_bytes(encode(ts))
         start=time.monotonic();proc=subprocess.Popen([str(engine),session.argument(),'-debugwin=no'],cwd=root,env=clean_environment())
         try:
@@ -71,9 +89,12 @@ System.exit();
                         print('NEUTRAL_DEBUG',p.name,repr(decode(p.read_bytes())),flush=True)
             assert val and val.startswith('NATIVE_OK'),(val,session.diagnostics())
             assert session.diagnostics()['handshake'] and session.diagnostics()['prepared']==1
-            assert session.diagnostics()['indexed']==2
+            assert session.diagnostics()['indexed']==3
+            assert session.diagnostics()['scene_cache_hits']==40
+            assert session.diagnostics()['fallback']==1
+            assert session.diagnostics()['applied']==3
             assert (data/'neutral.ks').read_bytes()==encode(text)
-            print('KIRIKIRI_REAL_TJS_NATIVE_SCENE_DIALOGUE_CHOICES_OK',session.diagnostics(),flush=True)
+            print('KIRIKIRI_REAL_TJS_CACHE_FAST_SKIP_FALLBACK_OK',session.diagnostics(),flush=True)
         finally:
             if proc.poll() is None:proc.terminate()
             proc.wait(timeout=10);session.close()
