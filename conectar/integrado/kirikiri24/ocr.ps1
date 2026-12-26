@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Image,[string]$Language="en-US")
+param([string]$Image,[string]$Language="en-US",[switch]$Server)
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
@@ -22,6 +22,7 @@ function Await($operation,[Type]$type) {
 $engine=[Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage([Windows.Globalization.Language]::new($Language))
 if (!$engine) { $engine=[Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages() }
 if (!$engine) { throw 'OCR_LANGUAGE_NOT_INSTALLED' }
+function Recognize($Image) {
 $file=Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($Image)) ([Windows.Storage.StorageFile])
 $stream=Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
 try {
@@ -39,3 +40,10 @@ try {
   @{language=$engine.RecognizerLanguage.LanguageTag;lines=$lines} | ConvertTo-Json -Depth 4 -Compress
  } finally { $bitmap.Dispose() }
 } finally { $stream.Dispose() }
+
+}
+if ($Server) {
+  while ($null -ne ($line=[Console]::ReadLine())) {
+    try { $req=$line | ConvertFrom-Json; Recognize $req.image } catch { @{error='OCR_FRAME_FAILED'} | ConvertTo-Json -Compress }
+  }
+} else { Recognize $Image }

@@ -4,7 +4,8 @@ from pathlib import Path
 from kag import parse,apply,encode,decode,valid_target
 from xp3 import index,script,write_patch
 from resources import Catalog
-from visual import region_lines
+from visual import region_lines,group_lines,bounds,render,signature,same
+from winlaunch import clean_environment
 
 class Worker:
     def lookup(self,s):return {'Welcome, friend.':'Bienvenido, amigo.','Explore':'Explorar','Go home':'Volver a casa','A peaceful morning.':'Una manana tranquila.'}.get(s)
@@ -54,6 +55,21 @@ class Tests(unittest.TestCase):
     def test_ocr_regions(self):
         rows=[{'text':'Go home','x':45,'y':100,'w':100,'h':20},{'text':'https://invalid','x':1,'y':1,'w':30,'h':12},{'text':'Explore','x':500,'y':100,'w':200,'h':20}]
         self.assertEqual(region_lines(rows,600,400),[('Go home',45,100,100,20)])
+    def test_live_dialogue_multiline(self):
+        from PIL import Image,ImageDraw
+        lines=[('Welcome to the',30,80,200,22),('garden, friend.',31,107,210,21),('Leave',300,200,90,26)]
+        groups=group_lines(lines);self.assertEqual(len(groups),2)
+        self.assertEqual(bounds(groups[0])[0],'Welcome to the garden, friend.')
+        img=Image.new('RGB',(600,300),'#202020')
+        out,n,fail,_=render(img,groups,lambda s:'Bienvenido al jardin, amigo.' if s.startswith('Welcome') else 'Salir')
+        self.assertEqual(n,2);self.assertEqual(fail,0);self.assertEqual(out.getpixel((0,0)),(0,0,0,0))
+        original=signature(img,lines[0]);ImageDraw.Draw(img).rectangle((30,80,230,101),fill='white')
+        # A change in one zone does not invalidate the other lines.
+        self.assertTrue(same(signature(img,lines[-1]),signature(Image.new('RGB',(600,300),'#202020'),lines[-1])))
+    def test_child_env(self):
+        import os
+        env=clean_environment({'PATH':os.pathsep.join(['/bundle','/normal']),'_PYI_TEST':'x','PYTHONHOME':'bad','NORMAL':'ok'},'/bundle')
+        self.assertEqual(env['PATH'],'/normal');self.assertNotIn('_PYI_TEST',env);self.assertNotIn('PYTHONHOME',env);self.assertEqual(env['NORMAL'],'ok')
     def test_patch_ambiguity(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);p=root/'data.xp3';write_patch(p,[('scene.ks',b'A peaceful morning.')])

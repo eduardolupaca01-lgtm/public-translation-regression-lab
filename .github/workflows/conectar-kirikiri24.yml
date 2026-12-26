@@ -1,7 +1,7 @@
-name: Servidor 24 · KIRIKIRI V0.1
+name: Servidor 24 · KIRIKIRI V0.2
 on:
   push:
-    branches: [feature/kirikiri24-v01]
+    branches: [feature/kirikiri24-v02]
     paths: ['conectar/integrado/kirikiri24/**', '.github/workflows/conectar-kirikiri24.yml']
   workflow_dispatch:
 permissions:
@@ -24,7 +24,7 @@ jobs:
         with:
           go-version: '1.23.2'
           cache: false
-      - name: Verificar exactamente Servidor 23 WOLF V41.1
+      - name: Verificar exactamente Servidor 24 KIRIKIRI V0.1
         env:
           GH_TOKEN: ${{ github.token }}
           IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
@@ -34,14 +34,14 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD)) { throw "locked" }
           $location=Join-Path $env:RUNNER_TEMP "base22-r22"
           New-Item -ItemType Directory -Path $location | Out-Null
-          gh run download 51993280740 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name Servidor-23-WOLF-V41.1-x64 --dir $location
+          gh run download 52005005370 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name Servidor-24-KIRIKIRI-V0.1-x64 --dir $location
           if ($LASTEXITCODE -ne 0) { throw "LATEST_UNITY21A_ARTIFACT_UNAVAILABLE" }
           $archive=Join-Path $location "Servidor.7z"
-          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '0eaa5b3f5c348bd0b69ba3a8fb7bf7d4f534611ba214c869eeb35e0938a3a408') { throw "UNITY21A_ARCHIVE_HASH" }
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '1adca9a7db17c916d31b9b2a66e290eb4ab0f1a6775fb5982c037a6cb2ca797c') { throw "UNITY21A_ARCHIVE_HASH" }
           & "C:\Program Files\7-Zip\7z.exe" e "-p$env:IA_PASSWORD" "-o$location" -y $archive Servidor.exe | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "UNITY21A_DECRYPT" }
           $exe=Join-Path $location "Servidor.exe"
-          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne "13943268f8f0156333b95c67b84c154ba96a974063da5df6449767d69c029c9f") {throw "UNITY21A_EXE_HASH"}
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne "157c78cc6bac1dfea16c77d5b59baeeb6fa363747852cccc7a5bb59a7ab36749") {throw "UNITY21A_EXE_HASH"}
           "CN_SERVER=$exe" >> $env:GITHUB_ENV
           Write-Output "VERIFIED_EXACT22_UNITY21A_ARTIFACT"
       - name: Preparar la base para integrar Chime y Unreal y verificar los 22 motores
@@ -71,12 +71,16 @@ jobs:
           python tests.py
           python test_windows_ocr.py
           python -c "from pathlib import Path; p=Path('../lancarse23/hud.py'); Path('hud.py').write_text(p.read_text(encoding='utf8').replace('LANCARSE','KIRIKIRI').replace('Lancarse','Kirikiri'),encoding='utf8')"
+          python test_live_windows.py
           $dep=Join-Path $env:RUNNER_TEMP "kirikiri-launcher"
           $ocrPath=(Resolve-Path "ocr.ps1").Path
           python -m PyInstaller --noconfirm --clean --onefile --noconsole --name KiriKiriIA --paths ../unreal22 --add-data "$ocrPath;." --distpath "$dep/dist" --workpath "$dep/build" --specpath $dep launch.py
           $launcher=Join-Path $dep "dist/KiriKiriIA.exe"
           $smoke=Start-Process -FilePath $launcher -ArgumentList '--self-test' -Wait -PassThru
           if ($smoke.ExitCode -ne 0) {throw "KIRIKIRI24_LAUNCHER_SELF_TEST"}
+          $fixture=Join-Path $dep "neutral-game.exe"
+          go build -ldflags "-H=windowsgui" -o $fixture test_game_fixture.go
+          python test_launch_windows.py $launcher $fixture
           "KIRIKIRI_LAUNCHER=$launcher" >> $env:GITHUB_ENV
       - name: Compilar Servidor.exe con 24 motores
         working-directory: servidor_v2
@@ -110,7 +114,7 @@ jobs:
           Get-FileHash Servidor.7z
       - uses: actions/upload-artifact@v4
         with:
-          name: Servidor-24-KIRIKIRI-V0.1-x64
+          name: Servidor-24-KIRIKIRI-V0.2-x64
           path: Servidor.7z
           if-no-files-found: error
           retention-days: 21

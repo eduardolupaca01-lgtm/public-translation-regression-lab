@@ -18,7 +18,7 @@ import menu24
 from build_server22 import launcher_bytes
 from integrar import overlay,ui,run
 from overlay22 import apply
-BASE_SHA="13943268f8f0156333b95c67b84c154ba96a974063da5df6449767d69c029c9f"
+BASE_SHA="157c78cc6bac1dfea16c77d5b59baeeb6fa363747852cccc7a5bb59a7ab36749"
 def verify_catalog(base,head):
  raw=head.read_bytes();key=b'[{"Arch":"x86","ArchiveSHA256":'
  assert raw.count(key)==1

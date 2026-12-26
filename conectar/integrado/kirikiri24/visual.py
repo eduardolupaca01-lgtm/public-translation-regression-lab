@@ -1,160 +1,200 @@
-"""Opt-in, client-local, click-through visual OCR. Never edits game data."""
-import os,ctypes,json,subprocess,time,tempfile,threading,queue,sys,math
+"""Local OCR on the game's verified foreground client; no game-file writes."""
+import os,ctypes,json,subprocess,time,tempfile,threading,queue,sys,re
 from pathlib import Path
 from kag import candidate,valid_target
+from winlaunch import clean_environment
 
 def region_lines(rows,w,h):
     out=[]
     for a in rows:
-        try:
-            s=str(a['text']).strip();x,y,bw,bh=(int(a[k]) for k in ('x','y','w','h'))
+        try:s=str(a['text']).strip();x,y,bw,bh=(int(a[k]) for k in ('x','y','w','h'))
         except (ValueError,TypeError,KeyError):continue
-        if not candidate(s,True) or s.endswith((':','：')) or not (0<=x<x+bw<=w and 0<=y<y+bh<=h and bw>=8 and 9<=bh<=120):continue
-        if len(s)<2 and s not in ('I',):continue
+        if not candidate(s,True) or s.endswith((':','：')) or not (0<=x<x+bw<=w and 0<=y<y+bh<=h and bw>=8 and 9<=bh<=160):continue
+        if len(s)<2 and s!='I':continue
         out.append((s,x,y,bw,bh))
-    return out[:70]
+    # Multiline dialogue is translated together with a bounded, coherent fit.
+    return sorted(out,key=lambda a:(a[2],a[1]))[:90]
+
+def ocr_command(language):
+    src=Path(getattr(sys,'_MEIPASS',Path(__file__).parent))/'ocr.ps1'
+    return [str(Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32'/'WindowsPowerShell'/'v1.0'/'powershell.exe'),'-NoProfile','-NonInteractive','-ExecutionPolicy','RemoteSigned','-File',str(src),'-Language',language]
 
 def ocr_file(path,language='en-US'):
-    src=Path(getattr(sys,'_MEIPASS',Path(__file__).parent))/'ocr.ps1'
-    command=[str(Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32'/'WindowsPowerShell'/'v1.0'/'powershell.exe'),'-NoProfile','-NonInteractive','-ExecutionPolicy','RemoteSigned','-File',str(src),'-Image',str(path),'-Language',language]
-    # Use the locally authored script; no persistent policy is changed.
-    result=subprocess.run(command,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=18,creationflags=0x08000000)
+    result=subprocess.run(ocr_command(language)+['-Image',str(path)],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=20,creationflags=0x08000000,env=clean_environment())
     if result.returncode:raise RuntimeError('OCR_NO_DISPONIBLE')
     obj=json.loads(result.stdout.decode('utf-8-sig'))
     if not isinstance(obj.get('lines'),list):raise ValueError('OCR_RESPONSE')
     return obj
 
+class OCR:
+    def __init__(self,language):self.language=language;self.proc=None;self.outputs=None
+    def read(self,path):
+        if not self.proc or self.proc.poll() is not None:
+            self.close();self.outputs=queue.Queue()
+            proc=subprocess.Popen(ocr_command(self.language)+['-Server'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,creationflags=0x08000000,env=clean_environment())
+            self.proc=proc;out=self.outputs
+            def reader():
+                for line in iter(proc.stdout.readline,b''):out.put(line)
+                out.put(None)
+            threading.Thread(target=reader,daemon=True).start()
+        try:
+            self.proc.stdin.write(json.dumps({'image':str(path)},ensure_ascii=True).encode()+b'\n');self.proc.stdin.flush()
+            line=self.outputs.get(timeout=12)
+            if not line:raise RuntimeError('OCR_EXIT')
+            obj=json.loads(line.decode('utf-8-sig'))
+            if not isinstance(obj.get('lines'),list):raise RuntimeError('OCR_FRAME')
+            return obj
+        except Exception:
+            self.close();raise
+    def close(self):
+        if self.proc:
+            try:self.proc.terminate()
+            except OSError:pass
+            self.proc=None
+
 def thumb(img):
     from PIL import Image
-    return img.convert('L').resize((32,18),Image.Resampling.BILINEAR).tobytes()
+    return img.convert('L').resize((40,24),Image.Resampling.BILINEAR).tobytes()
 
 def signature(img,line):
+    from PIL import Image,ImageFilter
     _,x,y,w,h=line
-    return thumb(img.crop((x,y,x+w,y+h)))
+    c=img.crop((x,y,x+w,y+h)).convert('L').filter(ImageFilter.FIND_EDGES)
+    return c.resize((48,14),Image.Resampling.BILINEAR).tobytes()
 
-def same(a,b):
-    return len(a)==len(b) and sum(abs(x-y) for x,y in zip(a,b))<=len(a)*3
+def same(a,b,tol=5):
+    return len(a)==len(b) and sum(abs(x-y) for x,y in zip(a,b))<=len(a)*tol
+
+def group_lines(lines):
+    groups=[]
+    for l in lines:
+        if groups:
+            prev=groups[-1][-1];_,x,y,w,h=l;_,px,py,pw,ph=prev
+            # Same column, close baseline; no joining independent buttons.
+            if y>=py+ph*.65 and y-(py+ph)<=max(h,ph)*.65 and abs(h-ph)<=max(h,ph)*.5 and abs(x-px)<=max(25,ph*2) and max(0,min(x+w,px+pw)-max(x,px))>=min(w,pw)*.4:
+                groups[-1].append(l);continue
+        groups.append([l])
+    return groups
+
+def bounds(group):
+    x=min(a[1] for a in group);y=min(a[2] for a in group);r=max(a[1]+a[3] for a in group);b=max(a[2]+a[4] for a in group)
+    return (' '.join(a[0] for a in group),x,y,r-x,b-y)
+
+def wrap(draw,font,text,width):
+    lines=[];line=''
+    for word in text.split():
+        cand=(line+' '+word).strip()
+        if draw.textlength(cand,font=font)<=width:line=cand
+        else:
+            if line:lines.append(line)
+            if draw.textlength(word,font=font)>width:return []
+            line=word
+    if line:lines.append(line)
+    return lines
+
+def render(img,groups,lookup,badge=None):
+    from PIL import Image,ImageDraw,ImageFont,ImageStat
+    out=Image.new('RGBA',img.size,(0,0,0,0));draw=ImageDraw.Draw(out);n=0;nofit=0;positions=[]
+    for group in groups:
+        s,x,y,w,h=bounds(group);translated=lookup(s)
+        if not valid_target(s,translated):continue
+        l=max(0,x-4);t=max(0,y-3);r=min(img.width,x+w+5);b=min(img.height,y+h+5)
+        if badge and l<badge[2] and r>badge[0] and t<badge[3] and b>badge[1]:continue
+        # Sample border, not glyphs; preserve the actual text rectangle.
+        band=img.crop((max(0,l-5),max(0,t-5),min(img.width,r+5),max(1,t))).convert('RGB') if t>0 else img.crop((l,t,r,b)).convert('RGB')
+        rgb=tuple(int(v) for v in ImageStat.Stat(band).median);color=(248,248,248) if sum(rgb)<400 else (15,15,20)
+        f=None;lines=[];step=0
+        line_h=max(a[4] for a in group);fontpath=Path(os.environ.get('WINDIR',r'C:\Windows'))/'Fonts'/'segoeui.ttf'
+        for size in range(min(70,max(9,line_h+2)),8,-1):
+            try:font=ImageFont.truetype(str(fontpath),size)
+            except OSError:font=ImageFont.load_default(size=size)
+            ls=wrap(draw,font,translated,max(1,r-l-4));a,des=font.getmetrics();st=max(1,a+des-1)
+            if ls and len(ls)*st<=b-t-1:f=font;lines=ls;step=st;break
+        if not f:nofit+=1;continue
+        draw.rectangle((l,t,r-1,b-1),fill=rgb+(255,))
+        yy=t+(b-t-step*len(lines))//2
+        for line in lines:
+            draw.text((l+2,yy),line,font=f,fill=color+(255,),anchor='lt');yy+=step
+        n+=1;positions.append((l,t,r,b))
+    return out,n,nofit,positions
 
 class Visual:
-    def __init__(self,root,pid,work,hud,enabled,language):
-        import tkinter as tk
-        from ctypes import wintypes as wt
-        self.root=root;self.pid=pid;self.work=work;self.hud=hud;self.enabled=enabled;self.lang=language
-        self.U=ctypes.windll.user32;self.U.GetForegroundWindow.restype=wt.HWND
-        self.U.GetAncestor.argtypes=[wt.HWND,wt.UINT];self.U.GetAncestor.restype=wt.HWND
-        self.U.GetWindowThreadProcessId.argtypes=[wt.HWND,ctypes.POINTER(wt.DWORD)]
-        self.U.GetAsyncKeyState.restype=ctypes.c_short
-        self.U.SetWindowPos.argtypes=[wt.HWND,wt.HWND,ctypes.c_int,ctypes.c_int,ctypes.c_int,ctypes.c_int,wt.UINT]
-        self.wt=wt
-        self.top=tk.Toplevel(root);self.top.withdraw();self.top.overrideredirect(True)
-        self.keycolor='#ff00ff';self.top.configure(bg=self.keycolor)
-        self.top.attributes('-transparentcolor',self.keycolor)
-        self.canvas=tk.Canvas(self.top,bg=self.keycolor,highlightthickness=0);self.canvas.pack(fill='both',expand=True)
-        self.top.update_idletasks();self.hwnd=self.U.GetAncestor(self.top.winfo_id(),2)
-        get=self.U.GetWindowLongW;get.argtypes=[wt.HWND,ctypes.c_int];get.restype=ctypes.c_long
-        setlong=self.U.SetWindowLongW;setlong.argtypes=[wt.HWND,ctypes.c_int,ctypes.c_long];setlong.restype=ctypes.c_long
-        setlong(self.hwnd,-20,get(self.hwnd,-20)|0x20|0x80|0x08000000|0x80000)
-        self.holding=False;self.hidden=True;self.last=0;self.epoch=0;self.active=None;self.pending=False;self.response=queue.Queue();self.current=None
-        self.image=None;self.status='F9 activa OCR' if not enabled else 'OCR preparando';self.scans=0;self.recognized=0;self.applied=0;self.fails=0;self.last_failure=0
+    def __init__(self,tracker,work,hud,enabled=True,language='en-US'):
+        from layered import Layer
+        self.tracker=tracker;self.work=work;self.hud=hud;self.enabled=enabled;self.lang=language;self.layer=Layer();self.ocr=OCR(language)
+        self.U=ctypes.WinDLL('user32',use_last_error=True);self.U.GetAsyncKeyState.restype=ctypes.c_short
+        self.holding=False;self.lang_held=False;self.last=0;self.nextscan=0;self.epoch=0;self.active=None;self.pending=False;self.response=queue.Queue()
+        self.current=[];self.status='OCR preparando';self.scans=0;self.recognized=0;self.applied=0;self.fails=0;self.total=0;self.max_visible=0;self.no_fit=0;self.focus_lost=0;self.foreground_before=0;self.last_failure=0;self.render_key=None
     def fg(self):
-        h=self.U.GetForegroundWindow();p=self.wt.DWORD()
-        if h:self.U.GetWindowThreadProcessId(h,ctypes.byref(p))
-        return p.value==self.pid
+        from winlaunch import fg_pid,fg_is_dialog
+        return fg_pid() in self.tracker.live and not fg_is_dialog()
     def hide(self):
-        if not self.hidden:
-            self.top.withdraw();self.hidden=True;self.root.update_idletasks()
-        self.applied=0
+        self.layer.hide();self.applied=0;self.render_key=None
     def change(self):
-        self.epoch+=1;self.current=None;self.hide();self.last=time.monotonic()+.15
+        self.epoch+=1;self.current=[];self.hide();self.nextscan=time.monotonic()+.12
     def capture(self,b):
         from PIL import ImageGrab
-        # foreground check both before and after capture; do not retain screenshots.
-        if not self.fg():return None
-        im=ImageGrab.grab(bbox=tuple(b),all_screens=True)
-        return im if self.fg() else None
+        if not self.fg():return
+        img=ImageGrab.grab(bbox=tuple(b),all_screens=True,include_layered_windows=False)
+        return img if self.fg() else None
     def scan(self,img,box,epoch):
+        language=self.lang;ocr=self.ocr
         def task():
             try:
                 with tempfile.TemporaryDirectory(prefix='ia-kiri-ocr-') as d:
-                    path=Path(d)/'region.png';img.save(path)
-                    result=ocr_file(path,self.lang)
-                lines=region_lines(result['lines'],img.width,img.height)
-                self.response.put((epoch,box,(thumb(img),[signature(img,line) for line in lines]),lines,None))
-            except Exception as e:self.response.put((epoch,box,None,[],type(e).__name__))
+                    path=Path(d)/'region.png';img.save(path);result=ocr.read(path)
+                groups=group_lines(region_lines(result['lines'],img.width,img.height))
+                self.response.put((epoch,box,[(g,[signature(img,line) for line in g]) for g in groups],None))
+            except Exception as e:self.response.put((epoch,box,[],type(e).__name__))
         self.pending=True;threading.Thread(target=task,daemon=True).start()
-    def paint(self,img,box,lines):
-        from PIL import Image,ImageDraw,ImageFont,ImageTk,ImageStat
-        # Draw only where OCR found text; no new caption/dialog window.
-        result=Image.new('RGB',img.size,(255,0,255));draw=ImageDraw.Draw(result);n=0
-        for text,x,y,w,h in lines:
-            translated=self.work.lookup(text)
-            if not valid_target(text,translated):continue
-            if x>=img.width-420 and y<80:continue # F10 badge exclusion
-            l=max(0,x-3);t=max(0,y-2);r=min(img.width,x+w+4);b=min(img.height,y+h+4)
-            # Approximate original local background by sampling neighboring pixels.
-            sx=max(0,l-4);sy=max(0,t-4);sr=min(img.width,r+4);sb=min(img.height,b+4)
-            ring=img.crop((sx,sy,sr,sb)).convert('RGB')
-            rgb=tuple(int(v) for v in ImageStat.Stat(ring).median)
-            if rgb==(255,0,255):rgb=(254,0,254)
-            fg=(245,245,245) if sum(rgb)<400 else (20,20,25)
-            font=None
-            for size in range(min(55,h),8,-1):
-                try:f=ImageFont.truetype(str(Path(os.environ.get('WINDIR',r'C:\Windows'))/'Fonts'/'segoeui.ttf'),size)
-                except OSError:f=ImageFont.load_default()
-                bb=f.getbbox(translated)
-                if bb[2]-bb[0]<=r-l-2 and bb[3]-bb[1]<=b-t:font=f;break
-            if font is None:continue # never cover text if translation cannot fit
-            draw.rectangle((l,t,r-1,b-1),fill=rgb)
-            bb=font.getbbox(translated);draw.text((l+1,t+(b-t-(bb[3]-bb[1]))//2-bb[1]),translated,font=font,fill=fg)
-            n+=1
-        if not n:self.hide();return
-        self.image=ImageTk.PhotoImage(result)
-        self.canvas.delete('all');self.canvas.create_image(0,0,anchor='nw',image=self.image)
-        self.canvas.config(width=img.width,height=img.height)
-        self.top.geometry(f'{img.width}x{img.height}+0+0')
-        self.root.update_idletasks()
-        self.top.deiconify()
-        self.U.SetWindowPos(self.hwnd,self.wt.HWND(-1),box[0],box[1],img.width,img.height,0x0010|0x0040)
-        self.hidden=False;self.applied=n;self.status='OCR visual activo'
     def tick(self):
-        pressed=bool(self.U.GetAsyncKeyState(0x78)&0x8000)
-        if pressed and not self.holding and self.fg():
-            self.enabled=not self.enabled;self.change()
-        self.holding=pressed
+        self.layer.pump()
+        pressed=bool(self.U.GetAsyncKeyState(0x78)&0x8000);language=bool(self.U.GetAsyncKeyState(0x77)&0x8000);fg=self.fg()
+        if pressed and not self.holding and fg:self.enabled=not self.enabled;self.change()
+        if language and not self.lang_held and fg:
+            self.lang='ja-JP' if self.lang=='en-US' else 'en-US';self.ocr.close();self.ocr=OCR(self.lang);self.change()
+        self.holding=pressed;self.lang_held=language
         now=time.monotonic()
-        if not self.enabled or not self.fg():
-            self.hide();self.current=None;self.status='OCR pausado';return
-        # Kill stale text immediately on any deliberate navigation input.
+        if not self.enabled or not fg:
+            if self.foreground_before and not fg:self.focus_lost+=1
+            if self.current or self.applied:self.change()
+            self.foreground_before=fg;self.status='OCR pausado' if not self.enabled else 'OCR espera ventana';return
+        self.foreground_before=fg
         if any(self.U.GetAsyncKeyState(v)&0x8000 for v in (1,2,13,32,27,37,38,39,40)):
             self.change();return
         g=self.hud.geometry
-        box=tuple(g['client']) if g and self.hud.window else None
-        if not box or box[2]-box[0]>3000 or box[3]-box[1]>2000 or box[2]-box[0]<200:
-            self.hide();return
+        box=tuple(g['client']) if g and self.hud.window and self.hud.foreground_pid==self.tracker.pid else None
+        if not box or not 200<=box[2]-box[0]<=4000 or not 120<=box[3]-box[1]<=2400:self.hide();return
         if box!=self.active:self.active=box;self.change()
         while True:
-            try:epoch,xy,fingerprint,lines,err=self.response.get_nowait()
+            try:epoch,xy,groups,err=self.response.get_nowait()
             except queue.Empty:break
             self.pending=False
-            if epoch!=self.epoch or xy!=box:continue
-            if err:self.fails+=1;self.status='OCR no disponible; idioma Windows';self.last_failure=now;continue
-            self.scans+=1;self.recognized=len(lines)
-            self.current=(fingerprint,lines,epoch)
-            for t,*_ in lines:self.work.add(t,'ocr-pantalla',high=True,urgent=True)
-        if self.pending or now-self.last<.65 or now-self.last_failure<8 and self.fails:return
+            if epoch!=self.epoch or box!=xy:continue
+            if err:self.fails+=1;self.status='OCR sin respuesta/idioma';self.last_failure=now;continue
+            self.scans+=1;self.recognized=sum(len(x[0]) for x in groups);self.current=groups
+            for group,_ in reversed(groups):self.work.add(bounds(group)[0],'ocr-activo',high=True,urgent=True)
+        if now-self.last<.18:return
         self.last=now
-        self.hide()
         try:
             img=self.capture(box)
-            if img is None:return
-            fp=thumb(img)
-            if self.current and self.current[2]==self.epoch:
-                full,signatures=self.current[0];lines=self.current[1]
-                stable=[line for line,sig in zip(lines,signatures) if same(signature(img,line),sig)]
-                if stable and len(stable)==len(lines):
-                    self.paint(img,box,stable);return
-                if not lines and same(fp,full):return
-            self.current=None;self.scan(img,box,self.epoch)
-        except Exception:self.hide();self.fails+=1;self.last_failure=now;self.status='OCR captura no disponible'
+            if img is None:self.hide();return
+            stable=[(group,sigs) for group,sigs in self.current if all(same(signature(img,l),s,8) for l,s in zip(group,sigs))]
+            changed=len(stable)!=len(self.current);self.current=stable
+            groups=[x[0] for x in stable];ready=tuple((bounds(x)[0],self.work.lookup(bounds(x)[0]),bounds(x)[1:]) for x in groups)
+            badge=None
+            if self.hud.shown and g.get('badge'):
+                bx,by,bw,bh=g['badge'];badge=(bx-box[0],by-box[1],bx-box[0]+bw,by-box[1]+bh)
+            key=(box,ready,badge)
+            if key!=self.render_key:
+                out,n,nofit,_=render(img,groups,self.work.lookup,badge);self.no_fit=nofit
+                if n and self.fg() and self.layer.paint(out,box):
+                    self.applied=n;self.total+=n;self.max_visible=max(self.max_visible,n);self.render_key=key;self.status='OCR activo'
+                else:self.hide();self.render_key=key;self.status='OCR espera traduccion'
+            if not self.pending and now>=self.nextscan and now-self.last_failure>3:
+                self.nextscan=now+(1.8 if self.current and not changed else .45);self.scan(img,box,self.epoch)
+        except Exception as e:self.hide();self.fails+=1;self.last_failure=now;self.status='OCR captura: '+type(e).__name__
+    def diagnostics(self):
+        return {'escaneos':self.scans,'lineas':self.recognized,'visibles':self.applied,'total_mostrados':self.total,'max_visibles':self.max_visible,'no_caben':self.no_fit,'perdidas_foco':self.focus_lost,'fallos':self.fails,'estado':self.status,'idioma':self.lang}
     def close(self):
-        self.hide();self.top.destroy()
+        self.ocr.close();self.layer.close()

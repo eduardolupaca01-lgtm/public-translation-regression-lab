@@ -1,11 +1,9 @@
-# Motor 24 · KIRIKIRI V0.1 (prueba)
-- Detección PE KiriKiri 2/Z (x86/x64) y recursos KS/XP3, instalación separada KiriKiri IA.exe.
-- OPUS local del servidor, memoria por juego, sin servicios de traducción remotos.
-- Guiones KAG legibles: segmentación conservadora de texto y opciones, preserva comandos, etiquetas, destinos y expresiones. Copia independiente, sesiones de guardado independientes. Si el usuario entra antes de terminar, los recursos preparados son los ya disponibles; el OCR visual puede cubrir texto posterior. No se modifica el original.
-- XP3 ordinario sin firmas: checksum, límites, orden de parche verificable y creación de un nuevo patchN.xp3 solo dentro de la copia. Casos ambiguos o protegidos se preservan.
-- F9: OCR visual experimental sobre las posiciones detectadas del texto en ventana de juego, click-through. Utiliza Windows OCR, inglés/japonés según los idiomas instalados, OPUS y capturas temporales locales. No es sustitución nativa en el motor. No ofrece garantía de reconocer todos los cuadros, botones o fuentes. F10: estado separado de guiones y OCR.
-- Con firmas de EXE/XP3/KS/TJS: se omiten modificaciones nativas; vía visual si el usuario la mantiene activa. No se esquivan verificaciones ni se reemplaza código o imágenes originales.
-- Opciones de texto traducidas en KAG. Las opciones gráficas, textos TJS dibujados y textos inaccesibles se prueban por OCR visual, no por modificación de sprites TLG.
-- Este primer lanzamiento no garantiza cobertura de todos los diálogos ni primera aparición para OCR. Usa modo ventana. Si se detecta fuente/idioma no disponible, conserva el original.
-- La copia exige espacio de disco; las nuevas partidas quedan en IA Traductora/.local/KIRIKIRI/juego-*. No eliminarla si contiene partidas. El ejecutable original sigue funcionando por separado.
-- Pruebas sintéticas con material neutral. La integración preserva el paquete y los trabajadores de la base WOLF V41.1 byte por byte. No se incorporan datos de juegos privados.
+# Motor 24 · KIRIKIRI V0.2 (estabilización experimental)
+- Arranque del EXE original desde su directorio, sin copiar el juego, esperar OPUS ni escribir KS/XP3/TJS. Se elimina el menú de preparación. Se mide el tiempo de lanzamiento y se prueba un EXE neutral en ruta Unicode con el límite de 15 s.
+- Se limpia el entorno heredado de PyInstaller al lanzar programas externos. Esto evita una clase de incompatibilidad, sin afirmar que sea la causa de todos los errores anteriores.
+- Seguimiento del proceso por ruta exacta y descendientes del mismo directorio. F10 en la ventana del juego; F9 pausa/reanuda OCR y F8 alterna en-US/ja-JP según idiomas instalados.
+- OCR Windows persistente, grupos multilínea, prioridad de textos visibles sobre el inventario, capa Win32 no activable y transparente a clics. Se descartan resultados visuales obsoletos al navegar y se contabilizan los resultados mostrados.
+- El inventario KAG/XP3 se mantiene **solo para memoria y pretraducción**, sin publicar archivos en el juego. La sustitución nativa se desactiva en esta versión para evitar nuevas alteraciones de código, firmas y errores. OCR no equivale a sustitución nativa; puede fallar con fuentes artísticas, contenido cambiante, fullscreen exclusivo o textos que no caben.
+- Actualización de la entrada V0.1 solo si coinciden launcher, recibo, EXE y pines OPUS. Respaldo del lanzamiento anterior. No se borran copias ni guardados previos. No se migran automáticamente partidas de una copia previa al original.
+- No se incluyen datos de juegos privados en el repositorio ni se envían capturas del juego a un servicio remoto.
+- Pruebas sintéticas neutrales; la cobertura de juegos comerciales y sustitución nativa en primera aparición siguen pendientes de validación real.

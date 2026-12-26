@@ -20,7 +20,7 @@ def apply(ui):
         b=one(b,'case 318,319,320,321,322,323: '+tail,'case 318,319,320,321,322,323,324: '+tail)
     c=p.read_text('utf8')
     c=one(c,'22:"LANCARSE"}\nfunc cnHuella','22:"LANCARSE",23:"KIRIKIRI"}\nfunc cnHuella')
-    c=one(c,'func cnDescription(i int)string{','func cnDescription(i int)string{\n if i==23{return "[IA_KIRIKIRI] Motor 24 · KiriKiri 2/Z · V0.1 experimental. Guiones KAG compatibles en copia nativa, OPUS local, memoria por juego y OCR visual F9 para texto e imágenes, F10 diagnóstico. Instala KiriKiri IA.exe. Las firmas y originales no se modifican. Cobertura de partida pendiente de validar."}')
+    c=one(c,'func cnDescription(i int)string{','func cnDescription(i int)string{\n if i==23{return "[IA_KIRIKIRI] Motor 24 · KiriKiri 2/Z · V0.2 experimental. Arranque original sin copia, OPUS local, memoria por juego, OCR visual continuo F9 para texto e imágenes, F10 diagnóstico y F8 idioma. Instala KiriKiri IA.exe. Las firmas y originales no se modifican. Sustitución nativa pendiente de validar."}')
     c=one(c,'info:=cnDetecta(p,ui.cnPage)','''if ui.cnPage==23{
  if info,e:=kiriProbe(p);e!=nil{iaNEXASLog(ui,"[IA_KIRIKIRI_NO_VERIFICADO] "+iaSafeInstallCode(e.Error()));iaSet(ui.nexasStatus,"No se verificó KiriKiri.");return}else{ui.nexasFile=p;ui.cnTab[7].status="Perfil KIRIKIRI detectado. Instala KiriKiri IA.exe.";iaNEXASLog(ui,"[IA_KIRIKIRI_DETECTADO] "+kiriSummary(info));iaSet(ui.nexasStatus,ui.cnTab[7].status);return}
  }
