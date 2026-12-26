@@ -1,0 +1,458 @@
+--- a/conectar/integrado/wolf_bank.py
++++ b/conectar/integrado/wolf_bank.py
+@@ -90,6 +90,17 @@
+ # immutable personal names. Enable only for a fingerprinted separated-name
+ # renderer; other WOLF profiles retain their previous protection rules.
+ SPEAKER37_ROLE_WORDS=frozenset('butler child count duke everyone maid manager master mother priest prince sister soldier orc goblin princess king queen lord lady baron duchess countess knight captain chief father brother son daughter doctor teacher guard merchant man woman boy girl customer owner worker citizen villager noble kid children grandmother grandfather uncle aunt husband wife friend stranger narrator hero heroine player enemy witch wizard priestess saint nun demon beast monster mayor receptionist adventurer hunter blacksmith alchemist bartender innkeeper shopkeeper clerk headmaster professor student waitress waiter chef cook baker farmer fisherman nobleman noblewoman'.split())
++
++# Descriptive actor labels may contain a role, an adjective and a suffix.
++# The renderer always retains their header; only genuine personal names
++# should constrain the model output. This is enabled only for the proven
++# separated-speaker profile.
++SPEAKER38_ROLE_WORDS=SPEAKER37_ROLE_WORDS|frozenset('audience attendant believer believers brat brats bystander cameraman customers drunk drunkards evaluator evaluators gatekeeper host housewife maniac men mercenary mercenaries minister onlooker onlookers participant participants pervert receptionist rascal scout soldier soldiers spectator thug vagrant vagrants owner bidder therapist actor voice customer customers people narration narrator prostitute merchant tentacle tentacles kid kids man woman boy girl manager workers clerks guards nobles villagers'.split())
++def speaker38_generic_name(name):
++    words=name.casefold().strip().split()
++    if not words:return False
++    if len(words)>1 and (len(words[-1])==1 and words[-1].isalpha() or words[-1].isdigit()):words.pop()
++    return bool(words and words[-1] in SPEAKER38_ROLE_WORDS)
+ 
+ def actor_name_is_generic(name):
+     return bool(GENERIC_ACTOR.fullmatch(name.strip()))
+@@ -320,18 +331,21 @@
+             if identity not in (sha,content_id):
+                 for key,value in legacy_rows(side,identity).items():self.legacy.setdefault(key,value)
+         self.partial_pairs=set();self.incomplete_pairs=set();self.last_lookup_reason="";self.fit_requests={};self.fit_tried=set()
+-        self.speaker37_bodies={};self.speaker37_context_keys=set()
++        self.speaker37_bodies={};self.speaker37_context_keys=set();self.speaker38_name_tokens=()
+         self.db.execute("CREATE TABLE IF NOT EXISTS wolf_fit(k TEXT,dst TEXT,PRIMARY KEY(k,dst))")
+         self.db.execute("CREATE TABLE IF NOT EXISTS wolf_fit_attempt(k TEXT,n INTEGER,PRIMARY KEY(k,n))")
+     def register_speaker37(self,docs):
+         # Registration happens after ALL original resources contributed names,
+         # before any cache lookup; retain real proper names, not common titles.
+-        old=len(self.names);self.names.difference_update(SPEAKER37_ROLE_WORDS)
++        old=len(self.names);self.names.difference_update({n for n in self.names if speaker38_generic_name(n)})
+         self.speaker37_bodies={}
+         self.speaker37_context_keys=set()
+         for doc in docs:
+             for parts in getattr(doc,'speaker36_slots',{}).values():
+                 self.speaker37_bodies.setdefault(parts[2],(parts,doc.codec,doc.ascii_compat))
++        # Cache a compact list; all names are learned from original
++        # structural headers, no game-specific names in the worker.
++        self.speaker38_name_tokens=tuple(sorted(self.names,key=len,reverse=True))
+         return old-len(self.names)
+     def speaker37_context(self,text):
+         if text not in self.speaker37_bodies or ESCAPE.search(text) or re.search(r'[\r\n][ \t]*[\r\n]',text.replace('\r\n','\n')):
+@@ -427,6 +441,60 @@
+         if english_residual(source,v,self.names):return 'residual'
+         if len(v)>max(24,len(source)*2+5):return 'length'
+         return 'quality'
++    def speaker38_anchor(self,source):
++        # Names are temporarily replaced with neutral bilingual name tokens,
++        # which OPUS is more likely to keep. Restore exact original spelling
++        # (including honorific) only if every placeholder survives once per
++        # occurrence, and revalidate the complete original sentence.
++        if not self.speaker37_bodies or JP.search(source):return None
++        names=self.speaker38_name_tokens
++        if not names:return None
++        candidates=[]
++        for n in names:
++            if not n or n not in source.casefold():continue
++            for m in re.finditer(r'(?<!\w)'+re.escape(n)+r'(?:-(?:sama|san|kun|chan|sensei|senpai))?(?!\w)',source,re.I):
++                if ' ' not in n and not m[0][0].isupper():continue
++                candidates.append((m.start(),m.end(),m[0]))
++        selected=[];end=-1
++        for a,b,v in sorted(candidates,key=lambda t:(t[0],-(t[1]-t[0]))):
++            if a>=end:selected.append((a,b,v));end=b
++        if not selected:return None
++        pool=[n for n in ('Marta','Lucas','Nora','Hugo','Elena','Bruno','Clara','Marco','Lina','Diego','Irene','Mario','Sara','Ruben','Vera','Dario') if not re.search(r'(?<!\w)'+re.escape(n)+r'(?!\w)',source,re.I)]
++        counts=collections.Counter(v for _,_,v in selected)
++        if len(counts)>len(pool):return None
++        pairs=dict(zip(counts,pool));chunks=[];pos=0
++        for a,b,v in selected:
++            chunks.extend((source[pos:a],pairs[v]));pos=b
++        chunks.append(source[pos:])
++        return ''.join(chunks),{placeholder:(original,counts[original]) for original,placeholder in pairs.items()}
++    @staticmethod
++    def speaker38_restore(value,mapping):
++        for placeholder,(original,count) in mapping.items():
++            pattern=r'(?<!\w)'+re.escape(placeholder)+r'(?!\w)'
++            if len(re.findall(pattern,value,re.I))!=count:return None
++            # Preserve exact source spelling, never invent a different name.
++            value=re.sub(pattern,lambda _:original,value,flags=re.I)
++        return value
++    def retry_named_dialogues(self,failed,model,src,dst,eos):
++        attempts=[]
++        for item in failed:
++            if item not in self.rejected or item[0]!='dialogue' or self.rejected_reasons.get(item)!='name':continue
++            plan=self.speaker38_anchor(item[1])
++            if plan:attempts.append((item,*plan))
++        if not attempts:return
++        self.stats['speaker38_name_retries']=self.stats.get('speaker38_name_retries',0)+len(attempts)
++        results=model.translate_batch([src.encode(masked,out_type=str)+eos for _,masked,_ in attempts],beam_size=4,num_hypotheses=4,max_decoding_length=256,no_repeat_ngram_size=3,repetition_penalty=1.06,max_batch_size=4)
++        if len(results)!=len(attempts):return
++        for (item,masked,mapping),result in zip(attempts,results):
++            values=[v for h in result.hypotheses if (v:=self.speaker38_restore(dst.decode(h).strip(),mapping))]
++            self.remember_alternatives(item,values)
++            for v in values:
++                if self.acceptable(item[1],v) and not quality_reason(item[1],v,item[0]):
++                    self.rejected.discard(item);self.rejected_reasons.pop(item,None)
++                    self.stats['rejected']=max(0,self.stats.get('rejected',0)-1)
++                    self.stats['speaker38_name_recovered']=self.stats.get('speaker38_name_recovered',0)+1
++                    self.save_recovery(item,v)
++                    break
+     def retry_terminal_marks(self,failed,model,src,dst,eos):
+         # A final bounded retry only for already rejected dialogue with
+         # repeated terminal marks. Never remove a word, number or command.
+@@ -498,6 +566,7 @@
+                         self.rejected.discard(item);self.stats['rejected']=max(0,self.stats.get('rejected',0)-1);self.save_recovery(item,value)
+                     else:self.rejected_reasons[item]=self.rejected_reason(item,values)
+                 self.db.commit()
++                self.retry_named_dialogues(failed,model,src,dst,eos)
+                 self.retry_terminal_marks(failed,model,src,dst,eos)
+                 self.db.commit()
+             except (ValueError,RuntimeError,OSError):self.stats['english_retry_error']='REINTENTO_OMITIDO'
+@@ -537,7 +606,7 @@
+         notice=role=='dialogue' and key.casefold() in SYSTEM_NOTICES
+         if self.protected(key) and not (notice or getattr(self,'my_ui',False) and role=='choice' and key.casefold() in self.choice_labels() and key not in LANGUAGE_IDS):return False
+         if notice:return True
+-        if role=='dialogue' and self.speaker37_bodies and key.casefold().strip(' .!?,:…') in SPEAKER37_ROLE_WORDS:return wolf_plain(key)
++        if role=='dialogue' and self.speaker37_bodies and key.casefold().strip(' .!?,:…') in SPEAKER38_ROLE_WORDS:return wolf_plain(key)
+         return (role in ('choice','dialogue') and key.casefold() in self.choice_labels() or bool(literal(key,role)) or wolf_plain(key) and
+             (role=='choice' or JP.search(key) or ' ' in key or not re.fullmatch(r'[A-Z][a-z]+',key)
+              or role=='dialogue' and key in contextual
+--- a/conectar/integrado/wolf_text.py
++++ b/conectar/integrado/wolf_text.py
+@@ -838,38 +838,90 @@
+         return label[1]+SPEAKER36_NAMES[label[2].casefold()]+(label[3] or '')+label[4]
+     return header
+ 
++# Closed, ordinary Spanish equivalents. Use only when the fully translated
++# source does not fit; no summaries, ellipses, word truncation or page splits.
++SPEAKER38_EQUIVALENTS=(
++    ('te tomes el tiempo para','dediques tiempo a'),
++    ('se tome el tiempo para','dedique tiempo a'),
++    ('tomarse el tiempo para','dedicar tiempo a'),
++    ('tomar el tiempo para','dedicar tiempo a'),
++    ('la gente del pueblo','los vecinos'),
++    ('las personas del pueblo','los habitantes'),
++    ('con el fin de','para'),('en el caso de que','si'),
++    ('a pesar de que','aunque'),('debido a que','porque'),
++    ('por el hecho de que','porque'),('en este momento','ahora'),
++    ('en ese momento','entonces'),('en lo que se refiere a','respecto a'),
++    ('de una manera','de forma'),('en relación con','sobre'),
++    ('en relacion con','sobre'),('por lo que respecta a','respecto a'),
++)
++def speaker38_compact(value):
++    if ESCAPE.search(value):return value
++    for before,after in SPEAKER38_EQUIVALENTS:
++        def replace(m):
++            v=m[0]
++            if v.isupper():return after.upper()
++            if v[0].isupper():return after[0].upper()+after[1:]
++            return after
++        # Match only a lexical span, never inside a word or across a
++        # paragraph separator. A physical soft row is ordinary whitespace.
++        pattern=r'(?<!\w)'+r'[ \t\r\n]+'.join(map(re.escape,before.split()))+r'(?!\w)'
++        value=re.sub(pattern,lambda m:m[0] if re.search(r'\n[ \t]*\n',m[0].replace('\r\n','\n')) else replace(m),value,flags=re.I)
++    return value
++
++def speaker38_wrap(dst,cols,rows):
++    if width(dst)<=cols and len(dst.splitlines())<=rows:return dst
++    if ESCAPE.search(dst):return None
++    paragraphs=re.split(r'((?:\r\n|\r|\n)[ \t]*(?:\r\n|\r|\n)(?:(?:[ \t]*)(?:\r\n|\r|\n))*)',dst)
++    result=[]
++    for i,paragraph in enumerate(paragraphs):
++        if i%2:result.append(paragraph);continue
++        lines=[];line=''
++        for word in paragraph.split():
++            if width(word)>cols:return None
++            candidate=(line+' '+word).strip()
++            if line and width(candidate)>cols:lines.append(line);line=word
++            else:line=candidate
++        if line:lines.append(line)
++        result.append('\n'.join(lines))
++    wrapped=''.join(result)
++    if wrapped.split()!=dst.split() or width(wrapped)>cols or len(wrapped.splitlines())>rows:return None
++    return wrapped
++
++def speaker38_display_header(header,codec,ascii_compat):
++    try:return display_encoding(speaker36_header(header),codec,ascii_compat)[0]
++    except UnicodeError:return None
++
+ def speaker36_layout(parts,dst,codec,ascii_compat):
+     header,sep,body=parts
+     if not dst or dst==body or not visible_payload(dst) or ESCAPE.findall(body)!=ESCAPE.findall(dst):
+         return None
+-    header=speaker36_header(header)
++    header=speaker38_display_header(header,codec,ascii_compat)
++    if header is None:return None
+     try:
+         dst,_=display_encoding(dst,codec,ascii_compat)
+     except UnicodeError:return None
+     # The inspected maps use up to 3 ordinary body rows (occasionally 4).
+     # The source's exceptional wider/taller rows are not made more restrictive.
+     cols=max(66,width(body));rows=max(3,len(body.splitlines()))
+-    if width(dst)>cols or len(dst.splitlines())>rows:
+-        if ESCAPE.search(body+dst):return None
+-        # The body already excludes the name. Do not run the generic
+-        # speaker inference on its first line (which may resemble a name).
+-        paragraphs=re.split(r'((?:\r\n|\r|\n)[ \t]*(?:\r\n|\r|\n)(?:(?:[ \t]*)(?:\r\n|\r|\n))*)',dst)
+-        result=[]
+-        for i,paragraph in enumerate(paragraphs):
+-            if i%2:result.append(paragraph);continue
+-            lines=[];line=''
+-            for word in paragraph.split():
+-                if width(word)>cols:return None
+-                candidate=(line+' '+word).strip()
+-                if line and width(candidate)>cols:lines.append(line);line=word
+-                else:line=candidate
+-            if line:lines.append(line)
+-            result.append('\n'.join(lines))
+-        wrapped=''.join(result)
+-        if wrapped.split()!=dst.split():return None
+-        dst=wrapped
+-    if width(dst)>cols or len(dst.splitlines())>rows:return None
+-    return header+sep+dst.replace('\r\n','\n').replace('\r','\n').replace('\n',sep)
++    # The body never includes the structural name row. Try complete
++    # word wrapping first. Only when that fails use closed equivalents.
++    wrapped=speaker38_wrap(dst,cols,rows)
++    if wrapped is None and not ESCAPE.search(body+dst):
++        from calidad_ja import numeric_signature
++        compact=speaker38_compact(dst)
++        if compact!=dst and numeric_signature(compact)==numeric_signature(dst):
++            wrapped=speaker38_wrap(compact,cols,rows)
++    if wrapped is None:return None
++    return header+sep+wrapped.replace('\r\n','\n').replace('\r','\n').replace('\n',sep)
++
++def speaker38_valid_value(parts,value,codec,ascii_compat):
++    # A header-only change (e.g. a translated generic role above punctuation)
++    # is structurally valid, but does not count as a translated spoken body.
++    prior=speaker36_parts(value)
++    expected=speaker38_display_header(parts[0],codec,ascii_compat)
++    if not prior or prior[0]!=expected or prior[1]!=parts[1]:return False
++    if prior[2]==parts[2]:return True
++    return speaker36_layout(parts,prior[2],codec,ascii_compat)==value
+ 
+ def dialogue_geometry(slots):
+     # Inference from original, plain direct message commands in the same
+@@ -1336,7 +1388,7 @@
+         self.display_call_profile=(hashlib.sha256(data).hexdigest() in DISPLAY_CALL_CORES) if display_call_profile is None else display_call_profile
+         self.slots.display_call_profile=self.display_call_profile
+         resource_hash=hashlib.sha256(data).hexdigest()
+-        self.indirect_display_profile=indirect_display_profile or ('mixed-v35' if resource_hash==MIXED_CORE else 'my-v210' if resource_hash==MY_DISPLAY_CORE else 'cos-en' if resource_hash in DISPLAY_CALL_CORES else None)
++        self.indirect_display_profile=indirect_display_profile or ('speaker-v36' if resource_hash==SPEAKER36_CORE else 'mixed-v35' if resource_hash==MIXED_CORE else 'my-v210' if resource_hash==MY_DISPLAY_CORE else 'cos-en' if resource_hash in DISPLAY_CALL_CORES else None)
+         self.slots.indirect_display_profile=self.indirect_display_profile
+         # Reopen inherits the proven profile, but only a matching schema enables it.
+         if isinstance(project,bytes) and hashlib.sha256(project).hexdigest()==MY_DB_PROOF[1] and (resource_hash==MY_DB_PROOF[0] or indirect_display_profile=='my-v210-db'):
+@@ -1493,10 +1545,14 @@
+                     # header is still the exact actor (or our fixed label).
+                     old=lookup('dialogue',src)
+                     old_parts=speaker36_parts(old) if old!=src else None
+-                    if old_parts and old_parts[0] in (parts[0],speaker36_header(parts[0])):
++                    if old_parts and old_parts[0] in (parts[0],speaker36_header(parts[0]),speaker38_display_header(parts[0],self.codec,self.ascii_compat)):
+                         dst=speaker36_layout(parts,old_parts[2],self.codec,self.ascii_compat)
+                 if dst is None:
+                     self.misses['speaker36_pending_or_fit']+=1;continue
++                # Structural invariant: name line is always reconstructed
++                # from original, even if a candidate has odd whitespace.
++                if not dst.startswith(speaker38_display_header(parts[0],self.codec,self.ascii_compat)+parts[1]):
++                    self.misses['speaker38_header_guard']+=1;continue
+             elif start in self.slots.preserve_breaks:
+                 # Choice list is split by the game's interpreter; never join
+                 # physical lines or change their count/order.
+--- a/conectar/integrado/adaptadores.py
++++ b/conectar/integrado/adaptadores.py
+@@ -589,6 +589,15 @@
+             self.worker['opening_resources']=opening_priority(self.docs)
+             if self.worker.get('speaker36_verified'):
+                 self.worker['speaker36_fields']=sum(len(getattr(d,'speaker36_slots',{})) for d in self.docs.values())
++                self.worker['speaker38_common_fields']=sum(len(getattr(d,'speaker36_slots',{})) for p,d in self.docs.items() if p.name.casefold()=='commonevent.dat')
++                from wolf_launch import speaker38_repair_offsets
++                self.wolf_speaker_repairs={}
++                for p,d in self.docs.items():
++                    if not getattr(d,'speaker36_slots',{}):continue
++                    try:
++                        if safe(p) and p.is_file():self.wolf_speaker_repairs[p]=speaker38_repair_offsets(d,p.read_bytes())
++                    except OSError:pass
++                self.worker['speaker38_old_layout_errors']=sum(map(len,self.wolf_speaker_repairs.values()))
+                 self.worker['speaker37_roles_unprotected']=self.bank.register_speaker37(self.docs.values())
+                 for path,d in self.docs.items():
+                     if path.suffix.casefold()=='.mps' and path.stem.casefold()=='op':
+@@ -597,7 +606,7 @@
+                 self.start_mixed_observer()
+         ordered={};all_keys=set();all_static=set()
+         # Un primer bloque de cada mapa antes de completar los guiones largos.
+-        heads={};labels={};openers={};opening_all={};completions={};static_keys={};scene_heads={};visible_misses={};ui_keys={};interaction_keys={}
++        heads={};labels={};openers={};opening_all={};completions={};static_keys={};scene_heads={};visible_misses={};ui_keys={};interaction_keys={};speaker_repairs={};speaker_common={}
+         if not self.wolf_running:self.wolf_probe_pairs=[]
+         # Native large-event games need complete dialogue assemblies rather
+         # than all alternate fragmentations mixed into the opening queue.
+@@ -667,6 +676,9 @@
+                     if self.slug=='WOLF' and priority:opening_all.setdefault(k,None)
+                     known=self.bank.prior(*k)
+                     if not known:
++                        if self.slug=='WOLF' and self.worker.get('speaker36_verified') and start in getattr(doc,'speaker36_slots',{}):
++                            if start in getattr(self,'wolf_speaker_repairs',{}).get(target,()):speaker_repairs.setdefault(k,None)
++                            if target.name.casefold()=='commonevent.dat':speaker_common.setdefault(k,None)
+                         interaction=getattr(doc.slots,'interaction_fields',{}).get(start)
+                         if verified_queue and not interaction and static and role in ('choice','picture') and k in primary:
+                             interaction='native_menu'
+@@ -722,7 +734,9 @@
+             from wolf_launch import active_page_queue
+             if self.worker.get('speaker36_verified'):
+                 from wolf_launch import speaker36_queue
+-                self.pending.extend(speaker36_queue(active_pending,active_groups,priority_order,ordered,ui_order))
++                self.pending.extend(speaker36_queue(active_pending,active_groups,priority_order,ordered,ui_order,speaker_repairs,speaker_common))
++                self.worker['speaker38_repair_keys']=len(speaker_repairs)
++                self.worker['speaker38_common_keys']=len(speaker_common)
+             else:
+                 self.pending.extend(active_page_queue(primary_pending,active_pending,active_groups.values(),page_groups.values(),priority_order,secondary_openers,completions,labels,ordered,ui_order))
+             self.worker['active_primary_pending']=len(active_pending)
+@@ -741,7 +755,7 @@
+         if self.slug=='WOLF':
+             if self.wolf_interaction_keys:
+                 wanted=set(self.wolf_interaction_keys)
+-                first_open=list(openers) if self.worker.get('speaker36_verified') else []
++                first_open=list(dict.fromkeys((*openers,*speaker_repairs,*list(speaker_common)[:512]))) if self.worker.get('speaker36_verified') else []
+                 wanted.update(first_open)
+                 ordered_pending=list(dict.fromkeys((*first_open,*(k for k in self.wolf_interaction_keys if k in ordered))))
+                 ordered_pending.extend(k for k in self.pending if k not in wanted)
+@@ -1074,6 +1088,7 @@
+             if self.worker.get('speaker36_verified'):
+                 self.worker['speaker37_fields_unwritten']=sum(len(getattr(d,'speaker36_slots',{}))-len(set(getattr(d,'speaker36_slots',{}))&set(getattr(d,'applied_offsets',()))) for p,d in self.docs.items() if p in self.wolf_disk_verified)
+                 self.worker['speaker37_opening_unwritten']=sum(len(getattr(d,'speaker36_slots',{}))-len(set(getattr(d,'speaker36_slots',{}))&set(getattr(d,'applied_offsets',()))) for p,d in self.docs.items() if p in self.wolf_disk_verified and p.stem.casefold()=='op')
++                self.worker['speaker38_common_unwritten']=sum(len(getattr(d,'speaker36_slots',{}))-len(set(getattr(d,'speaker36_slots',{}))&set(getattr(d,'applied_offsets',()))) for p,d in self.docs.items() if p in self.wolf_disk_verified and p.name.casefold()=='commonevent.dat')
+             self.worker['partial_candidates']=sum(getattr(self,'wolf_doc_partial',{}).values())
+             self.worker['dialogue_wrapped']=sum(getattr(d,'wrapped',0) for d in self.docs.values())
+             self.worker['fit_alternatives']=sum(getattr(d,'fit_alternatives',0) for d in self.docs.values())
+@@ -1245,7 +1260,7 @@
+             if self.slug=='WOLF':
+                 self.worker['pending']=len(self.pending)
+                 mode=startup_mode(self.wolf_policy,len(self.pending),self.worker.get('variable_dialogues',0),self.worker.get('startup_pending',0),self.worker.get('static_pending',0)) if warm else self.worker.get('startup_policy','cached')
+-                if warm and not startup and not offline and (self.worker.get('verified_mixed_page_queue') or self.worker.get('speaker36_verified') and self.worker.get('opening_pending')):
++                if warm and not startup and not offline and (self.worker.get('verified_mixed_page_queue') or self.worker.get('speaker36_verified') and (self.worker.get('opening_pending') or self.worker.get('speaker38_repair_keys') or self.worker.get('speaker38_common_keys'))):
+                     mode='verified-entry'
+                 if offline:
+                     mode='all-indexed'
+--- a/conectar/integrado/wolf_launch.py
++++ b/conectar/integrado/wolf_launch.py
+@@ -399,11 +399,18 @@
+     result.update((key,None) for key in ordered if key not in result)
+     return list(result)
+ 
+-def speaker36_queue(primary,groups,opening,ordered,ui=()):
++def speaker36_queue(primary,groups,opening,ordered,ui=(),repairs=(),common=()):
+     # Opening first. Then complete a map's primary event pages in file
+     # order; do not scatter the first 12 lines across hundreds of pages.
+     primary=set(primary);out={}
+     for key in opening:
++        if key in ordered:out.setdefault(key,None)
++    # Repair previous name/body corruption and prepare shared CommonEvent
++    # messages before the engine loads the database into RAM. A bounded
++    # common-event share keeps unrelated maps moving too.
++    for key in repairs:
++        if key in ordered:out.setdefault(key,None)
++    for key in list(common)[:512]:
+         if key in ordered:out.setdefault(key,None)
+     for key in list(ui)[:96]:
+         if key in primary:out.setdefault(key,None)
+@@ -492,24 +499,46 @@
+         return raw,actual
+     except (ValueError,IndexError,UnicodeError,OSError):return None
+ 
++def speaker38_repair_offsets(doc,current):
++    # Read only the private copy; original structure and control sequences
++    # must agree before any old field is classified as a presentation bug.
++    from wolf_text import speaker38_valid_value
++    if not doc.speaker36_slots or current==doc.source:return set()
++    try:
++        prior=doc.reopen(current)
++        if not doc.same_structure(prior):return set()
++        repaired=set()
++        for (a,_,_,src),(_,_,_,dst) in zip(doc.slots,prior.slots):
++            parts=doc.speaker36_slots.get(a)
++            if not parts or src==dst:continue
++            if not speaker38_valid_value(parts,dst,doc.codec,doc.ascii_compat):repaired.add(a)
++        return repaired
++    except (OSError,ValueError,UnicodeError,IndexError):return set()
++
+ def merge_speaker37_coverage(doc,current,proposal):
+     """Keep already written, structurally proven complete display fields
+     while adding recovered ones. Works with verified compressed maps too."""
+-    from wolf_text import Resource,speaker36_parts,speaker36_layout
++    from wolf_text import Resource,speaker36_parts,speaker38_valid_value
+     import struct
+     if not isinstance(doc,Resource) or not doc.speaker36_slots or doc.slots.layout or doc.slots.menu_groups:return None
+     try:
+         previous=retained_slot_coverage(doc,current);proposed=retained_slot_coverage(doc,proposal)
+         if previous is None or proposed is None:return None
+         missing=previous-proposed
++        old,new=doc.reopen(current),doc.reopen(proposal)
++        # A header-only localization must not displace an earlier complete
++        # translation of the spoken text.
++        for (a,*_),prior,updated in zip(doc.slots,old.slots,new.slots):
++            parts=doc.speaker36_slots.get(a)
++            if not parts or a not in previous or a not in proposed:continue
++            p,q=speaker36_parts(prior[3]),speaker36_parts(updated[3])
++            if p and q and q[2]==parts[2] and p[2]!=parts[2] and speaker38_valid_value(parts,prior[3],doc.codec,doc.ascii_compat):missing.add(a)
+         if not missing:return proposal,proposed
+-        old,new=doc.reopen(current),doc.reopen(proposal)
+         chunks=[];pos=0
+         for (a,*_),prior,updated in zip(doc.slots,old.slots,new.slots):
+             if a not in missing:continue
+             if a in doc.speaker36_slots:
+-                old_parts=speaker36_parts(prior[3])
+-                if not old_parts or speaker36_layout(doc.speaker36_slots[a],old_parts[2],doc.codec,doc.ascii_compat)!=prior[3]:continue
++                if not speaker38_valid_value(doc.speaker36_slots[a],prior[3],doc.codec,doc.ascii_compat):continue
+             i,j=updated[:2];p,q=prior[:2]
+             chunks.extend((new.body[pos:i],old.body[p:q]));pos=j
+         chunks.append(new.body[pos:]);payload=b''.join(chunks)
+--- a/conectar/integrado/lectura.py
++++ b/conectar/integrado/lectura.py
+@@ -42,7 +42,7 @@
+         self.live=dict(connected=False,resource_replacements=0,resource_choices=0,native_replacements=0,native_choices=0,
+                        skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
+         self.worker=dict(state='starting',reason='',last_error='',messages=0,choices=0,indexed=0,pending=0)
+-        if self.slug=='WOLF':self.worker['build_revision']='V37.0-WOLF-Cobertura'
++        if self.slug=='WOLF':self.worker['build_revision']='V38.0-WOLF-Nombres-Comunes'
+         self.opus=dict(ready=False,state='standby',translated=0,cached=0,rejected=0,dictionary=0,errors=0)
+         self.detail=False;self.startup_deadline=self.t0+15.0;self.wolf_persist_lock=threading.Lock()
+     def persist(self,force=False):
+@@ -73,7 +73,7 @@
+     def panel(self):
+         l,o,w=self.live,self.opus,self.worker
+         return '\n'.join(t for t in (
+-            'IA Traductora | '+self.worker.get('engine_family',self.slug)+(' V37.0' if self.slug=='WOLF' else '')+' | F10',
++            'IA Traductora | '+self.worker.get('engine_family',self.slug)+(' V38.0' if self.slug=='WOLF' else '')+' | F10',
+             'OPUS '+o['state']+' · '+w['state'],
+             ('Bakin '+w['runtime_version']+' · '+w.get('language_hint','')+'→ES') if w.get('runtime_version') else '',
+             ('JVM · '+w.get('runtime_mode','')+' · Catálogo '+str(w.get('catalog_entries',0))) if w.get('engine_family')=='Java/libGDX' else '',
+@@ -96,6 +96,8 @@
+             f"Cambio de ruta: {w.get('native_locale_next_boot') or w.get('native_route_requested') or '?'} · Reabrir IA" if self.slug=='WOLF' and w.get('native_locale_restart_required') else '',
+             f"Bloques {w.get('page_primary_pending',0)} · Alternativas {w.get('page_alternate_pending',0)}" if self.slug=='WOLF' and w.get('page_queue_enabled') else '', 
+             f"Perfil: nombre separado {w.get('speaker36_fields',0)} | Fuente {w.get('accent_mode','')}" if self.slug=='WOLF' and w.get('speaker36_verified') else '',
++            f"Eventos comunes {w.get('speaker38_common_fields',0)} | Sin cambio {w.get('speaker38_common_unwritten',0)}" if self.slug=='WOLF' and w.get('speaker36_verified') else '',
++            f"Nombres reintentados {o.get('speaker38_name_retries',0)} | Recuperados {o.get('speaker38_name_recovered',0)}" if self.slug=='WOLF' and w.get('speaker36_verified') and o.get('speaker38_name_retries') else '',
+             f"Campos inicio sin cambio {w.get('speaker37_opening_unwritten',0)} | Total {w.get('speaker37_fields_unwritten',0)}" if self.slug=='WOLF' and w.get('speaker36_verified') and 'speaker37_fields_unwritten' in w else '',
+             f"Reflujo {w.get('dialogue_wrapped',0)} · Bloques incompletos {w.get('dialogue_incomplete',0)}" if self.slug=='WOLF' else '',
+             f"Rutas multimedia {w.get('legacy_asset_aliases',0)} · No resueltas {w.get('legacy_asset_unresolved',0)}" if self.slug=='WOLF' and (w.get('legacy_asset_aliases') or w.get('legacy_asset_unresolved')) else '',
+--- a/conectar/integrado/wolf_fast_start.py
++++ b/conectar/integrado/wolf_fast_start.py
+@@ -16,7 +16,7 @@
+ HEX=re.compile(r'[a-f0-9]{64}')
+ TEXT_EXT={'.mps','.dat','.project','.txt','.csv','.tsv','.json','.data','.wolf'}
+ FIXED_FOLDERS=('MapData','Text','Evtext','AddLanguage','EventCSV')
+-STATS=('speaker37_roles_unprotected','speaker37_fields_unwritten','speaker37_opening_unwritten','speaker36_verified','speaker36_fields','accent_mode','mixed_prepared_v35','native_basic_mode','archive_phase','archive_formats','native_status','native_core_files',
++STATS=('speaker38_common_fields','speaker38_common_unwritten','speaker38_old_layout_errors','speaker38_repair_keys','speaker38_common_keys','speaker37_roles_unprotected','speaker37_fields_unwritten','speaker37_opening_unwritten','speaker36_verified','speaker36_fields','accent_mode','mixed_prepared_v35','native_basic_mode','archive_phase','archive_formats','native_status','native_core_files',
+        'native_locale_core','native_companion_status','catalog_imports','legacy_path_acp','legacy_path_aliases',
+        'legacy_path_unresolved','legacy_asset_aliases','legacy_asset_unresolved','disk_verified_resources',
+        'opening_pending','static_pending','candidate_keys','unresolved_keys','rejected_keys','npc_script_fields',
+@@ -155,7 +155,7 @@
+         rel=path.relative_to(ad.copy).as_posix()
+         if rel in private:ready[rel]=list(counts)
+     script_aliases=sorted(getattr(ad,'wolf_script_alias_sources',()) or ())
+-    record=dict(schema=1,layout_revision=37,game=ad.sha,content=identities[folder],identities=identities,
++    record=dict(schema=1,layout_revision=38,game=ad.sha,content=identities[folder],identities=identities,
+                 related=list(dict.fromkeys((*getattr(ad,'wolf_related_content',()),*identities.values()))),folder=folder,
+                 locales={f:source_label(ad,p) for f,p in locales.items()},catalog=catalog,
+                 source_stamps=sources,private_stamps=private,exe_stamp=stamp,aliases=aliases,legacy_scripts=legacy_scripts,ready_resources=ready,script_aliases=script_aliases,
