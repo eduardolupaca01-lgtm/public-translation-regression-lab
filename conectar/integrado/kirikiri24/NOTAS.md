@@ -1,0 +1,11 @@
+# Motor 24 · KIRIKIRI V0.1 (prueba)
+- Detección PE KiriKiri 2/Z (x86/x64) y recursos KS/XP3, instalación separada KiriKiri IA.exe.
+- OPUS local del servidor, memoria por juego, sin servicios de traducción remotos.
+- Guiones KAG legibles: segmentación conservadora de texto y opciones, preserva comandos, etiquetas, destinos y expresiones. Copia independiente, sesiones de guardado independientes. Si el usuario entra antes de terminar, los recursos preparados son los ya disponibles; el OCR visual puede cubrir texto posterior. No se modifica el original.
+- XP3 ordinario sin firmas: checksum, límites, orden de parche verificable y creación de un nuevo patchN.xp3 solo dentro de la copia. Casos ambiguos o protegidos se preservan.
+- F9: OCR visual experimental sobre las posiciones detectadas del texto en ventana de juego, click-through. Utiliza Windows OCR, inglés/japonés según los idiomas instalados, OPUS y capturas temporales locales. No es sustitución nativa en el motor. No ofrece garantía de reconocer todos los cuadros, botones o fuentes. F10: estado separado de guiones y OCR.
+- Con firmas de EXE/XP3/KS/TJS: se omiten modificaciones nativas; vía visual si el usuario la mantiene activa. No se esquivan verificaciones ni se reemplaza código o imágenes originales.
+- Opciones de texto traducidas en KAG. Las opciones gráficas, textos TJS dibujados y textos inaccesibles se prueban por OCR visual, no por modificación de sprites TLG.
+- Este primer lanzamiento no garantiza cobertura de todos los diálogos ni primera aparición para OCR. Usa modo ventana. Si se detecta fuente/idioma no disponible, conserva el original.
+- La copia exige espacio de disco; las nuevas partidas quedan en IA Traductora/.local/KIRIKIRI/juego-*. No eliminarla si contiene partidas. El ejecutable original sigue funcionando por separado.
+- Pruebas sintéticas con material neutral. La integración preserva el paquete y los trabajadores de la base WOLF V41.1 byte por byte. No se incorporan datos de juegos privados.

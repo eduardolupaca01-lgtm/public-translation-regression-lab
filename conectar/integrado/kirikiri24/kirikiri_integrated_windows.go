@@ -1,0 +1,132 @@
+//go:build windows
+
+package main
+
+import (
+ "bytes"
+ _ "embed"
+ "encoding/binary"
+ "encoding/json"
+ "errors"
+ "fmt"
+ "io"
+ "os"
+ "path/filepath"
+ "runtime"
+ "strings"
+ "syscall"
+ "unsafe"
+)
+
+//go:embed kirikiri24.bin
+var kirikiriLauncherBytes []byte
+const kiriEntry="KiriKiri IA.exe"
+const kiriReceipt=".ia-kirikiri-install-v1"
+const kiriRevision="kirikiri-v0.1"
+
+type kiriInfo struct {Family string; XP3, Signed, Loose int}
+func kiriSafeDir(path string)bool{
+ st,e:=os.Lstat(path);if e!=nil||!st.IsDir()||st.Mode()&os.ModeSymlink!=0{return false}
+ ptr,e:=syscall.UTF16PtrFromString(path);if e!=nil{return false}
+ a,e:=syscall.GetFileAttributes(ptr);return e==nil&&a&0x400==0
+}
+func kiriProbe(game string)(kiriInfo,error){
+ var out kiriInfo
+ game,e:=filepath.Abs(game);if e!=nil{return out,e}
+ root:=filepath.Dir(game);if !kiriSafeDir(root)||!chimeRegular(game)||!strings.EqualFold(filepath.Ext(game),".exe")||strings.HasSuffix(strings.ToLower(filepath.Base(game))," ia.exe"){return out,errors.New("IA_KIRIKIRI_EXE")}
+ f,e:=os.Open(game);if e!=nil{return out,e}
+ raw,e:=io.ReadAll(io.LimitReader(f,(64<<20)+1));f.Close()
+ if e!=nil||len(raw)<64||len(raw)>64<<20||string(raw[:2])!="MZ"{return out,errors.New("IA_KIRIKIRI_PE")}
+ pos:=int(binary.LittleEndian.Uint32(raw[60:64]));if pos<0||pos>len(raw)-24||string(raw[pos:pos+4])!="PE\x00\x00"{return out,errors.New("IA_KIRIKIRI_PE")}
+ machine:=binary.LittleEndian.Uint16(raw[pos+4:pos+6]);if machine!=0x14c&&machine!=0x8664{return out,errors.New("IA_KIRIKIRI_ARCH")}
+ b:=bytes.ToLower(raw)
+ contains:=func(s string)bool{
+  if bytes.Contains(b,[]byte(s)){return true}
+  u:=make([]byte,2*len(s));for i:=range s{u[i*2]=s[i]};return bytes.Contains(b,u)
+ }
+ if contains("kirikiri z"){out.Family="KiriKiri Z"}else if contains("kirikiri")||contains("tvp(kirikiri)"){out.Family="KiriKiri 2/familia"}else{return out,errors.New("IA_KIRIKIRI_MARCADOR")}
+ entries,e:=os.ReadDir(root);if e!=nil{return out,e}
+ for _,x:=range entries{
+  n:=strings.ToLower(x.Name());if strings.HasSuffix(n,".sig"){out.Signed++}
+  if strings.HasSuffix(n,".xp3")&&!x.IsDir(){
+   p:=filepath.Join(root,x.Name());if !chimeRegular(p){continue}
+   h,e:=os.Open(p);if e!=nil{continue};buf:=make([]byte,11);_,e=io.ReadFull(h,buf);h.Close()
+   if e==nil&&bytes.Equal(buf,[]byte{'X','P','3',13,10,32,10,26,139,103,1}){out.XP3++}
+  }
+ }
+ for _,d:=range []string{root,filepath.Join(root,"data"),filepath.Join(root,"data","scenario"),filepath.Join(root,"scenario")}{
+  if !kiriSafeDir(d){continue};es,_:=os.ReadDir(d);for _,v:=range es{if !v.IsDir()&&strings.EqualFold(filepath.Ext(v.Name()),".ks"){out.Loose++}}
+ }
+ if out.XP3==0&&out.Loose==0{return out,errors.New("IA_KIRIKIRI_RECURSOS_NO_VERIFICADOS")}
+ return out,nil
+}
+func kiriSummary(p kiriInfo)string{return fmt.Sprintf("%s · XP3=%d · KS sueltos=%d · firmas raíz=%d. V0.1: traducción de guiones compatibles en copia; OCR visual F9 para imágenes y perfiles firmados; F10 diagnóstico.",p.Family,p.XP3,p.Loose,p.Signed)}
+
+func kiriClosed(game string)error{
+ h,_,e:=probeKernel32.NewProc("CreateToolhelp32Snapshot").Call(2,0)
+ if h==^uintptr(0){return e};defer probeKernel32.NewProc("CloseHandle").Call(h)
+ var p probeProcessEntry;p.Size=uint32(unsafe.Sizeof(p))
+ ok,_,e:=probeKernel32.NewProc("Process32FirstW").Call(h,uintptr(unsafe.Pointer(&p)));if ok==0{return e}
+ for {
+  if strings.EqualFold(syscall.UTF16ToString(p.Exe[:]),filepath.Base(game)){return errors.New("IA_KIRIKIRI_JUEGO_ABIERTO")}
+  p.Size=uint32(unsafe.Sizeof(p));ok,_,e=probeKernel32.NewProc("Process32NextW").Call(h,uintptr(unsafe.Pointer(&p)))
+  if ok==0{if e==syscall.Errno(18){return nil};return e}
+ }
+}
+func kiriSide(root string,create bool)(string,error){
+ for _,n:=range []string{"IA Traductora",".local","KIRIKIRI"}{
+  root=filepath.Join(root,n)
+  if create{if e:=os.Mkdir(root,0700);e!=nil&&!os.IsExist(e){return "",e}}
+  if !kiriSafeDir(root){return "",errors.New("IA_KIRIKIRI_SIDE")}
+ }
+ return root,nil
+}
+func kiriInstall(game string)(string,error){
+ runtime.LockOSThread();defer runtime.UnlockOSThread()
+ game,e:=filepath.Abs(game);if e!=nil{return "",e};root:=filepath.Dir(game)
+ name,_:=syscall.UTF16PtrFromString("Local\\IAKirikiri-"+chimeSHA([]byte(strings.ToLower(root))))
+ h,_,e:=probeKernel32.NewProc("CreateMutexW").Call(0,1,uintptr(unsafe.Pointer(name)));if h==0{return "",e};defer probeKernel32.NewProc("CloseHandle").Call(h)
+ if e==syscall.Errno(183){return "",errors.New("IA_KIRIKIRI_SESION_ACTIVA")};defer probeKernel32.NewProc("ReleaseMutex").Call(h)
+ if _,e=kiriProbe(game);e!=nil{return "",e};if e=kiriClosed(game);e!=nil{return "",e}
+ pin:=chimeFileHash(game);if pin==""{return "",errors.New("IA_KIRIKIRI_GAME_HASH")}
+ if len(kirikiriLauncherBytes)<1024||string(kirikiriLauncherBytes[:2])!="MZ"{return "",errors.New("IA_KIRIKIRI_BUILD")}
+ pp:=filepath.Join(root,kiriEntry);rp:=filepath.Join(root,kiriReceipt)
+ pins,e:=chimePayloadPins();if e!=nil{return "",e}
+ expected,e:=json.Marshal(map[string]any{"schema":"ia-kirikiri-install-v1","motor":24,"revision":kiriRevision,"game":filepath.Base(game),"game_sha256":pin,"launcher_sha256":chimeSHA(kirikiriLauncherBytes),"opus":pins});if e!=nil{return "",e}
+ installed:=false
+ if _,x:=os.Lstat(pp);x==nil{
+  if chimeFileHash(pp)!=chimeSHA(kirikiriLauncherBytes){return "",errors.New("IA_KIRIKIRI_ENTRADA_AJENA")};installed=true
+ }else if !os.IsNotExist(x){return "",x}
+ if _,x:=os.Lstat(rp);x==nil{
+  if !installed||chimeFileHash(rp)!=chimeSHA(expected){return "",errors.New("IA_KIRIKIRI_RECIBO_AJENO")}
+ }else if !os.IsNotExist(x)||installed{return "",errors.New("IA_KIRIKIRI_RECIBO_INCOMPLETO")}
+ side,e:=kiriSide(root,true);if e!=nil{return "",e}
+ self,e:=os.Executable();if e!=nil{return "",e};pkg,e:=readPackage(self);if e!=nil{return "",e};defer pkg.Close()
+ if e=chimeInstallEngine(side,pkg);e!=nil{return "",e}
+ if installed{return pp,nil}
+ if e=kiriClosed(game);e!=nil{return "",e}
+ if e=cnEscribe(pp,kirikiriLauncherBytes);e!=nil{return "",e}
+ if e=cnEscribe(rp,expected);e!=nil{if chimeFileHash(pp)==chimeSHA(kirikiriLauncherBytes){os.Remove(pp)};return "",e}
+ return pp,nil
+}
+func kiriReport(game string)string{
+ p,e:=kiriProbe(game);if e!=nil{return "\r\n[IA_KIRIKIRI] "+iaSafeInstallCode(e.Error())}
+ s:="\r\n[IA_KIRIKIRI] "+kiriSummary(p)
+ side,e:=kiriSide(filepath.Dir(game),false);if e!=nil{return s}
+ b,e:=godotRead(filepath.Join(side,"diagnostico.json"),65536);if e==nil{
+  var r map[string]any;if json.Unmarshal(b,&r)==nil&&r["revision"]==kiriRevision{s+="\r\n[IA_KIRIKIRI_SESION] "+string(b)}
+ }
+ return s
+}
+func kiriStart(ui *iaUI){
+ if !ui.nexasActive||ui.nexasFile==""||ui.busy{return}
+ q:="Cierra el juego. Se instalará KiriKiri IA.exe con OPUS local. Los guiones compatibles se traducen en una copia separada (requiere espacio; partidas en la copia). Perfiles firmados e imágenes usan OCR visual experimental, activable con F9. No se alteran EXE, XP3 ni firmas originales. ¿Continuar?"
+ yes,_,_:=iaUser32.NewProc("MessageBoxW").Call(ui.hwnd,uintptr(unsafe.Pointer(iaUTF16(q))),uintptr(unsafe.Pointer(iaUTF16("Servidor · KIRIKIRI"))),0x24|0x100)
+ if yes!=6{return}
+ game:=ui.nexasFile;ui.busy=true;ui.nexasOutput="";iaRefreshNEXAS(ui);iaSet(ui.nexasStatus,"Verificando perfil y OPUS local...")
+ go func(){
+  result,out:="IA_KIRIKIRI_INSTALACION_FALLO",""
+  defer func(){if recover()!=nil{result="IA_KIRIKIRI_INSTALACION_FALLO";out=""};ui.mu.Lock();ui.nexasResult=result;ui.nexasPendingOutput=out;ui.mu.Unlock();iaPostMessage.Call(ui.hwnd,iaWMNEXASDone,0,0)}()
+  var e error;out,e=kiriInstall(game);if e==nil{result="IA_KIRIKIRI_ENTRADA_LISTA"}else{result=iaSafeInstallCode(e.Error())}
+ }()
+}
