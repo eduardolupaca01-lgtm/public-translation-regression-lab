@@ -1,4 +1,4 @@
-name: Servidor 23 · Godot Fix5.1
+name: Servidor 23 · Godot Fix5.2
 on:
   push:
     branches: [feature/godot-fix51]
@@ -93,7 +93,7 @@ jobs:
           Get-FileHash Servidor.7z
       - uses: actions/upload-artifact@v4
         with:
-          name: Servidor-23-Godot-Fix5.1-x64
+          name: Servidor-23-Godot-Fix5.2-x64
           path: Servidor.7z
           if-no-files-found: error
           retention-days: 21
@@ -107,18 +107,18 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
-      TAG: servidor23-godot-fix51-prueba-20261226
+      TAG: servidor23-godot-fix52-prueba-20261226
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: Servidor-23-Godot-Fix5.1-x64
+          name: Servidor-23-Godot-Fix5.2-x64
           path: protected
       - name: Publicar compilacion de prueba protegida
         shell: bash
         run: |
           set -euo pipefail
-          mv protected/Servidor.7z protected/Servidor-23-Godot-Fix5.1-x64.7z
-          sha256sum protected/Servidor-23-Godot-Fix5.1-x64.7z
-          gh release create "$TAG" --repo "$REPO" --target "${{ github.sha }}" --title "Servidor 23 · Godot Fix5.1 (prueba)" --prerelease --latest=false --notes "Godot Fix5.1: admisión estructural PE32 moderna, marcas de diálogo y saltos de línea, fallback de fragmentos, reintentos y refresco nativo, F10 morado y preparación inicial máxima de 15 s. Mantiene el payload de los 23 motores y los launchers anteriores. Pruebas de juego pendientes. Archivo protegido con la contraseña habitual." protected/Servidor-23-Godot-Fix5.1-x64.7z
+          mv protected/Servidor.7z protected/Servidor-23-Godot-Fix5.2-x64.7z
+          sha256sum protected/Servidor-23-Godot-Fix5.2-x64.7z
+          gh release create "$TAG" --repo "$REPO" --target "${{ github.sha }}" --title "Servidor 23 · Godot Fix5.2 (prueba)" --prerelease --latest=false --notes "Godot Fix5.2: admisión estructural PE32 moderna, marcas de diálogo y saltos de línea, fallback de fragmentos, reintentos y refresco nativo, F10 morado y preparación inicial máxima de 15 s. Mantiene el payload de los 23 motores y los launchers anteriores. Pruebas de juego pendientes. Archivo protegido con la contraseña habitual." protected/Servidor-23-Godot-Fix5.2-x64.7z
           gh release view "$TAG" --repo "$REPO" --json tagName,isPrerelease,assets --jq '.assets[] | {name,size,url}'
 

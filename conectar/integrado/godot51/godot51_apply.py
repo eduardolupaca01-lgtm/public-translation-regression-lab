@@ -1,4 +1,4 @@
-"""Apply Fix5.1 after the established server source composition, before Go build."""
+"""Apply Fix5.2 after the established server source composition, before Go build."""
 from pathlib import Path
 import shutil
 HERE=Path(__file__).resolve().parent
@@ -81,8 +81,31 @@ var sentence_break := RegEx.new()''')
     s=once(s,a,'    rows[0].text="IA Traductora | GODOT | F10"')
     s=once(s,'    if gate_active:\n        rows[0].text=_gate_caption()+" | F10"\n','')
     s=once(s,'        rows[1].text="Preparando textos iniciales"','        rows[1].text=_gate_caption()')
-    s=once(s,'    rows[2].text="Vistos:','    rows[1].text="Fix5.1 | "+rows[1].text\n    rows[2].text="Vistos:')
+    s=once(s,'    rows[2].text="Vistos:','    rows[1].text="Fix5.2 | "+rows[1].text\n    rows[2].text="Vistos:')
     s=once(s,'    for i in range(1,rows.size()):','    rows[4].text+="\\nAplicaciones directas: %d | Reintentos: %d" % [local_applied,retry_after.size()]\n    for i in range(1,rows.size()):')
+    # Real Dialogic and Dialogue Manager inline presentation tags.
+    s=once(s,'var stretch := RegEx.new()','var stretch := RegEx.new()\nvar timing51 := RegEx.new()\nvar effect51 := RegEx.new()\nvar fontsize51 := RegEx.new()')
+    s=once(s,'    warmup_until=Time.get_ticks_msec()+15000','''    timing51.compile("^(speed|wait|pause|p)(=-?[0-9]{1,4}([.][0-9]{1,4})?)?$")
+    effect51.compile("^(wave|shake)( (amp|freq|rate|level|connected)=-?[0-9]{1,4}([.][0-9]{1,4})?){0,5}$")
+    fontsize51.compile("^font_size=[0-9]{1,3}$")
+    warmup_until=Time.get_ticks_msec()+15000''')
+    s=once(s,'            if not rich:\n                return {}','''            if tag in ["input","next"] or timing51.search(tag)!=null:
+                if not rich:
+                    return {}
+                parts.append({"literal":raw})
+                pos=end+1
+                from=pos
+                if parts.size()>768:
+                    return {}
+                continue
+            if not rich:
+                return {}''')
+    s=once(s,'                if color_tag.search(tag)!=null:\n                    name="color"','''                if color_tag.search(tag)!=null:
+                    name="color"
+                elif effect51.search(tag)!=null:
+                    name=tag.split(" ",false)[0]
+                elif fontsize51.search(tag)!=null:
+                    name="font_size"''')
     return s
 
 def apply(root, previous=None):
@@ -118,6 +141,7 @@ def apply(root, previous=None):
     f.write_text(s,encoding='utf8',newline='\n')
     shutil.copyfile(HERE/'pe32.go',ui/'godot_fix51_pe32.go')
     shutil.copyfile(HERE/'fix51_test.go',ui/'godot_fix51_test.go')
+    shutil.copyfile(HERE/'typed_text.go',ui/'godot_fix51_typed.go')
     f=ui/'godot_prepare47.go';s=f.read_text(encoding='utf8')
     s=once(s,'func godotPrepareParts(s string) []string {',(HERE/'prepare_add.go').read_text()+'\nfunc godotPrepareParts(s string) []string {')
     s=once(s,'\tif godotPrepareEligible(s){return []string{s}}','''\tif core:=strings.TrimSpace(s);strings.HasPrefix(core,"<<"){
@@ -128,13 +152,20 @@ def apply(root, previous=None):
     s=strings.ReplaceAll(s,"\\r\\n","\\n")
     if godotPrepareEligible(s){return []string{s}}''')
     s=once(s,'if godotDisplayKey(tag)','if godotSpeakerMarker(s,i,i+k+1,tag)||godotDisplayKey(tag)')
+    s=once(s,'if strings.HasPrefix(tag,"/"){','if godot51ControlTag(tag){i+=k+2;start=i;continue};if strings.HasPrefix(tag,"/"){')
+    s=once(s,'default:if !godotPrepareColor.MatchString(tag){return nil};name="color"','default:if effect:=godot51EffectName(tag);effect!=""{name=effect}else{if !godotPrepareColor.MatchString(tag){return nil};name="color"}')
+    s=once(s,'func godotPrepareExtract(name string,raw []byte,add func(string))bool{','''func godotPrepareExtract(name string,raw []byte,add func(string))bool{
+ if godot51TimelineName(name){return godot51Timeline(name,raw,add)}
+ if strings.EqualFold(path.Ext(name),".gd"){return godot51ScriptDialogue(name,raw,add)}''')
+    s=once(s,'&&!(ext==".txt"&&godotPrepareTextName(name))&&!godotStoryININame(name)', '&&!(ext==".txt"&&godotPrepareTextName(name))&&!godotStoryININame(name)&&!godot51TimelineName(name)&&ext!=".gd"')
+    s=once(s,"for _,part:=range godotPrepareParts(s)", "for _,part:=range godot51PrepareCandidates(s)")
     f.write_text(s,encoding='utf8',newline='\n')
     # Installer text may be composed from older UI strings. Change only
     # the Godot-specific revision, not global build IDs or other engines.
     for f in [ui/'ui_godot_windows.go',ui/'godot_r1.go',ui/'main.go']:
         if f.exists():
             data=f.read_text(encoding='utf8')
-            new=data.replace("IA_GODOT_FIX4.7","IA_GODOT_FIX5.1").replace("IA_GODOT_FIX5.0","IA_GODOT_FIX5.1").replace("Godot 4.x Fix5.0","Godot 4.x Fix5.1")
+            new=data.replace("IA_GODOT_FIX4.7","IA_GODOT_FIX5.2").replace("IA_GODOT_FIX5.0","IA_GODOT_FIX5.2").replace("Godot 4.x Fix5.0","Godot 4.x Fix5.2")
             if data!=new:f.write_text(new,encoding='utf8',newline='\n')
     print("GODOT51_APPLIED")
 if __name__=='__main__':

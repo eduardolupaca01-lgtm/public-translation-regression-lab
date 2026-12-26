@@ -42,3 +42,18 @@ func TestGodotFix51PE32Structure(t *testing.T){
  p.Characteristics=pe.IMAGE_FILE_EXECUTABLE_IMAGE
  p.Sections[1].Size+=1;if godotModernPE32(d,f,p){t.Fatal("truncated raw section accepted")}
 }
+
+func TestGodotFix51TypedGameFormats(t *testing.T){
+ var got []string
+ add:=func(s string){got=append(got,s)}
+ timeline:="[signal arg=\"not prose\"]\n# comment\nGuide (neutral): Please follow me.[pause=0.5]\n- Go to town [if {flag}]\ndo x = 1\n"
+ if !godot51Timeline("res://Dialogic/timelines/neutral.dtl",[]byte(timeline),add)||!reflect.DeepEqual(got,[]string{"Please follow me.[pause=0.5]","Go to town"}){t.Fatal(got)}
+ got=nil
+ script:="var dialogos = [\n\"[GUIDE]\nWelcome to the village.\",\n\"Go to town.\",\n]\nfunc show():\n  box.bbcode_text = dialogos_atual[0]\n"
+ if !godot51ScriptDialogue("res://scene.gd",[]byte(script),add)||!reflect.DeepEqual(got,[]string{"[GUIDE]\nWelcome to the village.","Go to town."}){t.Fatal(got)}
+ got=nil
+ if godot51ScriptDialogue("res://unrelated.gd",[]byte("var dialogos = [\"no presentation proof\"]\n"),add)||len(got)!=0{t.Fatal("unbound array accepted")}
+ parts:=godotPrepareParts("Wait here.[speed=0.2] [wave amp=25 freq=5]Follow me![/wave]")
+ if !reflect.DeepEqual(parts,[]string{"Wait here.","Follow me!"}){t.Fatal(parts)}
+ if godotPrepareParts("Read [wave unknown=1]this[/wave]")==nil{}else{t.Fatal("unrecognized effect accepted")}
+}
