@@ -1,4 +1,4 @@
-name: Servidor 23 · Lancarse V0.2 · LPKG MTBL
+name: Servidor 23 · Lancarse V0.3 · LPKG MTBL
 on:
   push:
     branches: [feature/engine-23-lancarse]
@@ -24,7 +24,7 @@ jobs:
         with:
           go-version: '1.23.2'
           cache: false
-      - name: Verificar exactamente la compilación Servidor 23 V0.1
+      - name: Verificar exactamente la compilación Servidor 23 V0.2
         env:
           GH_TOKEN: ${{ github.token }}
           IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
@@ -34,14 +34,14 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD)) { throw "locked" }
           $location=Join-Path $env:RUNNER_TEMP "base22-r22"
           New-Item -ItemType Directory -Path $location | Out-Null
-          gh run download 51894276643 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name Servidor-23-Lancarse-V0.1-x64 --dir $location
+          gh run download 51896943466 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name Servidor-23-Lancarse-V0.2-x64 --dir $location
           if ($LASTEXITCODE -ne 0) { throw "LATEST_UNITY21A_ARTIFACT_UNAVAILABLE" }
           $archive=Join-Path $location "Servidor.7z"
-          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '05fcec0f4b0ec09a55a8b30353073cf4014a2ab3c8dbfcbe788cc732e7d81d2f') { throw "UNITY21A_ARCHIVE_HASH" }
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'f2c60e43d9a93d3ccb86660b279c19f155eefbe7171bdc66ccdf6188d08b5627') { throw "UNITY21A_ARCHIVE_HASH" }
           & "C:\Program Files\7-Zip\7z.exe" e "-p$env:IA_PASSWORD" "-o$location" -y $archive Servidor.exe | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "UNITY21A_DECRYPT" }
           $exe=Join-Path $location "Servidor.exe"
-          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne "ac10ad1b8d301911bd14815705de8418ba312f7560353fdceb5b8f923320dbe6") {throw "UNITY21A_EXE_HASH"}
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne "6e41f90b7f814932befc1fd5fcc536d3cc36c440cff60758a7463f647bc74a0e") {throw "UNITY21A_EXE_HASH"}
           "CN_SERVER=$exe" >> $env:GITHUB_ENV
           Write-Output "VERIFIED_EXACT22_UNITY21A_ARTIFACT"
       - name: Pruebas y compilación del adaptador Lancarse
@@ -108,7 +108,7 @@ jobs:
           Get-FileHash Servidor.7z
       - uses: actions/upload-artifact@v4
         with:
-          name: Servidor-23-Lancarse-V0.2-x64
+          name: Servidor-23-Lancarse-V0.3-x64
           path: Servidor.7z
           if-no-files-found: error
           retention-days: 21
@@ -122,18 +122,18 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
-      TAG: servidor23-lancarse-v02-prueba-20261225
+      TAG: servidor23-lancarse-v03-prueba-20261225
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: Servidor-23-Lancarse-V0.2-x64
+          name: Servidor-23-Lancarse-V0.3-x64
           path: protected
       - name: Publicar compilacion de prueba protegida
         shell: bash
         run: |
           set -euo pipefail
-          mv protected/Servidor.7z protected/Servidor-23-Lancarse-V0.2-x64.7z
-          sha256sum protected/Servidor-23-Lancarse-V0.2-x64.7z
-          gh release create "$TAG" --repo "$REPO" --target "${{ github.sha }}" --title "Servidor 23 · Lancarse V0.2 (prueba)" --prerelease --latest=false --notes "Lancarse V0.2: MTBL UTF-16, OPUS, inicio automático en 15 s y sustitución nativa en memoria durante el juego. Paquetes originales intactos. Conserva exactamente los 22 motores anteriores y el perfil Unity R22. Archivo protegido con la contraseña habitual. Validación en partida pendiente. No contiene archivos de juegos ni traducciones privadas." protected/Servidor-23-Lancarse-V0.2-x64.7z
+          mv protected/Servidor.7z protected/Servidor-23-Lancarse-V0.3-x64.7z
+          sha256sum protected/Servidor-23-Lancarse-V0.3-x64.7z
+          gh release create "$TAG" --repo "$REPO" --target "${{ github.sha }}" --title "Servidor 23 · Lancarse V0.3 (prueba)" --prerelease --latest=false --notes "Lancarse V0.3: MTBL UTF-16, OPUS, inicio automático en 15 s y prioridad de introducción, cuatro rutas nativas, captura nueva y F10 Win32. Paquetes originales intactos. Conserva exactamente los 22 motores anteriores y el perfil Unity R22. Archivo protegido con la contraseña habitual. Validación en partida pendiente. No contiene archivos de juegos ni traducciones privadas." protected/Servidor-23-Lancarse-V0.3-x64.7z
           gh release view "$TAG" --repo "$REPO" --json tagName,isPrerelease,assets --jq '.assets[] | {name,size,url}'
 

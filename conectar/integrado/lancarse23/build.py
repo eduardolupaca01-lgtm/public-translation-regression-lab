@@ -8,7 +8,7 @@ import menu21,menu22,menu23
 from build_server22 import launcher_bytes
 from integrar import overlay,ui,run
 from overlay22 import apply
-BASE_SHA="ac10ad1b8d301911bd14815705de8418ba312f7560353fdceb5b8f923320dbe6"
+BASE_SHA="6e41f90b7f814932befc1fd5fcc536d3cc36c440cff60758a7463f647bc74a0e"
 def verify_catalog(base,head):
  raw=head.read_bytes();key=b'[{"Arch":"x86","ArchiveSHA256":'
  assert raw.count(key)==1
@@ -30,7 +30,7 @@ def build():
  head=b.get_head(base,out/"r22-head.exe");worker_pin,count=verify_catalog(base,head)
  assert count==242,count
  workers=b.embedded_workers(head);unreal=launcher_bytes(head)
- assert hashlib.sha256(launcher_bytes(head,"main.lancarseLauncherBytes")).hexdigest()=="acf95f746e15595a25c4a668b532a74b423aca5fe8c22f03ebe1ee2f8bc174e2"
+ assert hashlib.sha256(launcher_bytes(head,"main.lancarseLauncherBytes")).hexdigest()=="8ac0cdc445f1e25305cf58dad205ba2a15c51ef88e00bdf3e6aaccf14012f228"
  with zipfile.ZipFile(base) as z:manifest=json.loads(z.read("manifest.json"))
  apply();overlay();menu21.apply(ui);menu22.apply(ui);menu23.apply(ui)
  # Reuse previous migration pins exactly; no Unreal executable change.

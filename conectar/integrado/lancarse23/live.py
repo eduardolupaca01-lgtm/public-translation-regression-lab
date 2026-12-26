@@ -6,12 +6,18 @@ import struct,ctypes,os,time
 from ctypes import wintypes as w
 from lpkg import PINS,require,digest,file_digest,regular,CONTROL,candidate,transform
 import hookblob,translate as opus
-SLOTS=16384
+SLOTS=32768
 SLOT_BYTES=SLOTS*32
 HEADER=16
+CAPTURE_SLOTS=256
+CAPTURE_STRIDE=2048
+CAPTURE_BYTES=CAPTURE_SLOTS*CAPTURE_STRIDE
+DYNAMIC_BYTES=12*1024*1024
 # Verified full leaf function digests, independent of ASLR.
 PROFILE=((0x162b90,54,"ae9050199ab5d9c1c7bffd3c61c25fe98260eb0d0db84b18bea17d49ba7e5e9f",hookblob.CLAMP),
-         (0x162bd0,59,"9bf37d3e1dc53fc2362158e4982214238447e0f4283fae7d4d23feeb575fffd9",hookblob.STRICT))
+         (0x162bd0,59,"9bf37d3e1dc53fc2362158e4982214238447e0f4283fae7d4d23feeb575fffd9",hookblob.STRICT),
+         (0x15b070,32,"934f60280b7552292b4098768dc498b54a1b863d883d753b7f561811585bbb2d",hookblob.SETTER),
+         (0x135530,31,"8ff70408c1c9a32132eae56ed047d57f9abfc732289f7cbbe6987c4031f585de",hookblob.PARSER))
 def hash_text(b):
     h=2166136261
     for (u,) in struct.iter_unpack("<H",b):h=((h^u)*16777619)&0xffffffffffffffff
@@ -22,10 +28,14 @@ class Catalog:
     Ready is a single byte written last; buffers never move or change afterward.
     """
     def __init__(self,rows):
-        sources=sorted({s for _,_,_,s in rows if candidate(s)},key=lambda s:(len(s),s))
+        original={s for _,_,_,s in rows if candidate(s)}
+        # The native formatter may receive a single segment instead of the
+        # complete MTBL row. Exact aliases only, never fuzzy matches.
+        fragments={f for s in original for f in opus.fragments(s) if candidate(f)}
+        sources=sorted(original|fragments,key=lambda s:(len(s),s))
         require(0<len(sources)<SLOTS//2,"LIVE_CATALOG_LIMIT")
         self.data=bytearray(HEADER+SLOT_BYTES);self.sources={};self.waiting={};self.ready=set();self.seen=set();self.applied=set();self.resolved=set()
-        self.occupied=set()
+        self.occupied=set();self.known=set(sources);self.rendered=set();self.runtime=set();self.captured=set();self.render_calls=0;self.targets=set()
         for s in sources:
             raw=s.encode("utf-16le");require(0<len(raw)<=8190,"LIVE_SOURCE_LIMIT")
             h=hash_text(raw);i=h&(SLOTS-1)
@@ -36,6 +46,9 @@ class Catalog:
             slot=HEADER+i*32;struct.pack_into("<QQQI4B",self.data,slot,h,src,dst,len(raw),0,0,0,0)
             keys=tuple(opus.key(f) for f in opus.fragments(s))
             self.sources[i]=(s,src,dst,cap,keys);self.waiting[i]=self.sources[i]
+        self.capture_offset=len(self.data);self.data.extend(b"\0"*CAPTURE_BYTES)
+        self.dynamic_base=len(self.data);self.dynamic_next=self.dynamic_base
+        self.data.extend(b"\0"*DYNAMIC_BYTES)
         require(len(self.data)<64*1024*1024,"LIVE_BUFFER_LIMIT")
     def ready_updates(self,mem,rejected,unicode_mode):
         out=[]
@@ -47,8 +60,8 @@ class Catalog:
             self.waiting.pop(i);self.resolved.add(i)
             if t==src:continue
             raw=t.encode("utf-16le")+b"\0\0"
-            if len(raw)>cap:continue
-            out.append((i,dst,raw))
+            if len(raw)>cap or len(raw)>8190:continue
+            self.targets.add(t);out.append((i,dst,raw))
         return out
     def snapshot(self,base,mem,rejected,unicode_mode):
         b=bytearray(self.data)
@@ -64,12 +77,46 @@ class Catalog:
             self.ready.add(i)
     def observations(self,b):
         require(len(b)==HEADER+SLOT_BYTES,"LIVE_OBSERVATION_SIZE")
-        calls=struct.unpack_from("<Q",b,8)[0];new=[]
+        self.render_calls,calls=struct.unpack_from("<QQ",b,0);new=[]
         for i,(s,*_) in self.sources.items():
             off=HEADER+32*i
             if b[off+29] and i not in self.seen:self.seen.add(i);new.append(s)
             if b[off+30]:self.applied.add(i)
+            if b[off+31]:self.rendered.add(i)
         return calls,new
+    def capture(self,remote):
+        result=[];base=remote.data+self.capture_offset
+        b=remote.read(base,CAPTURE_BYTES)
+        for i in range(CAPTURE_SLOTS):
+            offset=i*CAPTURE_STRIDE;state,n=struct.unpack_from("<II",b,offset)
+            if state!=2:continue
+            remote.write(base+offset,b"\0"*4)
+            if not 6<=n<=1024 or n%2:continue
+            try:s=b[offset+8:offset+8+n].decode("utf-16le")
+            except UnicodeError:continue
+            if not candidate(s) or s in self.known or s in self.captured or s in self.targets:continue
+            # Reject paths, identifiers and suspect control data in live output.
+            if "\x00" in s or not any(c==" " for c in s) and len(s)<4:continue
+            if len(self.captured)>=3000:continue
+            self.captured.add(s)
+            if self.add_runtime(remote,s):result.append(s)
+        return result
+    def add_runtime(self,remote,s):
+        if s in self.known or len(self.occupied)>=SLOTS*3//4:return False
+        raw=s.encode("utf-16le");h=hash_text(raw);i=h&(SLOTS-1)
+        while i in self.occupied:i=(i+1)&(SLOTS-1)
+        src=self.dynamic_next;dst=align8(src+len(raw)+2);cap=align8(max(128,4*len(raw)+64));end=dst+cap
+        if end>len(self.data):return False
+        remote.write(remote.data+src,raw+b"\0\0")
+        off=remote.data+HEADER+i*32
+        # Hash is published last, after all immutable slot fields.
+        remote.write(off+8,struct.pack("<QQI4B",remote.data+src,remote.data+dst,len(raw),0,0,0,0))
+        remote.write(off,struct.pack("<Q",h))
+        keys=tuple(opus.key(f) for f in opus.fragments(s))
+        self.sources[i]=(s,src,dst,cap,keys);self.waiting[i]=self.sources[i]
+        self.occupied.add(i);self.known.add(s);self.runtime.add(i);self.dynamic_next=end
+        return True
+
 if os.name=="nt":
     K=ctypes.WinDLL("kernel32",use_last_error=True);N=ctypes.WinDLL("ntdll",use_last_error=True)
     P=ctypes.c_void_p;S=ctypes.c_size_t;D=w.DWORD;H=w.HANDLE;B=w.BOOL
@@ -189,7 +236,17 @@ if os.name=="nt":
             try:
                 self.data=self.reserve(len(catalog.data));self.write(self.data,catalog.snapshot(self.data,mem,rejected,unicode_mode))
                 blob=bytearray(hookblob.BLOB);struct.pack_into("<Q",blob,hookblob.PTR,self.data+HEADER)
-                self.code=self.reserve(len(blob));self.write(self.code,bytes(blob));old=D()
+                struct.pack_into("<Q",blob,hookblob.CAPTURE,self.data+catalog.capture_offset)
+                # Replay only complete, non-relative, verified prolog instructions.
+                # These are read from the local executable in memory, not distributed.
+                trampolines=[]
+                for rva,pointer in ((0x15b070,hookblob.SETTER_TRAMP),(0x135530,hookblob.PARSER_TRAMP)):
+                    prefix=self.read(self.base+rva,15)
+                    offset=len(blob);blob.extend(prefix+b"\xff\x25\0\0\0\0"+struct.pack("<Q",self.base+rva+15))
+                    trampolines.append((pointer,offset))
+                self.code=self.reserve(len(blob))
+                for pointer,offset in trampolines:struct.pack_into("<Q",blob,pointer,self.code+offset)
+                self.write(self.code,bytes(blob));old=D()
                 must(protect(self.h,self.code,len(blob),0x20,ctypes.byref(old)),"LIVE_CODE_RX");must(flush(self.h,self.code,len(blob)),"LIVE_CODE_FLUSH")
                 if not self.thread:frozen=self.freeze()
                 for rva,n,h,off in PROFILE:

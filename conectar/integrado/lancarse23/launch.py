@@ -1,11 +1,11 @@
-"""Lancarse V0.2. Bounded preparation and verified MTBL lookup substitution."""
+"""Lancarse V0.3. Bounded preparation and verified MTBL lookup substitution."""
 import sys,os,ctypes,time,json,subprocess,traceback
 from pathlib import Path
 from lpkg import Game,Index,TableBundle,PARTS,PINS,SIZES,CONTROL,candidate,regular,dir_safe,atomic,digest,file_digest,require
 import translate as opus
 opus.CONTROL=CONTROL
 opus.visible=candidate
-REV="lancarse-v0.2"
+REV="lancarse-v0.3"
 RECEIPT=".ia-lancarse-install-v2"
 def message(s):
     ctypes.windll.user32.MessageBoxW(None,str(s),"IA Traductora | LANCARSE",0x10)
@@ -78,7 +78,7 @@ class Transaction:
         for n in sorted(patch,key=lambda s:s.endswith("data.lpkg")):
             self.guard();require(file_digest(self.root/n)==PINS[n],"SOURCE_CHANGED")
             atomic(self.root/n,patch[n]);require(file_digest(self.root/n)==digest(patch[n]),"PATCH_HASH")
-def prepare(root,work,rows):
+def prepare(root,work,rows,intro):
     import tkinter as tk
     root.title("IA Traductora | LANCARSE");root.configure(bg="#21172d");root.geometry("530x215");root.resizable(False,False)
     label=tk.Label(root,bg="#21172d",fg="#e9d9f6",justify="left",anchor="w",font=("Segoe UI",11),padx=14,pady=8);label.pack(fill="both",expand=True)
@@ -91,90 +91,60 @@ def prepare(root,work,rows):
     deadline=time.monotonic()+15
     while not done[0] and time.monotonic()<deadline:
         remaining=max(0,int(deadline-time.monotonic()+.999))
-        c=work.count();label.config(text=f"Motor 23 · LPKG / MTBL · {rows} filas candidatas\nOPUS: {c['opus']} · Listas: {c['ready']}/{c['indexed']}\nPendientes: {c['pending']} · Rechazos: {c['rejected']}\nInicio automático en {remaining} s.\nLa traducción continúa durante la partida.")
+        c=work.count()
+        with work.lock:initial=sum(k in work.mem for k in intro)
+        label.config(text=f"Motor 23 · LPKG / MTBL · {rows} filas candidatas\nOPUS: {c['opus']} · Listas: {c['ready']}/{c['indexed']}\nIntroducción: {initial}/{len(intro)} · Pendientes: {c['pending']}\nInicio automático en {remaining} s.\nLa traducción continúa durante la partida.")
         root.update()
         if c["pending"]==0 or c["opus"].startswith("worker-error"):btn.config(text="Entrar al juego")
         time.sleep(.15)
     root.withdraw();return not done[1],choice.get()
-class HUD:
-    def __init__(self,root):
-        import tkinter as tk
-        from ctypes import wintypes as w
-        self.u=ctypes.windll.user32;u=self.u;self.w=w
-        self.root=root;self.win=tk.Toplevel(root);self.win.withdraw();self.win.overrideredirect(True);self.win.attributes("-topmost",True)
-        self.label=tk.Label(self.win,text="IA Traductora | LANCARSE | F10",font=("Segoe UI",10),bg="#30203e",fg="#e2c8f7",padx=9,pady=3);self.label.pack()
-        self.detail=tk.Label(self.win,font=("Segoe UI",10),bg="#21172d",fg="#e8dcef",padx=9,pady=5,justify="left",anchor="w")
-        self.win.update_idletasks();u.GetParent.argtypes=[w.HWND];u.GetParent.restype=w.HWND
-        self.frame=u.GetParent(self.win.winfo_id()) or self.win.winfo_id()
-        u.GetWindowLongW.argtypes=[w.HWND,ctypes.c_int];u.SetWindowLongW.argtypes=[w.HWND,ctypes.c_int,ctypes.c_long]
-        u.SetWindowLongW(self.frame,-20,u.GetWindowLongW(self.frame,-20)|0x08000000|0x20|0x80)
-        u.GetForegroundWindow.restype=w.HWND;u.GetWindowThreadProcessId.argtypes=[w.HWND,ctypes.POINTER(w.DWORD)]
-        u.GetClientRect.argtypes=[w.HWND,ctypes.POINTER(w.RECT)];u.ClientToScreen.argtypes=[w.HWND,ctypes.POINTER(w.POINT)]
-        u.SetWindowPos.argtypes=[w.HWND,w.HWND,ctypes.c_int,ctypes.c_int,ctypes.c_int,ctypes.c_int,w.UINT]
-        u.IsWindowVisible.argtypes=[w.HWND];u.IsIconic.argtypes=[w.HWND]
-        self.held=False;self.expanded=False;self.shown=False
-        self.cbtype=ctypes.WINFUNCTYPE(w.BOOL,w.HWND,w.LPARAM)
-        u.EnumWindows.argtypes=[self.cbtype,w.LPARAM]
-    def game_window(self,pid):
-        u=self.u;w=self.w;found=[]
-        @self.cbtype
-        def visit(h,lparam):
-            p=w.DWORD();u.GetWindowThreadProcessId(h,ctypes.byref(p))
-            if p.value==pid and u.IsWindowVisible(h) and not u.IsIconic(h):
-                r=w.RECT()
-                if u.GetClientRect(h,ctypes.byref(r)) and r.right>=200 and r.bottom>=120:found.append((r.right*r.bottom,h))
-            return True
-        u.EnumWindows(visit,0)
-        return max(found)[1] if found else None
-    def tick(self,pid,info):
-        u=self.u;w=self.w;h=self.game_window(pid);fg=u.GetForegroundWindow();p=w.DWORD()
-        if fg:u.GetWindowThreadProcessId(fg,ctypes.byref(p))
-        pressed=bool(u.GetAsyncKeyState(0x79)&0x8000)
-        if not h or (p.value!=pid and fg!=self.frame):
-            if self.shown:self.win.withdraw();self.shown=False
-            self.held=pressed;return bool(h)
-        if pressed and not self.held:
-            self.expanded=not self.expanded
-            if self.expanded:self.detail.pack(fill="both")
-            else:self.detail.pack_forget()
-        self.held=pressed;self.detail.config(text=info);self.win.update_idletasks()
-        r=w.RECT()
-        if not u.GetClientRect(h,ctypes.byref(r)):return bool(h)
-        pt=w.POINT(r.right,r.top);u.ClientToScreen(h,ctypes.byref(pt))
-        a,b=self.win.winfo_reqwidth(),self.win.winfo_reqheight()
-        if not self.shown:self.win.deiconify();self.win.update_idletasks()
-        u.SetWindowPos(self.frame,w.HWND(-1),pt.x-a-6,pt.y+6,a,b,0x10|0x40);self.shown=True
-        return True
+# Startup resources are identified by the exact local binary profile. Intro
+# table order is retained; visible lookups may preempt this background queue.
+INTRO_BUNDLE=0x452b9bfde195d1ab
+def enqueue(work,g,rows):
+    parts={r.key:r.part for r in g.index.rows}
+    def rank(row):
+        k,i,o,s=row
+        if k==INTRO_BUNDLE:return 0
+        if parts[k]==11 and len(s)<80:return 1
+        if parts[k]==16:return 2
+        if parts[k]==11:return 3
+        return 4
+    for k,i,o,s in sorted(rows,key=rank):
+        work.add(s,f"{k:016x}/{i}/{o}",high=parts[k] in (11,16))
 def main():
     import tkinter as tk
     from live import Catalog,Remote,processes,HEADER,SLOT_BYTES
+    from hud import HUD
     self=Path(sys.executable).absolute();root=self.parent;side=root/"IA Traductora"/".local"/"LANCARSE"
     require(all(dir_safe(p) for p in (root,root/"app",root/"IA Traductora",side.parent,side)),"PROFILE_DIR")
-    h=lock(root);work=None;proc=None;tkroot=None;tx=Transaction(root,side)
+    h=lock(root);work=None;proc=None;tkroot=None;hud=None;hud_error="";tx=Transaction(root,side)
     status=lambda **v:jwrite(side/"diagnostico.json",{"schema":"ia-lancarse-live-v1","motor":23,"revision":REV,**v})
     try:
         closed();worker=verify(self,root,side);tx.recover();g=Game(root);exe=root/"MT.exe"
         if ctypes.windll.user32.GetAsyncKeyState(0x11)&0x8000:
             subprocess.Popen([str(exe)],cwd=root);return
         work=opus.Work(side,worker);rows=list(g.texts())
-        priority={r.key for r in g.index.rows if r.part in (11,16)}
-        for k,i,o,s in rows:work.add(s,f"{k:016x}/{i}/{o}",high=k in priority)
+        enqueue(work,g,rows)
         work.start();tkroot=tk.Tk();tkroot.withdraw()
-        play,unicode_mode=prepare(tkroot,work,len(rows))
+        intro={opus.key(f) for k,i,o,s in rows if k==INTRO_BUNDLE for f in opus.fragments(s)}
+        play,unicode_mode=prepare(tkroot,work,len(rows),intro)
         if not play:return
         def memory():
             with work.lock:return dict(work.mem),dict(work.rejected)
         cat=Catalog(rows);hook_error="";window_observed=False;calls=0;relaunches=0;last_seen_pid=None
         base={"resources":len(g.index.rows),"bundles":len(g.bundles),"candidates":len(rows),"unicode":unicode_mode,"preparation_max_seconds":15,"original_packages_unchanged":True}
         def record(state,**kw):
-            status(**base,state=state,pid=proc.pid if proc else None,hooks=2 if proc and proc.installed else 0,hook_error=hook_error,window_observed=window_observed,lookup_calls=calls,visible_sources=len(cat.seen),applied=len(cat.applied),published=len(cat.ready),relaunches=relaunches,**work.count(),**kw)
+            status(**base,state=state,pid=proc.pid if proc else None,hooks=4 if proc and proc.installed else 0,hook_error=hook_error,window_observed=window_observed,lookup_calls=calls,visible_sources=len(cat.seen),applied=len(cat.applied),render_calls=cat.render_calls,rendered=len(cat.rendered),runtime_detected=len(cat.runtime),published=len(cat.ready),relaunches=relaunches,badge_shown=bool(hud and hud.ever_shown),f10_count=hud.f10_count if hud else 0,hud_error=hud.error if hud else hud_error,foreground_pid=hud.foreground_pid if hud else 0,**work.count(),**kw)
         record("launching")
         proc=Remote.launch(exe)
         try:proc.install(cat,*memory(),unicode_mode)
         except Exception as e:
             hook_error=str(e)[:140];proc.close();proc=Remote.launch(exe);cat=Catalog(rows)
         proc.start();record("starting-game")
-        hud=HUD(tkroot);last_write=0;last_generation=None
+        try:hud=HUD(tkroot)
+        except Exception as e:hud_error=str(e)[:140]
+        last_write=0;last_generation=None
         while True:
             code=proc.poll()
             if code is not None:
@@ -203,12 +173,13 @@ def main():
                         cat.refresh(proc,*memory(),unicode_mode);last_generation=generation
                     calls,seen=cat.observations(proc.read(proc.data,HEADER+SLOT_BYTES))
                     for source in seen:work.add(source,"runtime-mtbl",high=True,urgent=True)
+                    for source in cat.capture(proc):work.add(source,"runtime-render",high=True,urgent=True)
                 except (ValueError,OSError) as e:
                     hook_error=str(e)[:140]
                     if proc.poll() is not None:continue
-            info=f"Lancarse V0.2 · OPUS {q['opus']}\nHooks nativos: {2 if proc.installed else 0}/2 · Consultas: {calls}\nTextos vistos: {len(cat.seen)} · Aplicados: {len(cat.applied)}\nTraducciones disponibles: {len(cat.ready)}\nListas: {q['ready']}/{q['indexed']} · Pendientes: {q['pending']}\nRechazos: {q['rejected']} · {'Unicode' if unicode_mode else 'Latin basico'}"
+            info=f"Lancarse V0.3 · OPUS {q['opus']}\nHooks nativos: {4 if proc.installed else 0}/4 · Consultas: {calls}\nRuta visual: {cat.render_calls} · Aplicados en ruta: {len(cat.rendered)}\nVistos: {len(cat.seen)} · Aplicados: {len(cat.applied)}\nCaptura dinámica: {len(cat.runtime)} · Listas: {len(cat.ready)}\nListas: {q['ready']}/{q['indexed']} · Pendientes: {q['pending']}\nRechazos: {q['rejected']} · {'Unicode' if unicode_mode else 'Latin basico'}"
             if hook_error:info+="\nAdaptador: "+hook_error[:70]
-            window_observed=hud.tick(proc.pid,info) or window_observed
+            if hud:window_observed=hud.tick(proc.pid,info) or window_observed
             if time.monotonic()-last_write>=1.0:
                 record("running" if window_observed else "starting-game");last_write=time.monotonic()
             tkroot.update();time.sleep(.25)
@@ -217,14 +188,15 @@ def main():
             message("MT.exe terminó sin abrir una ventana de juego. Abre Steam e inicia el juego normalmente para verificar su arranque; después vuelve a probar Lancarse IA.exe. No se han alterado los paquetes originales. Revisa IA Traductora/.local/LANCARSE/diagnostico.json.")
     finally:
         if work:work.close()
+        if hud:hud.close()
         if proc:proc.close()
         if tkroot:tkroot.destroy()
         ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(h))
 if __name__=="__main__":
     if "--self-test" in sys.argv:
         from tests import self_test
-        from test_live import self_test as live_test
-        self_test();live_test()
+        from test_live import self_test as live_test,hud_test
+        self_test();live_test();hud_test()
     else:
         try:main()
         except Exception as e:
