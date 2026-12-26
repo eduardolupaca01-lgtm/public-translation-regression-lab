@@ -127,7 +127,7 @@ public static partial class Specialized {
   }
   float preferred=Median(origins,left);
   return new Line{First=start,Count=s.Length,Base=Median(bases,0),Cap=unit,Sign=dir,
-   Left=Math.Abs(preferred-left)<unit*.28f?preferred:left,Right=right};
+   Left=preferred>=left&&preferred-left<unit*.28f?preferred:left,Right=right};
  }
  sealed class Stamp {
   public char C;public Ink Box;
@@ -138,6 +138,7 @@ public static partial class Specialized {
  static Stamp[] Shape(Face face,char c){
   var direct=face.Get(c);
   if(direct!=null)return new[]{new Stamp(c,direct)};
+  if(c=='•'&&face.Get('.')!=null)return new[]{new Stamp('.',new Ink(.20f,.20f,.1f,.54f,.4f))};
   if(c=='¡'||c=='¿'){
    char symbol=c=='¡'?'!':'?';var m=face.Get(symbol);
    if(m==null)return null;
@@ -156,7 +157,13 @@ public static partial class Specialized {
    foreach(float d in new[]{-.135f,.135f})parts.Add(new Stamp('.',new Ink(.11f,.11f,mid+d-.055f,y+.11f,0)));
   }else{
    string opts=decomp[1]=='\u0303'?"~":"´/'";
-   char mark=opts.FirstOrDefault(k=>face.Get(k)!=null);if(mark==0)return null;
+   char mark=opts.FirstOrDefault(k=>face.Get(k)!=null);
+   if(mark==0&&decomp[1]=='\u0303'&&face.Get('-')!=null){
+    parts.Add(new Stamp('-',new Ink(.24f,.075f,mid-.215f,y+.15f,0)));
+    parts.Add(new Stamp('-',new Ink(.24f,.075f,mid-.025f,y+.10f,0)));
+    return parts.ToArray();
+   }
+   if(mark==0)return null;
    float w=mark=='~'? 0.5f:.20f;
    parts.Add(new Stamp(mark,new Ink(w,.16f,mid-w/2f,y+.16f,0)));
   }

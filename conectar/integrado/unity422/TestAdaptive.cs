@@ -72,6 +72,14 @@ partial class TestRuntime {
    Specialized.NativeRenderFinal(state,null);
    Check(row.Codes==prior&&row.Pos==pos&&row.Vcolor==tint,"restore after render");
   }
+  var bare=new Asset();bare.Fill(string.Concat(Enumerable.Range(32,95).Select(i=>(char)i)),1);
+  var faceType=T.GetNestedType("Face",System.Reflection.BindingFlags.NonPublic);
+  var plainFace=Activator.CreateInstance(faceType,new object[]{bare});
+  foreach(char c in Spanish){
+   Array stamps=(Array)Call("Shape",plainFace,c);
+   Check(stamps!=null&&stamps.Length>=((c=='¿'||c=='¡')?1:2),"missing accent composition "+c);
+  }
+  Console.WriteLine("R22_SPANISH_COMPOSITION_WITH_ASCII_ONLY_OK");
   var raw="Long sentence with a final word";
   Call("Record",(object)new[]{raw});
   Check((bool)Call("IsRevealing",raw.Substring(0,17))&&!(bool)Call("IsRevealing",raw),"progressive capture");
