@@ -56,6 +56,9 @@ var sentence_break := RegEx.new()''')
             else:
                 complete=false
                 _enqueue(source,priority)'''
+    # Fix4.9 adds a no-partial-Japanese guard inside this loop.
+    if old not in s:
+        old=old.replace("                target+=source # retain rejected fragments, never lose words","                target+=source # retain rejected fragments, never lose words\n                if plan.get(\"ja_literal\",false) or _r64_has_japanese(s):\n                    complete=false")
     s=once(s,old,'''    var resolved=_resolve_plan(plan,priority)
     var complete: bool=resolved["ready"]
     var target: String=resolved["text"]''')

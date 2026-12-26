@@ -150,7 +150,16 @@ func _resolve_plan(plan: Dictionary, priority: bool) -> Dictionary:
             var state=_resolve_source(String(part["source"]),priority)
             target+=String(state["text"])
             ready=ready and state["ready"]
+            if rejected_sources.has(String(part["source"])) and state["text"]==part["source"] and (plan.get("ja_literal",false) or _contains_ja51(String(part["source"]))):
+                ready=false
     return {"ready":ready,"text":target}
+
+func _contains_ja51(s: String) -> bool:
+    for i in range(s.length()):
+        var cp=s.unicode_at(i)
+        if (cp>=0x3040 and cp<=0x30ff) or (cp>=0x3400 and cp<=0x9fff):
+            return true
+    return false
 
 func _retry_later(s: String):
     if s.is_empty():
