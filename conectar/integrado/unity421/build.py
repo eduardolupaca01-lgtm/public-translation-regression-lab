@@ -53,7 +53,7 @@ def build():
  new={}
  with zipfile.ZipFile(base) as z:
   manifest=json.loads(z.read("manifest.json"))
-  for oldid,newid,backend,version in (("ra08-mono-x64-r20","ra08-mono-x64-r21","Mono","2020.3.17f1"),("ra08-il2cpp-x64-r20","ra08-il2cpp-x64-r21","IL2CPP","2019.4.31f1")):
+  for oldid,newid,backend,version in (("ra08-mono-x64-r20","ra08-mono-x64-r21a","Mono","2020.3.17f1"),("ra08-il2cpp-x64-r20","ra08-il2cpp-x64-r21a","IL2CPP","2019.4.31f1")):
    prior=next(p for p in catalog if p["ID"]==oldid);old=z.read("unity-ra/"+oldid+".zip")
    assert hashlib.sha256(old).hexdigest()==prior["ArchiveSHA256"]
    archive,plugin,h=build_ext(old,out/newid,backend)

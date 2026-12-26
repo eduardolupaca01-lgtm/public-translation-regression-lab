@@ -58,7 +58,7 @@ public static partial class Specialized {
    else if(init!=null&&common!=null&&msg!=null&&Method(dm,"Decrypt",typeof(string),typeof(string))!=null&&File.Exists(DataPath("StreamingAssets/Initialpack/common-data.tp"))&&Directory.Exists(DataPath("StreamingAssets/Data")))mode="DANGANRONPA";
    else return;
    bridge=b;var bt=b.GetType();prepare=bt.GetMethod("Prepare",new[]{typeof(string),typeof(string),typeof(string),typeof(string)});resolve=bt.GetMethod("ResolvePrepared",new[]{typeof(string),typeof(string)});read=bt.GetMethods().Single(m=>m.Name=="Read"&&m.GetParameters().Length==1);enqueue=bt.GetMethods().Single(m=>m.Name=="Enqueue"&&m.GetParameters().Length==1);if(prepare==null||resolve==null||read==null||enqueue==null)return;
-   started=true;startAt=clock.ElapsedMilliseconds;harmony=new Harmony("pe.servidor.unityra.r21.specialized");Hud.Start(Summary);
+   started=true;startAt=clock.ElapsedMilliseconds;harmony=new Harmony("pe.servidor.unityra.r21a.specialized");Hud.Start(Summary);
    if(mode=="OVERLORD"){
     Patch(Method(lm,"GetValue",typeof(string),typeof(string)),null,"LocalizePost");Patch(Method(Find("LocalizeText"),"GetText",typeof(string),typeof(string)),null,"LocalizePost");
     PatchOverlord();new Thread(Overlord){IsBackground=true,Name="IA catalogo Unity",Priority=ThreadPriority.BelowNormal}.Start();
@@ -79,7 +79,7 @@ public static partial class Specialized {
     foreach(var t in init.GetNestedTypes(All))if(t.Name.StartsWith("<Start>")||t.Name.StartsWith("<CreateNativeData>")||t.Name.StartsWith("<preloadAssets>"))Patch(Method(t,"MoveNext",typeof(bool)),"StagePrefix","StagePost","StageFinal");
     phase="Inicio: medicion de carga nativa";
    }
-   Report("R21 activado "+mode+" hooks="+hooks);
+   Report("R21.1 activado "+mode+" hooks="+hooks);
   }
   long now=clock.ElapsedMilliseconds;
   if(now-lastBridgeRead>=250){lastBridgeRead=now;connected=Prop(bridge,"Connected") is bool v&&v;bridgeRuntimeReady=Num("PreparedRuntimeCount");bridgeRuntimePending=Num("PendingRuntimeCount");}
@@ -155,6 +155,6 @@ public static partial class Specialized {
   var p=DataPath("StreamingAssets/Initialpack");foreach(var pack in Directory.GetFiles(p,"*.tp").OrderBy(x=>Path.GetFileName(x)=="common-data.tp"?0:1)){if(disposed)break;Formats.ReadTP(pack,(name,buf)=>{if(disposed||name.EndsWith("/rsc_text_package_US.spc"))return;try{Formats.VisitFile(buf,s=>Queue(s));Interlocked.Increment(ref resources);Thread.Sleep(2);}catch{Interlocked.Increment(ref errors);}});}
   phase="Catalogos TP revisados";Report(phase);
  }catch(Exception e){errors++;phase="TP: "+e.GetType().Name;Report(phase);}}
- public static string Summary(){return "IA Traductora | UNITY | F10\nR21 · "+mode+" · "+phase+"\nOPUS: "+(connected?"conectado":"sin conexion") +" | Hooks: "+hooks+"\nRecursos: "+resources+" | Detectados: "+queued.Count+"\nEnviados: "+accepted+" | Listos: "+bridgeRuntimeReady+"\nCapturas: "+seen+" | Aplicaciones: "+applied+"\nNativo: "+staticHits+" | Refrescos: "+late+"\nPor enviar: "+pending.Count+" | OPUS en cola: "+bridgeRuntimePending+"\nSin respuesta visible: "+visibleMissing+"\nRechazos: "+rejected+" | Filtro: "+refused+"\nGeometria: "+skipped+" | No legible: "+invalid+"\n"+(mode=="DANGANRONPA"?"RSCT: "+rsctFiles+" / "+rsctCount+" | Texto: "+rowWrites+" | Sprite: "+spriteWrites+"\nAjustes: "+adapted+" | Fuentes ES: "+fontCoverage+" | Vacios: "+unreadableRows:"Cuadros: "+bubbleWrites+" | Avance: "+lastPoint+"/"+lastLength+" | Esperas: "+pauses)+"\nPrioridad: "+promotions+" | Escrituras: "+verified+"\nErrores: "+errors+" | Tiempo: "+(clock.ElapsedMilliseconds/1000)+" s";}
+ public static string Summary(){return "IA Traductora | UNITY | F10\nR21.1 · "+mode+" · "+phase+"\nOPUS: "+(connected?"conectado":"sin conexion") +" | Hooks: "+hooks+"\nRecursos: "+resources+" | Detectados: "+queued.Count+"\nEnviados: "+accepted+" | Listos: "+bridgeRuntimeReady+"\nCapturas: "+seen+" | Aplicaciones: "+applied+"\nNativo: "+staticHits+" | Refrescos: "+late+"\nPor enviar: "+pending.Count+" | OPUS en cola: "+bridgeRuntimePending+"\nSin respuesta visible: "+visibleMissing+"\nRechazos: "+rejected+" | Filtro: "+refused+"\nGeometria: "+skipped+" | No legible: "+invalid+"\n"+(mode=="DANGANRONPA"?"RSCT: "+rsctFiles+" / "+rsctCount+" | Texto: "+rowWrites+" | Sprite: "+spriteWrites+"\nAjustes: "+adapted+" | Fuentes ES: "+fontCoverage+" | Vacios: "+unreadableRows:"Cuadros: "+bubbleWrites+" | Avance: "+lastPoint+"/"+lastLength+" | Reloj: "+clockRepairs)+"\nPrioridad: "+promotions+" | Escrituras: "+verified+"\nErrores: "+errors+" | Tiempo: "+(clock.ElapsedMilliseconds/1000)+" s";}
 }
 }

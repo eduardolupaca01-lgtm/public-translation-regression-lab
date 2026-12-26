@@ -7,7 +7,11 @@ public static class TextPolicy {
  // Canonicalize display-only white space, not script control sequences.
  public static string Flat(string s){return s==null?null:Regex.Replace(Compose(s).Replace("\\r\\n"," ").Replace("\\n"," ").Replace("\r"," ").Replace("\u200b","").Replace("\u2019", "\u0027").Replace("\u2026","..."),@"\s+"," ").Trim();}
  public static string Compose(string s){if(s==null)return null;try{return s.Normalize(System.Text.NormalizationForm.FormC);}catch(ArgumentException){return s;}}
- public static bool Natural(string s){return !string.IsNullOrWhiteSpace(s)&&s.Length<=1800&&s.Any(char.IsLetter)&&s.IndexOfAny(new[]{'\0','\\','<','>','{','}','%','$'})<0&&!s.Any(c=>char.IsControl(c)&&c!='\r'&&c!='\n'&&c!='\t')&&!Regex.IsMatch(s.Trim(),@"^[A-Za-z0-9_.-]+(?:[/_][A-Za-z0-9_.-]+)+$")&&!s.StartsWith("http",StringComparison.OrdinalIgnoreCase);}
+ static readonly Regex Percent=new Regex(@"[0-9]+(?:[.,][0-9]+)?[ \u00a0\u202f]*%(?![A-Za-z0-9%])",RegexOptions.CultureInvariant);
+ static bool LiteralPercent(string s){return !s.Contains("%")||Percent.Replace(s,"").IndexOf('%')<0;}
+ static IEnumerable<string> Rates(string s){return Percent.Matches(s).Cast<Match>().Select(m=>Regex.Replace(m.Value,@"\s","").Replace(',','.')).OrderBy(x=>x,StringComparer.Ordinal);}
+ public static bool SameRates(string a,string b){return (!a.Contains("%")&&!b.Contains("%"))||Rates(a).SequenceEqual(Rates(b));}
+ public static bool Natural(string s){return !string.IsNullOrWhiteSpace(s)&&s.Length<=1800&&LiteralPercent(s)&&s.Any(char.IsLetter)&&s.IndexOfAny(new[]{'\0','\\','<','>','{','}' ,'$'})<0&&!s.Any(c=>char.IsControl(c)&&c!='\r'&&c!='\n'&&c!='\t')&&!Regex.IsMatch(s.Trim(),@"^[A-Za-z0-9_.-]+(?:[/_][A-Za-z0-9_.-]+)+$")&&!s.StartsWith("http",StringComparison.OrdinalIgnoreCase);}
  public static bool Placeholder(string s){return string.IsNullOrWhiteSpace(s)||s=="仮"||s=="TMP";}
  public static string Reflow(string value,int lines) {
   var s=Flat(value);if(string.IsNullOrEmpty(s)||lines<=1)return s;

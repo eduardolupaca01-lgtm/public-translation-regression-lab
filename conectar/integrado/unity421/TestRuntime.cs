@@ -42,7 +42,7 @@ partial class TestRuntime {
  class Frame{public List<Spr> Spritetexts=new List<Spr>();}
  class Panel{
   public string SourceText{get;set;}public string text{get;set;}
-  public int calls;public int CurrentPoint{get;set;}public float FeedCount=.1f,Count=4;public bool IsComplete()=>CurrentPoint>=SourceText.Length;
+  public int calls;public int CurrentPoint{get;set;}public float FeedCount{get;set;}=.1f;public float Count{get;set;}=4;public bool IsComplete()=>CurrentPoint>=SourceText.Length;
   public void SetText(string s){calls++;SourceText=s;}public void Complete(){calls++;text=SourceText;}
  }
  static void W(Stream s,int x){s.Write(BitConverter.GetBytes(x));}
@@ -92,6 +92,16 @@ partial class TestRuntime {
   Check(label.calls==0&&TextPolicy.Flat(label.text)==bridge.answers[key]&&label.SourceText==source&&label.IsComplete(),"late display only");
   label.CurrentPoint=5;label.text=source.Substring(0,5);Specialized.DisplayPost(label);
   Check(label.text.StartsWith("El")&&!label.IsComplete()&&label.CurrentPoint==5&&label.FeedCount==.1f&&label.Count==4,"preserve native clock");
+  Specialized.ClockPrefix(label);
+  Check(label.Count==4&&label.FeedCount==.1f&&label.CurrentPoint==5,"normal timer untouched");
+  foreach(float rate in new[]{0f,-1f,.0001f,.001f,.003f,.1f,float.NaN,float.PositiveInfinity}){
+   label.FeedCount=rate;label.Count=99999f;label.CurrentPoint=1;
+   Specialized.ClockPrefix(label);
+   float ticks=label.Count+1f/60f;int iteration=0;
+   while(ticks>=label.FeedCount&&iteration<4096){ticks-=label.FeedCount;iteration++;}
+   Check(iteration>=source.Length-1&&iteration<4096&&label.CurrentPoint==1&&label.SourceText==source&&label.calls==0,"finish progress guard");
+  }
+  Console.WriteLine("R21_FINISH_SENTINEL_AND_NON_PROGRESS_GUARD_OK");
   var second="Check the map.";cut[second]=second;label.SourceText=second;label.CurrentPoint=second.Length;label.text=second;
   Specialized.DisplayPost(label);Call("Pump");
   label.SourceText="Different scene.";label.text=label.SourceText;bridge.answers[second]="Consulta el mapa.";

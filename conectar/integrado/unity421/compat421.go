@@ -1,6 +1,6 @@
 package unityra
-const mono21="ra08-mono-x64-r21"
-const il2cpp21="ra08-il2cpp-x64-r21"
+const mono21="ra08-mono-x64-r21a"
+const il2cpp21="ra08-il2cpp-x64-r21a"
 func pin21(p ProfilePin)bool{
  if p.Arch!="x64"||!validDigest(p.ArchiveSHA256)||p.AcceptanceSHA256!=""{return false}
  return p.ID==mono21&&p.Version=="2020.3.17f1"&&p.Backend=="Mono"&&p.Loader=="bepinex5-mono"||

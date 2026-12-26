@@ -7,6 +7,7 @@ public static class TestPolicy {
   if(TextPolicy.Flat("A test\r\n sentence.")!="A test sentence.")throw new Exception("normalization");
   if(TextPolicy.Reflow("Esta es una prueba para la escena de hoy.",2).Count(x=>x=='\n')!=1)throw new Exception("reflow");
   if(TextPolicy.Natural("file_name/path")||TextPolicy.Natural("<color>Test</color>"))throw new Exception("technical");
+  if(!TextPolicy.Natural("At 30% the door opens.")||!TextPolicy.Natural("Al 30 % se abre la puerta.")||TextPolicy.Natural("Rate %d")||TextPolicy.Natural("Code %0")||TextPolicy.Natural("Value %s")||TextPolicy.SameRates("Gain 40%.","Ganas 45 %.")||!TextPolicy.SameRates("Gain 40%.","Ganas 40 %."))throw new Exception("percent and command policy");
   var source="A sample line";var codes=source.Select(c=>(int)c).ToList();var pos=new List<float>();var colors=new List<int>();
   for(int n=0;n<source.Length;n++){pos.Add(n*100);pos.Add(200);pos.Add(n*100+100);pos.Add(300);colors.Add(1);colors.Add(2);}
   string dest="Una frase de muestra";

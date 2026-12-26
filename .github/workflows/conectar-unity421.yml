@@ -1,4 +1,4 @@
-name: Servidor 22 · Unity R21 · Mono e IL2CPP
+name: Servidor 22 · Unity R21.1 · Mono e IL2CPP
 on:
   push:
     branches: [fix/servidor-22-unity-r21]
@@ -75,7 +75,7 @@ jobs:
           python ../conectar/integrado/apply_unity_414.py
           python ../conectar/integrado/apply_unity_417.py
           python tools/flash_ra_glyph_build.py
-      - name: Compilar Servidor.exe con los dos perfiles Unity R21
+      - name: Compilar Servidor.exe con los dos perfiles Unity R21.1
         working-directory: servidor_v2
         run: python ../conectar/integrado/unity421/build.py
       - name: Ventana real con los 22 botones y tres columnas
@@ -106,7 +106,7 @@ jobs:
           Get-FileHash Servidor.7z
       - uses: actions/upload-artifact@v4
         with:
-          name: Servidor-22-Unity-R21-x64
+          name: Servidor-22-Unity-R21.1-x64
           path: Servidor.7z
           if-no-files-found: error
           retention-days: 21
@@ -120,17 +120,17 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
-      TAG: servidor22-unity-r21-prueba-20261225
+      TAG: servidor22-unity-r21-1-prueba-20261225
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: Servidor-22-Unity-R21-x64
+          name: Servidor-22-Unity-R21.1-x64
           path: protected
       - name: Publicar compilacion de prueba protegida
         shell: bash
         run: |
           set -euo pipefail
-          mv protected/Servidor.7z protected/Servidor-22-Unity-R21-x64.7z
-          sha256sum protected/Servidor-22-Unity-R21-x64.7z
-          gh release create "$TAG" --repo "$REPO" --target "${{ github.sha }}" --title "Servidor 22 · Unity R21 (prueba)" --prerelease --latest=false --notes "Compilacion experimental. Archivo protegido con la contrasena de distribucion habitual. Conserva los 22 motores. Pruebas sinteticas y de instalacion; validacion de los dos juegos pendiente. Sin archivos de juegos ni traducciones privadas." protected/Servidor-22-Unity-R21-x64.7z
+          mv protected/Servidor.7z protected/Servidor-22-Unity-R21.1-x64.7z
+          sha256sum protected/Servidor-22-Unity-R21.1-x64.7z
+          gh release create "$TAG" --repo "$REPO" --target "${{ github.sha }}" --title "Servidor 22 · Unity R21.1 (prueba)" --prerelease --latest=false --notes "Prueba R21.1 con ajuste de diálogos, fuentes de respaldo y protección de avance. Archivo protegido con la contrasena de distribucion habitual. Conserva los 22 motores. Pruebas sintéticas y de instalación. Validación en partida pendiente. Sin archivos de juegos ni traducciones privadas." protected/Servidor-22-Unity-R21.1-x64.7z
           gh release view "$TAG" --repo "$REPO" --json tagName,isPrerelease,assets --jq '.assets[] | {name,size,url}'

@@ -97,7 +97,7 @@ public static partial class Specialized {
    if(ans==null)return null;
    var t=ans.GetType();string state=t.GetField("State",All)?.GetValue(ans) as string;
    string text=TextPolicy.Flat(t.GetField("Text",All)?.GetValue(ans) as string);
-   if(state=="ready"&&Valid(text)&&text!=s){done.TryAdd(s,text);rendered.TryAdd(text,0);return text;}
+   if(state=="ready"&&Valid(text)&&text!=s&&TextPolicy.SameRates(s,text)){done.TryAdd(s,text);rendered.TryAdd(text,0);return text;}
    if(exact&&(state=="rejected"||state=="failed"||state=="ready")&&terminal.TryAdd(s,0))rejected++;
   }catch(Exception e){if(++errors<5)Report("Leer "+e.GetType().Name);}
   return null;
@@ -178,7 +178,35 @@ public static partial class Specialized {
  }
  static void PatchOverlord(){
   manager=Find("CutSceneManager");
-  Patch(Method(Find("FukidasiText"),"Update",typeof(void)),null,"DisplayPost");
+  Patch(Method(Find("FukidasiText"),"Update",typeof(void)),"ClockPrefix","DisplayPost");
+ }
+ // Native Update adds one 60 Hz tick and repeatedly subtracts FeedCount.
+ // Guard only non-progressing arithmetic and the explicit native finish
+ // sentinel. Never change the text, cursor, completion predicate or input.
+ static int clockRepairs;
+ public static void ClockPrefix(object __instance){
+  try{
+   if(!started||disposed||__instance==null)return;
+   if(!(Prop(__instance,"Count") is float count)||!(Prop(__instance,"FeedCount") is float step))return;
+   float next=count+1f/60f;
+   bool badStep=!(step>0f)||float.IsInfinity(step);
+   bool stalled=badStep||float.IsInfinity(next)||float.IsNaN(next)||(next>=step&&next-step==next);
+   bool finish=count==99999f;
+   if(!stalled&&!finish)return;
+   var t=__instance.GetType();
+   var source=Prop(__instance,"SourceText") as string;
+   if(source==null||source.Length>4096||!(Prop(__instance,"CurrentPoint") is int point)||point<0||point>source.Length)return;
+   var interval=t.GetProperty("FeedCount",All);var timer=t.GetProperty("Count",All);
+   if(timer==null||!timer.CanWrite||interval==null||!interval.CanWrite)return;
+   // Normal playback, including slow text, stays untouched. A finish request
+   // only needs enough iterations to reveal the remaining original characters.
+   if(badStep||step<.00001f){step=.1f;interval.SetValue(__instance,step,null);}
+   float bounded=(source.Length-point+2)*step;
+   if(finish&&!stalled&&bounded>=next)return;
+   float revised=finish||next>=bounded?bounded:0f;
+   if(!float.IsInfinity(revised)&&!float.IsNaN(revised))timer.SetValue(__instance,revised,null);
+   if(stalled&&++clockRepairs<=4)Report("Reloj sin progreso corregido");
+  }catch(Exception e){if(++errors<4)Report("Reloj "+e.GetType().Name);}
  }
  static readonly ConcurrentDictionary<string,string> cutSources=new ConcurrentDictionary<string,string>();
  static int lastPoint,lastLength,pauses;static long lastAdvance;static string previousSource;
