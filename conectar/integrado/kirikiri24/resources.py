@@ -61,8 +61,8 @@ def priority(scene):
     return (not opening,stem.casefold(),scene.rel.casefold())
 
 class Catalog:
-    def __init__(self,root):
-        self.root=Path(root);self.stats=Counter();self.scenes=[];self.graphics=set();self.patch_enabled=False;self.patch_next=None
+    def __init__(self,root,prefetch_only=False):
+        self.prefetch_only=prefetch_only;self.root=Path(root);self.stats=Counter();self.scenes=[];self.graphics=set();self.patch_enabled=False;self.patch_next=None
         self.files=enumerate_files(self.root,save=False);self.signed=any(p.suffix.lower()=='.sig' and (p.name.lower().endswith(('.xp3.sig','.exe.sig','.ks.sig','.tjs.sig'))) for p in self.files)
         self.stats['firmas']=sum(p.suffix.lower()=='.sig' for p in self.files)
         self.stats['xp3']=sum(p.suffix.lower()=='.xp3' for p in self.files)
@@ -132,7 +132,17 @@ class Catalog:
         if archives and self.patch_enabled and self.patch_next and not uncertain:
             loose_names={Path(s.rel).name.casefold() for s in loose}
             self.scenes.extend(s for k,s in archive.items() if k not in blocked and k not in loose_names)
-        elif archive:self.stats['xp3_sin_ruta_patch']=len(archive)
+        elif archive:
+            self.stats['xp3_sin_ruta_patch']=len(archive)
+            if self.prefetch_only:
+                # Translation memory is keyed by the verified source text.
+                # Read-only anticipation is safe even without a patch loader:
+                # no archive is rewritten and no choice of effective file is
+                # made here; the runtime's actual scenario remains authoritative.
+                loose_names={Path(s.rel).name.casefold() for s in loose}
+                candidates=[s for k,s in archive.items() if k not in blocked and k not in loose_names]
+                self.scenes.extend(candidates)
+                self.stats['xp3_prefetch_solo_lectura']=len(candidates)
         self.stats['xp3_ambiguos']=len(blocked)
         self.scenes.sort(key=priority)
         self.stats['escenas']=len(self.scenes)
@@ -152,6 +162,7 @@ class Catalog:
         return h.hexdigest()
 
     def clone(self,side,progress=lambda a,b:None):
+        if self.prefetch_only:raise ValueError('PREFETCH_READ_ONLY')
         fp=self.fingerprint();clone=side/('juego-'+fp[:16]);marker=clone/'.ia-kirikiri-copy.json'
         if clone.exists():
             if not safe(clone) or not safe(marker) or json.loads(marker.read_text('utf-8'))!={'schema':'kiri-copy-v1','source':fp}:raise ValueError('COPIA_EXISTENTE_NO_VERIFICADA')
@@ -172,6 +183,7 @@ class Catalog:
             shutil.rmtree(stage,ignore_errors=True);raise
 
     def prepare(self,clone,work):
+        if self.prefetch_only:raise ValueError('PREFETCH_READ_ONLY')
         counts=Counter();patch=[];records=[]
         journal=clone/'.ia-kirikiri-patch.json'
         if journal.exists():

@@ -128,6 +128,9 @@ class Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);p=root/'data.xp3';write_patch(p,[('scene.ks',b'A peaceful morning.')])
             c=Catalog(root);self.assertFalse(c.scenes);self.assertEqual(c.stats['xp3_sin_ruta_patch'],1)
+            read_only=Catalog(root,prefetch_only=True)
+            self.assertEqual(len(read_only.scenes),1);self.assertEqual(read_only.stats['xp3_prefetch_solo_lectura'],1)
+            with self.assertRaises(ValueError):read_only.clone(root/'unused')
 
 def run():return unittest.TextTestRunner(verbosity=2,stream=sys.stderr or io.StringIO()).run(unittest.defaultTestLoader.loadTestsFromTestCase(Tests)).wasSuccessful()
 if __name__=='__main__':raise SystemExit(0 if run() else 1)

@@ -126,7 +126,7 @@ def main():
                 if live.stop.is_set():return
                 if not live.attach(w):return
                 catalog_info['estado']='indexando'
-                catalog=res.Catalog(root)
+                catalog=res.Catalog(root,prefetch_only=True)
                 catalog_info.update({'estado':'prefetch','catalog':dict(catalog.stats),'signed':catalog.signed})
                 for i,scene in enumerate(catalog.scenes):
                     if live.stop.is_set():return
