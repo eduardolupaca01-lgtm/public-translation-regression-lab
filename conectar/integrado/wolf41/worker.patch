@@ -52,7 +52,7 @@ diff --git a/conectar/integrado/lectura.py b/conectar/integrado/lectura.py
                         skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
          self.worker=dict(state='starting',reason='',last_error='',messages=0,choices=0,indexed=0,pending=0)
 -        if self.slug=='WOLF':self.worker['build_revision']='V40.1-WOLF-Paginas'
-+        if self.slug=='WOLF':self.worker['build_revision']='V41.0-WOLF-NPC'
++        if self.slug=='WOLF':self.worker['build_revision']='V41.1-WOLF-NPC'
          self.opus=dict(ready=False,state='standby',translated=0,cached=0,rejected=0,dictionary=0,errors=0)
          self.detail=False;self.startup_deadline=self.t0+15.0;self.wolf_persist_lock=threading.Lock()
      def persist(self,force=False):
@@ -61,7 +61,7 @@ diff --git a/conectar/integrado/lectura.py b/conectar/integrado/lectura.py
          l,o,w=self.live,self.opus,self.worker
          return '\n'.join(t for t in (
 -            'IA Traductora | '+self.worker.get('engine_family',self.slug)+(' V40.1' if self.slug=='WOLF' else '')+' | F10',
-+            'IA Traductora | '+self.worker.get('engine_family',self.slug)+(' V41.0' if self.slug=='WOLF' else '')+' | F10',
++            'IA Traductora | '+self.worker.get('engine_family',self.slug)+(' V41.1' if self.slug=='WOLF' else '')+' | F10',
              'OPUS '+o['state']+' · '+w['state'],
              ('Bakin '+w['runtime_version']+' · '+w.get('language_hint','')+'→ES') if w.get('runtime_version') else '',
              ('JVM · '+w.get('runtime_mode','')+' · Catálogo '+str(w.get('catalog_entries',0))) if w.get('engine_family')=='Java/libGDX' else '',
@@ -129,7 +129,7 @@ diff --git a/conectar/integrado/wolf_npc41.py b/conectar/integrado/wolf_npc41.py
 new file mode 100644
 --- /dev/null
 +++ b/conectar/integrado/wolf_npc41.py
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,204 @@
 +"""Prepare the finite, schema-checked native dialogue set before the DB loads."""
 +import time,re
 +from calidad_ja import JP,candidates
@@ -185,7 +185,39 @@ new file mode 100644
 +    value=ornaments(page,value)
 +    if '♪' in page and '*' not in page and value.count('*')+value.count('♪')<=page.count('♪'):
 +        value=value.replace('*','♪')
++    # Some tokenizers render notes as paired emphasis. Only interpret
++    # whole paired runs from prose containing notes and no literal star.
++    elif ('♪' in page and '*' not in page and '♪' not in value and value.startswith('*')
++          and value.count('*')%2==0 and value.count('*')<=2*page.count('♪')):
++        value=re.sub(r'\*([ \t]*)\*',r'♪\1',value[1:]).replace('*','♪').lstrip(' \t')
 +    return value
++
++def retry_sentences(bank,items):
++    # A long speech may drop a trailing sentence with a proper name. Keep
++    # a strong punctuation boundary, translate each side and recheck both.
++    for item in items:
++        if item not in bank.rejected or bank.rejected_reasons.get(item)!='name':continue
++        role,key=item
++        if role!='dialogue' or JP.search(key):continue
++        chunks=re.split(r'(?<=[!?]) +',key)
++        if not 2<=len(chunks)<=4 or any(len(s.split())<3 for s in chunks):continue
++        model,src,dst,eos=bank.load('en')
++        plans=[bank.speaker38_anchor(s) for s in chunks]
++        results=model.translate_batch([src.encode(plan[0] if plan else s,out_type=str)+eos for plan,s in zip(plans,chunks)],
++            beam_size=4,num_hypotheses=4,max_decoding_length=192,no_repeat_ngram_size=3)
++        output=[]
++        for res,plan,s in zip(results,plans,chunks):
++            seq=[dst.decode(h).strip() for h in res.hypotheses]
++            if plan:seq=[v for raw in seq if (v:=bank.speaker38_restore(raw,plan[1]))]
++            hit=candidates(s,seq,bank.acceptable,role)
++            if not hit:break
++            output.append(hit)
++        value=' '.join(output)
++        if len(output)==len(chunks) and candidates(key,[value],bank.acceptable,role):
++            bank.rejected.discard(item);bank.rejected_reasons.pop(item,None)
++            bank.stats['rejected']=max(0,bank.stats.get('rejected',0)-1)
++            bank.save_recovery(item,value)
++    bank.db.commit()
 +
 +def retry_literals(bank,items):
 +    # Protect a single numeric or proper-name span after the usual attempts.
@@ -295,12 +327,26 @@ new file mode 100644
 +        if ad.s.done.is_set():return
 +        batch=alt[i:i+16];bank.infer(batch);progress(batch)
 +    retry_literals(bank,list(dict.fromkeys(retries+alt)))
++    retry_sentences(bank,retries)
 +    ad.dirty.update(docs)
 +    keep=[k for k in ad.pending if not bank.known.get(k)]
 +    ad.pending.clear();ad.pending.extend(keep)
 +    w.update(npc41_phase='assembled',npc41_seconds=round(time.monotonic()-start,2),
 +             pending=len(keep),indexed=len(bank.known))
 +    ad.s.persist(True)
+diff --git a/conectar/integrado/wolf_pages40.py b/conectar/integrado/wolf_pages40.py
+--- a/conectar/integrado/wolf_pages40.py
++++ b/conectar/integrado/wolf_pages40.py
+@@ -100,7 +100,8 @@
+         return UI.get(x.casefold()) or lookup('choice',x) or x
+     if kind=='heading':return choice(src)
+     if kind=='list':
+-        parts=dict((x,choice(x)) for _,x in units(kind,src))
++        short={"don't":"No","examine":"Examinar"}
++        parts=dict((x,short.get(x.casefold()) or choice(x)) for _,x in units(kind,src))
+         value=','.join(x.replace(x.strip(),parts[x.strip()]) if x.strip() in parts else x for x in src.split(','))
+         return value if valid_list(src,value) else src
+     if kind=='help':
 diff --git a/conectar/integrado/wolf_text.py b/conectar/integrado/wolf_text.py
 --- a/conectar/integrado/wolf_text.py
 +++ b/conectar/integrado/wolf_text.py
@@ -314,3 +360,23 @@ diff --git a/conectar/integrado/wolf_text.py b/conectar/integrado/wolf_text.py
                  dst,done,waiting,normal=npc_script_value(src,fn,self.codec,self.ascii_compat,start in self.slots.typed_npc_scripts)
                  npc_done=done;self.npc_script_pages_pending+=done+waiting;self.encoding_normalized+=normal
              elif start in self.slots.display40:
+@@ -1641,6 +1642,10 @@
+                         if adjusted is not None and adjusted!=dst:
+                             dst=adjusted;limit=cols;self.wrapped+=1;self.picture_fit_recovered+=1
+             if limit is not None and width(dst)>limit:
++                # A separator is a native choice boundary. Never send the
++                # entire list to the single-label shortening routine.
++                if self.slots.display40.get(start)=='list':
++                    self.fit_skipped+=1;self.misses['fit']+=1;continue
+                 short={'save':'Gdar.','load':'Carg.','item':'Obj.','equip':'Eq.','system':'Sist.','continue':'Seguir','new game':'Nuevo','game end':'Salir','change settings':'Ajustes','title screen':'Título','confirm':'OK','delete':'Borrar','keyboard input':'Teclado','back':'Atrás','option':'Opc.','options':'Opc.','next':'Sig.','escape success chance':'Prob. de huida','use the arrow keys to navigate':'Flechas para navegar','press the cancel key to close':'Cancelar para cerrar'}
+                 key=ESCAPE.sub('',src).strip().casefold();fit=short.get(key)
+                 if fit:
+@@ -1659,6 +1664,8 @@
+             if self.ascii_compat:
+                 try:dst,normal=display_encoding(dst,self.codec,True);self.encoding_normalized+=normal
+                 except UnicodeError:self.misses['encoding']+=1;continue
++            shown=self.slots.display40.get(start)
++            if shown and not pg40.safe_shape(shown,src,dst):continue
+             try:raw=dst.encode(self.codec)
+             except UnicodeEncodeError:self.misses['encoding']+=1;continue
+             if not raw or b'\0' in raw or len(raw)>4095 or raw==self.body[start+4:end-1]:continue

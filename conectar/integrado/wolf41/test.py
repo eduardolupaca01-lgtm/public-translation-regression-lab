@@ -28,7 +28,7 @@ with patch.object(wt,'DBKEY39_PROOF',proof),patch.object(pg,'db_kind',lambda t,c
     assert npc.eligible(doc) and list(npc.pages(doc))==[a,b]
     assert npc.snapshot(doc,raw)==(0,2)
     outputs={a:'Abre la puerta.',b:'Espera el tren.'}
-    bank=NS(known={},rejected=set())
+    bank=NS(known={},rejected=set(),db=NS(commit=lambda:None))
     bank.lookup=lambda r,v,**kw:bank.known.get((r,v),v)
     def segments(r,v,**kw):
         bank.last_primary_keys=[(r,v)]
@@ -69,9 +69,23 @@ names=NS(speaker37_bodies={},speaker38_name_tokens=('nora',),npc41_names=True)
 masked,mapping=WolfBank.speaker38_anchor(names,'Hello, Nora!')
 assert WolfBank.speaker38_restore(masked,mapping)=='Hello, Nora!'
 assert WolfBank.speaker38_restore('Hello!',mapping) is None
-print('WOLF41_NPC_BEFORE_FIRST_OPEN_OK')
+
 assert npc.margins(r'Koko\i[7] Open the door.')==(r'Koko\i[7] ','Open the door.','')
 assert npc.margins('Koko Open the door.')==('','Koko Open the door.','')
 assert npc.render(r'Koko\i[7] Open the door.',lambda v:'Abre la puerta.' if v=='Open the door.' else v)==r'Koko\i[7] Abre la puerta.'
 assert npc.render('Hey♪ Hey♪',lambda v:'* Hola')=='♪ Hola'
-assert npc.render('Hey♪',lambda v:'* Hola *')=='* Hola *'
+assert npc.render('Hey♪',lambda v:'* Hola *')=='Hola ♪'
+from test_wolf417 import cmd,common
+choices=b'Inspect,Leave'
+test=common(144).replace(cmd(101,[b'Please open the door.']),cmd(300,['D選択肢'.encode(),choices,b''],[0,16789538,2,4294967295,0,0,1600012]))
+menu=Resource(test,indirect_display_profile=pg.PROFILE)
+assert 'list' in menu.slots.display40.values()
+def long_label(role,v):
+    return {'Inspect':'Inspeccionar','Leave':'Retirarme'}.get(v,v)
+def never(*args):raise AssertionError('A whole list was treated as a single label')
+long_label.fit_alternative=never
+assert choices in menu.build(long_label)[0]
+def compact(role,v):
+    return {'Inspect':'Ver','Leave':'Salir'}.get(v,v)
+assert b'Ver,Salir' in menu.build(compact)[0]
+print('WOLF41_NPC_BEFORE_FIRST_OPEN_AND_CHOICE_BOUNDARIES_OK')
