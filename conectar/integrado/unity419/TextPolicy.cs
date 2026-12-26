@@ -18,6 +18,35 @@ public static class TextPolicy {
    rows.Add(string.Join(" ",words.Skip(at).Take(take)));at+=take;
   }rows.Add(string.Join(" ",words.Skip(at)));return string.Join("\n",rows);
  }
+ static readonly Regex Tags=new Regex(@"<CLT=(?:clt[A-Za-z]+|type[A-Za-z]+|size[0-9]+(?:\.[0-9]+)?)>|<PAD=[^<>\r\n]{1,32}>|<DIG=[^<>\r\n]{1,32}>",RegexOptions.CultureInvariant);
+ public static bool TryMarkup(string source,out string[] parts){
+  parts=null;if(string.IsNullOrEmpty(source)||source.Length>4096||!source.Contains("<"))return false;
+  var result=new List<string>();int i=0;foreach(Match m in Tags.Matches(source)){
+   var plain=source.Substring(i,m.Index-i);if(plain.Contains("<")||plain.Contains(">"))return false;result.Add(plain);result.Add(m.Value);i=m.Index+m.Length;
+  }
+  var rest=source.Substring(i);if(i==0||rest.Contains("<")||rest.Contains(">"))return false;result.Add(rest);parts=result.ToArray();return true;
+ }
+ public static bool RebuildSafe(IList<int> codes,IList<float> pos,IList<int> colors,string translated,out List<int> nc,out List<float> np,out List<int> nv){
+  nc=null;np=null;nv=null;if(codes==null||pos==null||colors==null||codes.Any(c=>c<0||c>65535))return false;
+  string source=new string(codes.Select(c=>(char)c).ToArray());
+  if(!TryMarkup(source,out var from))return Rebuild(codes,pos,colors,translated,out nc,out np,out nv);
+  if(!TryMarkup(translated,out var to)||from.Length!=to.Length)return false;
+  // CLT is consumed by the native renderer without consuming vertices.
+  // Button/icon commands are preserved in the resources, not reflowed.
+  if(from.Where((p,i)=>i%2==1).Any(p=>!p.StartsWith("<CLT=",StringComparison.Ordinal)))return false;
+  int glyphs=from.Where((p,i)=>i%2==0).Sum(p=>p.Count(c=>c!='\n'));
+  if(pos.Count!=glyphs*4||colors.Count!=glyphs*2)return false;
+  var cc=new List<int>();var pp=new List<float>();var vv=new List<int>();int at=0;
+  for(int i=0;i<from.Length;i++){
+   if(i%2==1){if(from[i]!=to[i])return false;cc.AddRange(from[i].Select(c=>(int)c));continue;}
+   var a=from[i];var b=to[i];int n=a.Count(c=>c!='\n');
+   var pc=pos.Skip(at*4).Take(n*4).ToList();var vc=colors.Skip(at*2).Take(n*2).ToList();at+=n;
+   if(a==b){cc.AddRange(a.Select(c=>(int)c));pp.AddRange(pc);vv.AddRange(vc);continue;}
+   if(!Rebuild(a.Select(c=>(int)c).ToList(),pc,vc,b,out var c1,out var p1,out var v1))return false;
+   cc.AddRange(c1);pp.AddRange(p1);vv.AddRange(v1);
+  }
+  nc=cc;np=pp;nv=vv;return true;
+ }
  // The verified text renderer consumes four float positions and two colors
  // per visible code. Only plain horizontal, consistent-color rows may reflow.
  public static bool Rebuild(IList<int> codes,IList<float> pos,IList<int> colors,string translated,out List<int> nc,out List<float> np,out List<int> nv) {

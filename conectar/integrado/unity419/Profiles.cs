@@ -31,6 +31,7 @@ public static class Specialized {
  static bool Valid(string s){return TextPolicy.Natural(s)&&!TextPolicy.Placeholder(s);}
  static string Context(string s){using(var sha=System.Security.Cryptography.SHA256.Create())return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(s))).Replace("-","").ToLowerInvariant();}
  static void Queue(string source,bool priority=false){
+  if(TextPolicy.TryMarkup(source,out var parts)){foreach(var part in parts)if(!part.StartsWith("<",StringComparison.Ordinal))Queue(part,priority);return;}
   string s=TextPolicy.Flat(source);if(!Valid(s)||rendered.ContainsKey(s)||disposed)return;
   if(queued.Count>=75000&&!queued.ContainsKey(s)){Interlocked.Increment(ref refused);return;}
   bool fresh=queued.TryAdd(s,0);if(priority&&!submitted.ContainsKey(s)&&priorityQueued.TryAdd(s,0))urgent.Enqueue(s);else if(fresh)pending.Enqueue(s);
@@ -44,6 +45,16 @@ public static class Specialized {
   }catch{Interlocked.Increment(ref errors);}return null;
  }
  static string Translate(string original,bool mark=true){
+  if(TextPolicy.TryMarkup(original,out var parts)){
+   bool changed=false,waiting=false;var output=new StringBuilder();
+   foreach(var part in parts){
+    if(part.StartsWith("<",StringComparison.Ordinal)||!Valid(TextPolicy.Flat(part))){output.Append(part);continue;}
+    string p=part.Trim();int first=part.IndexOf(p,StringComparison.Ordinal);string value=Translate(p,false);
+    if(value==p){Queue(p,mark);if(!terminal.ContainsKey(TextPolicy.Flat(p)))waiting=true;output.Append(part);}
+    else{output.Append(part.Substring(0,first)).Append(value).Append(part.Substring(first+p.Length));changed=true;}
+   }
+   if(mark)seen++;if(waiting||!changed){if(mark)visibleMissing++;return original;}if(mark)applied++;return output.ToString();
+  }
   string s=TextPolicy.Flat(original);if(!Valid(s)||rendered.ContainsKey(s))return original;
   if(mark)Interlocked.Increment(ref seen);
   if(nativeByText.TryGetValue(s,out string own)){if(mark)Interlocked.Increment(ref applied);return TextPolicy.Reflow(own,original.Count(c=>c=='\n')+1);}
@@ -51,7 +62,7 @@ public static class Specialized {
   Queue(s,mark);if(mark)Interlocked.Increment(ref visibleMissing);return original;
  }
  static void Patch(MethodInfo m,string pre,string post,string final=null){if(m==null)return;try{
-  harmony.Patch(m,pre==null?null:new HarmonyMethod(typeof(Specialized).GetMethod(pre)),post==null?null:new HarmonyMethod(typeof(Specialized).GetMethod(post)),null,final==null?null:new HarmonyMethod(typeof(Specialized).GetMethod(final)));hooks++;
+  harmony.Patch(m,pre==null?null:new HarmonyMethod(typeof(Specialized).GetMethod(pre)),post==null?null:new HarmonyMethod(typeof(Specialized).GetMethod(post)),null,final==null?null:new HarmonyMethod(typeof(Specialized).GetMethod(final)),null);hooks++;
  }catch(Exception e){errors++;Report("hook "+m.DeclaringType.Name+"."+m.Name+" "+e.GetType().Name);}}
  public static void Tick(object b){try{if(disposed||b==null)return;
   if(!started){
@@ -159,10 +170,10 @@ public static class Specialized {
    var rows=__0?.GetType().GetField("Texts",All)?.GetValue(__0) as IEnumerable;if(rows==null)return;
    foreach(var row in rows){
     var t=row.GetType();var c=t.GetField("Codes",All);var p=t.GetField("Pos",All);var v=t.GetField("Vcolor",All);if(c==null||p==null||v==null)continue;
-    var codes=c.GetValue(row) as IList<int>;var src=Decode(codes);if(!Valid(TextPolicy.Flat(src))){invalid++;continue;}
+    var codes=c.GetValue(row) as IList<int>;var src=Decode(codes);if(!Valid(TextPolicy.Flat(src))&&!TextPolicy.TryMarkup(src,out _)){invalid++;continue;}
     string trans=Translate(src);if(trans==src)continue;
-    if(trans.Length==codes.Count&&codes.Select((x,i)=>(x==10||x==13)==(trans[i]==10||trans[i]==13)).All(x=>x)&&c.FieldType==typeof(List<int>)){SwapFields(swaps,row,new[]{c},new object[]{trans.Select(ch=>(int)ch).ToList()});}
-    else if(TextPolicy.Rebuild(codes,p.GetValue(row) as IList<float>,v.GetValue(row) as IList<int>,trans,out var nc,out var np,out var nv)&&c.FieldType==typeof(List<int>)&&p.FieldType==typeof(List<float>)&&v.FieldType==typeof(List<int>))
+    if(!TextPolicy.TryMarkup(src,out _)&&trans.Length==codes.Count&&codes.Select((x,i)=>(x==10||x==13)==(trans[i]==10||trans[i]==13)).All(x=>x)&&c.FieldType==typeof(List<int>)){SwapFields(swaps,row,new[]{c},new object[]{trans.Select(ch=>(int)ch).ToList()});}
+    else if(TextPolicy.RebuildSafe(codes,p.GetValue(row) as IList<float>,v.GetValue(row) as IList<int>,trans,out var nc,out var np,out var nv)&&c.FieldType==typeof(List<int>)&&p.FieldType==typeof(List<float>)&&v.FieldType==typeof(List<int>))
      SwapFields(swaps,row,new[]{c,p,v},new object[]{nc,np,nv});
     else {skipped++; applied--;}
    }
@@ -171,8 +182,8 @@ public static class Specialized {
  public static void SpriteRenderPrefix(object __0,ref object __state){
   var swaps=new List<Swap>();__state=swaps;try{
    var rows=__0?.GetType().GetField("Spritetexts",All)?.GetValue(__0) as IEnumerable;if(rows==null)return;
-   foreach(var row in rows){var f=row.GetType().GetField("Codes",All);var codes=f?.GetValue(row) as IList<int>;var src=Decode(codes);if(!Valid(TextPolicy.Flat(src)))continue;string output=Translate(src);if(output==src)continue;
-    if(f.FieldType==typeof(List<int>)&&output.Length==codes.Count)SwapFields(swaps,row,new[]{f},new object[]{output.Select(c=>(int)c).ToList()});else{skipped++;applied--;}
+   foreach(var row in rows){var f=row.GetType().GetField("Codes",All);var codes=f?.GetValue(row) as IList<int>;var src=Decode(codes);if(!Valid(TextPolicy.Flat(src))&&!TextPolicy.TryMarkup(src,out _))continue;string output=Translate(src);if(output==src)continue;
+    if(f.FieldType==typeof(List<int>)&&!TextPolicy.TryMarkup(src,out _)&&output.Length==codes.Count)SwapFields(swaps,row,new[]{f},new object[]{output.Select(c=>(int)c).ToList()});else{skipped++;applied--;}
    }
   }catch{errors++;}
  }
