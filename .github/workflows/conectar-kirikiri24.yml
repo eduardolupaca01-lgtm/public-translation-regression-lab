@@ -69,9 +69,11 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           python -m pip install pyinstaller==6.11.1 pyinstaller-hooks-contrib==2024.10 pillow==11.3.0
           python tests.py
+          python test_windows_ocr.py
           python -c "from pathlib import Path; p=Path('../lancarse23/hud.py'); Path('hud.py').write_text(p.read_text(encoding='utf8').replace('LANCARSE','KIRIKIRI').replace('Lancarse','Kirikiri'),encoding='utf8')"
           $dep=Join-Path $env:RUNNER_TEMP "kirikiri-launcher"
-          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name KiriKiriIA --paths ../unreal22 --add-data "ocr.ps1;." --distpath "$dep/dist" --workpath "$dep/build" --specpath $dep launch.py
+          $ocrPath=(Resolve-Path "ocr.ps1").Path
+          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name KiriKiriIA --paths ../unreal22 --add-data "$ocrPath;." --distpath "$dep/dist" --workpath "$dep/build" --specpath $dep launch.py
           $launcher=Join-Path $dep "dist/KiriKiriIA.exe"
           $smoke=Start-Process -FilePath $launcher -ArgumentList '--self-test' -Wait -PassThru
           if ($smoke.ExitCode -ne 0) {throw "KIRIKIRI24_LAUNCHER_SELF_TEST"}
