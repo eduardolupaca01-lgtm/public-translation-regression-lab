@@ -1,0 +1,550 @@
+diff --git a/conectar/integrado/adaptadores.py b/conectar/integrado/adaptadores.py
+--- a/conectar/integrado/adaptadores.py
++++ b/conectar/integrado/adaptadores.py
+@@ -587,6 +587,9 @@
+                     self.wolf_diag_errors[self.copy/path.relative_to(root)]=code
+                     if path.parent in cores and path.name in cores[path.parent]:cores[path.parent][path.name]='unsupported'
+         if self.slug=='WOLF':
++            import wolf_pages40 as pg40
++            if self.worker.get('evtext_reader_profile')=='nested-v39':
++                self.bank.names.difference_update({n for n in self.bank.names if pg40.generic(n)})
+             from wolf_inventory import summarize_map_registry
+             self.worker['map_registry']=summarize_map_registry(registry_counts,registry_ids,parsed_map_ids,self.worker.get('metadata_inventory',{}))
+             self.worker['native_core_unparsed']=sum(v in ('not_parsed','unsupported') for c in cores.values() for v in c.values())
+@@ -634,7 +637,11 @@
+         def active_resource(p):
+             return not (self.slug=='WOLF' and p.parent.name in inactive_folders and p.parent.parent.name=='Data')
+         for target,doc in sorted(self.docs.items(),key=lambda item:(not active_resource(item[0]),0 if self.slug=='WOLF' and self.worker.get('speaker36_verified') and item[0].stem.casefold()=='op' else 1 if self.slug=='WOLF' and getattr(item[1],'opening_rank',1)==0 else 2)):
+-            first=0;scene_first=0;slot_keys={}
++            first=0;scene_first=0;slot_keys={};page_keys40={}
++            for page,offsets in getattr(doc,'pages40',{}).values():
++                whole=self.bank.segments('dialogue',pg40.flat(page))
++                if whole:
++                    for offset in offsets:page_keys40[offset]=(whole,self.bank.last_primary_keys)
+             static=self.slug=='WOLF' and (not isinstance(doc,ExternalCatalog) or getattr(doc,'native_static',False)) and target.suffix.lower()!='.mps'
+             for start,_,role,text in doc.slots:
+                 from wolf_text import drawn_label_rows
+@@ -647,6 +654,14 @@
+                         keys.extend(self.bank.segments('dialogue',page,preserve_breaks=True))
+                         script_primary.extend(self.bank.last_primary_keys)
+                     keys=list(dict.fromkeys(keys));script_primary=list(dict.fromkeys(script_primary))
++                elif self.slug=='WOLF' and start in getattr(doc.slots,'display40',{}):
++                    keys=[];script_primary=[]
++                    for kind,part in pg40.units(doc.slots.display40[start],text):
++                        keys.extend(self.bank.segments(kind,part,preserve_breaks=True))
++                        script_primary.extend(self.bank.last_primary_keys)
++                    keys=list(dict.fromkeys(keys))
++                elif start in page_keys40:
++                    keys,script_primary=page_keys40[start]
+                 elif self.slug=='WOLF' and start in getattr(doc,'speaker36_slots',{}):
+                     # Index the spoken body, not the structural actor header.
+                     keys=self.bank.segments('dialogue',doc.speaker36_slots[start][2])
+@@ -1011,9 +1026,14 @@
+                         from wolf_launch import retained_slot_coverage
+                         previous=retained_slot_coverage(doc,current)
+                         if previous is None:raise ValueError('COPIA_DISTINTA')
+-                        if not previous.issubset(getattr(doc,'applied_offsets',set())):
++                        nested=self.worker.get('evtext_reader_profile')=='nested-v39'
++                        if (not previous.issubset(getattr(doc,'applied_offsets',set()))
++                                or nested and previous and getattr(doc.slots,'typed_npc_scripts',())):
+                             merged=None
+-                            if self.worker.get('indirect_display_contract')=='mixed-v35':
++                            if nested:
++                                from wolf_pages40 import merge
++                                merged=merge(doc,current,raw,previous)
++                            elif self.worker.get('indirect_display_contract')=='mixed-v35':
+                                 from wolf_launch import merge_mixed_coverage
+                                 merged=merge_mixed_coverage(doc,current,raw,previous)
+                             if merged:
+@@ -1040,6 +1060,13 @@
+                         except (OSError,ValueError):
+                             self.worker['my_live_alias_errors']=self.worker.get('my_live_alias_errors',0)+1
+                             raise PermissionError('ALIAS_EN_USO')
++                    if self.worker.get('evtext_reader_profile')=='nested-v39':
++                        if target.name.lower()=='commonevent.dat':
++                            self.worker['common40']=sum(start in doc.applied_offsets for start in doc.slots.native_dialogue)
++                            self.worker['help40']=sum(start in doc.applied_offsets and kind in ('help','heading') for start,kind in doc.slots.display40.items())
++                            self.worker['lists40']=sum(start in doc.applied_offsets and kind=='list' for start,kind in doc.slots.display40.items())
++                        if target.name.lower()=='database.dat':
++                            self.worker['bio40']=sum(start in doc.applied_offsets and kind=='bio' for start,kind in doc.slots.display40.items())
+                     self.wolf_disk_verified.add(target)
+                     if target in getattr(self,'wolf_diag_writes',{}):self.wolf_diag_writes[target]['recovered']=True
+                     self.ready[target]=(count,options)
+@@ -1373,7 +1400,10 @@
+                     self.worker.update(pending_visible=len(self.waiting & self.java_presented),pending_background=len(self.pending)+len(self.waiting-self.java_presented),pending_ahead=len(self.java_ahead))
+                     self.bank.flush_presentation()
+                 active=(getattr(self,'wolf_active_target',None) or getattr(self,'evtext_focus_target',None)) if self.slug=='WOLF' and (self.worker.get('verified_mixed_page_queue') or self.worker.get('legacy_live_map_queue')) else None
+-                if self.dirty and not offline and not (startup and self.slug=='WOLF' and self.wolf_full) and (time.monotonic()>=refresh or not batch or active in self.dirty and active in getattr(self,'wolf_recent_dirty',())):
++                # On nested installs the game is closed. Assemble large compressed
++                # resources once at the final verified flush, never per batch.
++                staging=warm and not startup and self.slug=='WOLF' and self.worker.get('evtext_reader_profile')=='nested-v39'
++                if self.dirty and not staging and not offline and not (startup and self.slug=='WOLF' and self.wolf_full) and (time.monotonic()>=refresh or not batch or active in self.dirty and active in getattr(self,'wolf_recent_dirty',())):
+                     self.flush(8);refresh=time.monotonic()+2
+                 if not batch and not fit_batch:
+                     if self.java_profile and self.live['connected'] and not self.s.opus.get('ready') and not self.s.done.is_set():
+diff --git a/conectar/integrado/lectura.py b/conectar/integrado/lectura.py
+--- a/conectar/integrado/lectura.py
++++ b/conectar/integrado/lectura.py
+@@ -42,7 +42,7 @@
+         self.live=dict(connected=False,resource_replacements=0,resource_choices=0,native_replacements=0,native_choices=0,
+                        skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
+         self.worker=dict(state='starting',reason='',last_error='',messages=0,choices=0,indexed=0,pending=0)
+-        if self.slug=='WOLF':self.worker['build_revision']='V39.0-WOLF-Evtext-Claves'
++        if self.slug=='WOLF':self.worker['build_revision']='V40.0-WOLF-Paginas'
+         self.opus=dict(ready=False,state='standby',translated=0,cached=0,rejected=0,dictionary=0,errors=0)
+         self.detail=False;self.startup_deadline=self.t0+15.0;self.wolf_persist_lock=threading.Lock()
+     def persist(self,force=False):
+@@ -73,7 +73,7 @@
+     def panel(self):
+         l,o,w=self.live,self.opus,self.worker
+         return '\n'.join(t for t in (
+-            'IA Traductora | '+self.worker.get('engine_family',self.slug)+(' V39.0' if self.slug=='WOLF' else '')+' | F10',
++            'IA Traductora | '+self.worker.get('engine_family',self.slug)+(' V40.0' if self.slug=='WOLF' else '')+' | F10',
+             'OPUS '+o['state']+' · '+w['state'],
+             ('Bakin '+w['runtime_version']+' · '+w.get('language_hint','')+'→ES') if w.get('runtime_version') else '',
+             ('JVM · '+w.get('runtime_mode','')+' · Catálogo '+str(w.get('catalog_entries',0))) if w.get('engine_family')=='Java/libGDX' else '',
+@@ -84,6 +84,8 @@
+             f"Antes de abrir {w.get('prelaunch_applied',0)} · Ajuste {l.get('skipped_fit',0)}" if self.slug=='WOLF' else '',
+             f"BD {w.get('database_files',0)} · Imágenes de texto {w.get('picture_texts',0)}" if self.slug=='WOLF' else '',
+             f"Mensajes por variable {w.get('variable_dialogues',0)}" if w.get('variable_dialogues') else '',
++            f"Diálogos {w.get('common40',0)} · Ayuda {w.get('help40',0)} · Listas {w.get('lists40',0)}" if self.slug=='WOLF' and 'common40' in w else '',
++            f"Fichas {w.get('bio40',0)} · Páginas NPC {w.get('npc_script_pages_applied',0)}" if self.slug=='WOLF' and 'bio40' in w else '',
+             f"TXT aplicados {w['evtext_applied']}/{w.get('verified_evtext_slots',0) or w.get('legacy_evtext_slots',0) or w.get('external_catalog_slots',0)}" if (w.get('verified_evtext_files') or w.get('legacy_evtext_files')) and 'evtext_applied' in w else '',
+             f"Activo {w.get('active_resource_kind','')} · {w.get('active_resource_applied',0)} escritos · {w.get('active_resource_pending',0)} pendientes" if self.slug=='WOLF' and w.get('active_resource_kind') else '',
+             ('Mayús al iniciar: preparar cola' if w.get('pending',0) else 'Cola procesada') if self.slug=='WOLF' and (w.get('legacy_evtext_files') or w.get('verified_evtext_files')) else '',
+diff --git a/conectar/integrado/wolf_catalog.py b/conectar/integrado/wolf_catalog.py
+--- a/conectar/integrado/wolf_catalog.py
++++ b/conectar/integrado/wolf_catalog.py
+@@ -49,6 +49,7 @@
+     plain=ESCAPE.sub('',s)
+     return not any(c in plain for c in '/\\<>{}[]#=$%_@|') and plain.count('*')%2==0
+ 
++import wolf_pages40 as pg40
+ NESTED_EVTEXT_CORE='b20c72f870bcdf706805486b5c0217b299e5efadd60e0ef85cb7be96defffd84'
+ NESTED_EVTEXT_PROFILE='nested-v39'
+ INLINE_ACTOR=re.compile(r"^([ 	]*[A-Za-z][A-Za-z .'-]{0,34}：[ 	]*)(.+)$")
+@@ -78,6 +79,7 @@
+             m=INLINE_ACTOR.match(v)
+             if m:
+                 actor=False
++                if re.fullmatch(r'[0-9]+(?:,[0-9]+)?',m[2].strip()):continue
+                 yield p+m.start(2),q,'dialogue',m[2]
+                 continue
+         if actor:
+@@ -234,6 +236,7 @@
+         elif kind=='event_csv':self.slots=list(event_csv_fields(self.body))
+         elif kind=='scene_script':self.slots=list(scene_script(self.body))
+         else:raise ValueError('CATALOGO_TIPO')
++        self.pages40=pg40.catalog_pages(self) if self.profile==NESTED_EVTEXT_PROFILE else {}
+         self.counts=collections.Counter(r for _,_,r,_ in self.slots)
+     def reopen(self,raw):return ExternalCatalog(raw,self.kind,mixed=self.mixed,profile=self.profile)
+     def same_structure(self,other):
+@@ -259,9 +262,17 @@
+         groups=[];self.misses.clear();self.applied_offsets=set();self.encoding_normalized=0;self.actor_collision_adjusted=0;self.probe_pairs=[]
+         needs=getattr(lookup,'needs_translation',None)
+         for group in self.groups():
+-            replacements=[];blocked=False
++            replacements=[];blocked=False;full={}
++            if group[0][0] in self.pages40 and hasattr(lookup,'with_breaks'):
++                page,indices=self.pages40[group[0][0]]
++                text=pg40.flat(page)
++                translated=lookup('dialogue',text)
++                value=pg40.balanced(page,translated,max(72,max(map(len,page.splitlines())))) if translated and translated!=text else None
++                if not value:value=lookup.with_breaks('dialogue',page)
++                if value and value!=page and pg40.BREAK.findall(page)==pg40.BREAK.findall(value):
++                    full=dict(zip(indices,pg40.BREAK.split(value)))
+             for a,b,role,src in group:
+-                dst=lookup(role,src)
++                dst=full.get(a) if full else lookup(role,src)
+                 if not dst or dst==src:
+                     if src.strip():self.misses[role]+=1
+                     if needs and needs(role,src):blocked=True
+@@ -546,6 +557,8 @@
+ 
+ def opening_slots(relative,doc):
+     p=relative.parts
++    if getattr(doc,'profile',None)==NESTED_EVTEXT_PROFILE and pg40.OPENING.fullmatch(relative.name):
++        return {a for a,*_ in doc.slots}
+     if doc.kind=='scene_script' and __import__('unicodedata').normalize('NFKC',relative.stem).casefold() in ('op','opening','intro','prologue'):return {a for a,_,_,_ in doc.slots[:100]}
+     if p[:2]==('AddLanguage','ENG') and p[-1] in ('EventScene.txt','GameGuide.txt','TaskList.txt'):
+         return {a for a,_,_,_ in doc.slots[:100 if p[-1]=='EventScene.txt' else 24]}
+diff --git a/conectar/integrado/wolf_export_runtime.py b/conectar/integrado/wolf_export_runtime.py
+--- a/conectar/integrado/wolf_export_runtime.py
++++ b/conectar/integrado/wolf_export_runtime.py
+@@ -579,6 +579,9 @@
+                     # UI and NPC pages before streaming the rest of the game.
+                     urgent=set(self.wolf_interaction_keys)
+                     order.sort(key=lambda k:k not in urgent)
++                if self.worker.get('evtext_reader_profile')=='nested-v39':
++                    from wolf_pages40 import rank
++                    rank(self,order)
+                 self.pending.clear();self.pending.extend(order)
+                 # Use the existing bounded CPU batch path for large verified
+                 # TXT queues. No extra threads, relaxed checks or new slots.
+diff --git a/conectar/integrado/wolf_fast_start.py b/conectar/integrado/wolf_fast_start.py
+--- a/conectar/integrado/wolf_fast_start.py
++++ b/conectar/integrado/wolf_fast_start.py
+@@ -16,7 +16,7 @@
+ HEX=re.compile(r'[a-f0-9]{64}')
+ TEXT_EXT={'.mps','.dat','.project','.txt','.csv','.tsv','.json','.data','.wolf'}
+ FIXED_FOLDERS=('MapData','Text','Evtext','AddLanguage','EventCSV')
+-STATS=('protected_db_keys','dbkey39_restored','evtext_reader_profile','speaker38_common_fields','speaker38_common_unwritten','speaker38_old_layout_errors','speaker38_repair_keys','speaker38_common_keys','speaker37_roles_unprotected','speaker37_fields_unwritten','speaker37_opening_unwritten','speaker36_verified','speaker36_fields','accent_mode','mixed_prepared_v35','native_basic_mode','archive_phase','archive_formats','native_status','native_core_files',
++STATS=('common40','help40','lists40','bio40','protected_db_keys','dbkey39_restored','evtext_reader_profile','speaker38_common_fields','speaker38_common_unwritten','speaker38_old_layout_errors','speaker38_repair_keys','speaker38_common_keys','speaker37_roles_unprotected','speaker37_fields_unwritten','speaker37_opening_unwritten','speaker36_verified','speaker36_fields','accent_mode','mixed_prepared_v35','native_basic_mode','archive_phase','archive_formats','native_status','native_core_files',
+        'native_locale_core','native_companion_status','catalog_imports','legacy_path_acp','legacy_path_aliases',
+        'legacy_path_unresolved','legacy_asset_aliases','legacy_asset_unresolved','disk_verified_resources',
+        'opening_pending','static_pending','candidate_keys','unresolved_keys','rejected_keys','npc_script_fields',
+@@ -155,7 +155,7 @@
+         rel=path.relative_to(ad.copy).as_posix()
+         if rel in private:ready[rel]=list(counts)
+     script_aliases=sorted(getattr(ad,'wolf_script_alias_sources',()) or ())
+-    record=dict(schema=1,layout_revision=39,game=ad.sha,content=identities[folder],identities=identities,
++    record=dict(schema=1,layout_revision=40,game=ad.sha,content=identities[folder],identities=identities,
+                 related=list(dict.fromkeys((*getattr(ad,'wolf_related_content',()),*identities.values()))),folder=folder,
+                 locales={f:source_label(ad,p) for f,p in locales.items()},catalog=catalog,
+                 source_stamps=sources,private_stamps=private,exe_stamp=stamp,aliases=aliases,legacy_scripts=legacy_scripts,ready_resources=ready,script_aliases=script_aliases,
+@@ -206,7 +206,7 @@
+     for label,p in paths.items():
+         if snapshot(p,locales,deadline,legacy_scripts)!=r['source_stamps'][label]:raise ValueError('WOLF_LISTO_ORIGEN_CAMBIO')
+     if snapshot(ad.copy,locales,deadline,legacy_scripts)!=r['private_stamps']:raise ValueError('WOLF_LISTO_COPIA_CAMBIO')
+-    if r.get('layout_revision',0)!=39:
++    if r.get('layout_revision',0)!=40:
+         from wolf_text import DBKEY39_PROOF
+         # Old receipts for THIS schema can still contain broken lookup IDs.
+         # Require installation/repair, not a background write after DB load.
+diff --git a/conectar/integrado/wolf_launch.py b/conectar/integrado/wolf_launch.py
+--- a/conectar/integrado/wolf_launch.py
++++ b/conectar/integrado/wolf_launch.py
+@@ -560,6 +560,8 @@
+     import struct
+     if not getattr(doc.slots,'dbkey39_profile',False):raise ValueError('DBKEY39_PROFILE')
+     if current==doc.source:return current,0,0
++    verified=retained_slot_coverage(doc,current)
++    if verified is not None:return current,0,len(verified)
+     try:
+         old=Resource(doc.source,doc.project,doc.ascii_compat,indirect_display_profile='db-key-v39-baseline')
+         previous=old.reopen(current)
+diff --git a/conectar/integrado/wolf_pages40.py b/conectar/integrado/wolf_pages40.py
+new file mode 100644
+--- /dev/null
++++ b/conectar/integrado/wolf_pages40.py
+@@ -0,0 +1,217 @@
++"""Presentation-only extensions for one fingerprinted WOLF reader."""
++import re,struct
++CORE='b20c72f870bcdf706805486b5c0217b299e5efadd60e0ef85cb7be96defffd84'
++PROFILE='nested-v39'
++BREAK=re.compile(r'\r\n|\r|\n')
++OPENING=re.compile(r'[a-z]op[0-9]+h\.txt',re.I)
++ROLES=frozenset(('baker manager bandit beast boy customer customers demon demonfolk executioner ghost '
++    'goblin homeless king brother man men viewer onlooker midwife doctor geezer old-timer nurse guy '
++    'punk soldier shopkeeper woman girl merchant witch mayor guard priest lord peddler traveler people '
++    'villager child worker knight hero clerk wife father mother sister monster adventurer').split())
++def generic(name):
++    words=name.casefold().split()
++    if words and (len(words[-1])==1 or words[-1].isdigit()):words.pop()
++    return bool(words and words[-1] in ROLES)
++
++UI={'return to title':'Volver al título','do not return':'No volver','new game+':'Nueva partida+',
++    'end action':'Finalizar acción','do not end':'Continuar','save':'Guardar','load':'Cargar',
++    'lust':'Lujuria','lewdness':'Lascivia','spirit':'Espíritu','curse':'Maldición','pregnancy':'Embarazo',
++    'sensitivity':'Sensibilidad','status screen':'Pantalla de estado','shame':'Vergüenza','fetishes':'Fetiches',
++    'prowler':'Merodeador','defeat':'Derrota','about companions':'Sobre los compañeros',
++    'escape':'Huir',"don't escape":'No huir','yes':'Sí','no':'No','cancel':'Cancelar',
++    'reset':'Restablecer',"don't reset":'No restablecer','never mind':'Dejarlo','image gallery':'Galería'}
++def presentation(event,line,op,args,fields,route):
++    # Only the displayed operand. The command, DB key, row and type stay intact.
++    if route:return None
++    if (op==250 and event==90 and 293<=line<=330 and len(fields)==4
++        and len(args)==4 and args==[13,(line-293)//3,0,327682] and not fields[2][2]
++        and fields[1][2]=='万能ｳｨﾝﾄﾞｳ一時DB'.encode()):
++        for delta,key,kind in ((0,'項目文','heading'),(1,'説明文','help')):
++            if (line-293)%3==delta and fields[3][2]==key.encode():return 0,kind
++    if (op==300 and len(args)==7 and args[:2]==[0,16789538] and len(fields)==3
++        and fields[0][2]=='D選択肢'.encode() and fields[1][2] and b',' in fields[1][2]):
++        return 1,'list'
++    return None
++
++def db_kind(table,col):
++    if table==8 and 3<=col<=16 or table==15 and 35<=col<=54:return 'npc'
++    if table==15 and col==22:return 'bio'
++    return None
++
++def valid_list(src,dst):
++    a,b=src.split(','),dst.split(',')
++    if len(a)!=len(b) or len(set(a))!=len(set(b)):return False
++    for x,y in zip(a,b):
++        if x==y:continue
++        if not x.strip() or not y.strip() or len(y)>max(16,round(len(x)*1.6)):return False
++        if re.search(r'[\\/@#<>{}\[\]|$=\r\n\t％%：]',x+y):return False
++    return True
++
++def units(kind,text):
++    if kind=='list':
++        for x in text.split(','):
++            if x.strip() and not re.search(r'[\\/@#<>{}\[\]|$=\r\n\t％%：]',x):yield 'choice',x.strip()
++    elif kind=='heading':yield 'choice',text.strip()
++    elif kind=='help':
++        # Sentence units across hard wrapping, preserving literal punctuation
++        # in brackets. Never interpret bracket text as an expression.
++        for literal,part in help_parts(text):
++            if not literal:yield 'dialogue',part
++    else:yield 'dialogue',text
++
++BRACKETS={'[Prostitution]':'[Prostitución]','[Maternity Clinic]':'[Clínica de maternidad]',
++          '[Sensitivity]':'[Sensibilidad]'}
++def help_parts(text):
++    flat=' '.join(text.split())
++    for i,x in enumerate(re.split(r'(\[[^\[\]]+\]|(?<=[.!?]) +)',flat)):
++        if not x:continue
++        if i%2 or not re.search(r"[A-Za-z]",x):yield True,x
++        else:
++            if x.startswith(' '):yield True,' '
++            if x.strip():yield False,x.strip()
++            if x.endswith(' '):yield True,' '
++
++def balanced(source,value,limit):
++    # Exactly the original number and kind of physical separators.
++    breaks=BREAK.findall(source)
++    words=value.split()
++    if len(words)<=len(breaks):return None
++    out=[]
++    for j,end in enumerate(breaks):
++        n=len(breaks)-j
++        aim=(sum(map(len,words))+len(words)-1-n)/(n+1)
++        stop=min(range(1,len(words)-n+1),key=lambda k:abs(len(' '.join(words[:k]))-aim))
++        out.extend((' '.join(words[:stop]),end));words=words[stop:]
++    out.append(' '.join(words))
++    if all(len(x)<=limit for x in out[::2]):return ''.join(out)
++    # Reserve a word for each remaining row. No truncation or extra pages.
++    parts=[];words=value.split();line=''
++    for idx,word in enumerate(words):
++        nxt=(line+' '+word).strip()
++        if line and (len(nxt)>limit or len(words)-idx==len(breaks)-len(parts)):
++            parts.append(line);line=word
++        else:line=nxt
++    parts.append(line)
++    if len(parts)!=len(breaks)+1 or any(len(x)>limit for x in parts):return None
++    return ''.join(x+e for x,e in zip(parts,breaks+['']))
++
++def render(kind,src,lookup):
++    def choice(x):
++        return UI.get(x.casefold()) or lookup('choice',x) or x
++    if kind=='heading':return choice(src)
++    if kind=='list':
++        parts=dict((x,choice(x)) for _,x in units(kind,src))
++        value=','.join(x.replace(x.strip(),parts[x.strip()]) if x.strip() in parts else x for x in src.split(','))
++        return value if valid_list(src,value) else src
++    if kind=='help':
++        out=[]
++        for literal,x in help_parts(src):
++            if literal:
++                out.append(BRACKETS.get(x,x))
++                continue
++            value={'with':'Con','without':'Sin','from':'De','in':'En','and':'y','or':'o','the':'el','to':'a'}.get(x.casefold()) or lookup('dialogue',x)
++            if value:
++                for term in ('lust','lewdness','shame','spirit','curse','sensitivity'):
++                    value=re.sub(r'(?i)\b'+term+r'\b',UI[term].lower(),value)
++                value=re.sub(r'(?i)\bun playthrough\b','una partida',value)
++                value=re.sub(r'(?i)\bse puede comprobar\b','se puede ver',value)
++                value=re.sub(r'(?i)\bpuedes comprobar\b','puedes ver',value)
++                value=re.sub(r'(?i)\bH-status\b','estado H',value)
++                value=re.sub(r'(?i)\bser cremoso\b','la eyaculación interna',value)
++                value=re.sub(r'(?i)\bhará que un personaje femenino embarazada\b','puede provocar un embarazo',value)
++                value=re.sub(r'(?i)\bpara ser tratado\b','para recibir atención',value)
++            if not value or value==x or re.search(r'[\[\]\\\r\n]',value):return src
++            out.append(value)
++        return balanced(src,''.join(out),max(60,max(map(len,src.splitlines()),default=0))) or src
++    return getattr(lookup,'npc_page',lambda s:lookup('dialogue',s))(src)
++
++def safe_shape(kind,src,dst):
++    if kind=='list':return valid_list(src,dst)
++    if kind in ('help','heading','bio'):
++        if BREAK.findall(src)!=BREAK.findall(dst):return False
++        tags=lambda s:re.findall(r'\[[^\]]*\]',flat(s))
++        a,b=tags(src),tags(dst)
++        return a==b or kind=='help' and [BRACKETS.get(x,x) for x in a]==b
++    return True
++
++def flat(page):
++    return ' '.join(page.split())
++
++def ornaments(src,value):
++    if value and '♪' in src and '*' not in src and '♪' not in value and value.count('*')==src.count('♪'):
++        value=value.replace('*','♪')
++    return value
++
++def catalog_pages(doc):
++    groups={}
++    for g in doc.groups():
++        if not 2<=len(g)<=4:continue
++        page=doc.body[g[0][0]:g[-1][1]]
++        if len(page)>385 or re.search(r'[\\/@#<>{}\[\]|$=：]',page):continue
++        if any(not re.search('[a-zA-Z]',s) for _,_,_,s in g):continue
++        groups[g[0][0]]=(page,tuple(p for p,*_ in g))
++    return groups
++
++def rank(ad,order):
++    # Stable ordering, explicit file selection still wins. No text literals
++    # or locale-specific dialogue offsets are used for scheduling.
++    ranks={};waiting=set(order)
++    for path,doc in ad.docs.items():
++        specials=getattr(doc.slots,'display40',{})
++        opening=0
++        for idx,(start,_,role,text) in enumerate(doc.slots):
++            kind=specials.get(start)
++            if path==ad.evtext_focus_target:priority=0
++            elif OPENING.fullmatch(path.name):priority=2 if idx<24 else 6
++            elif kind in ('heading','list','bio'):priority=1
++            elif kind=='help':priority=5
++            elif kind=='npc':priority=3 if start in doc.slots.early40 else 8
++            elif getattr(doc.slots,'events',{}).get(start)==44 and path.name.casefold()=='commonevent.dat':
++                priority=4 if opening<60 else 6
++                opening+=1
++            elif path.suffix.lower()=='.dat':priority=7
++            else:continue
++            for j,k in enumerate(ad.wolf_diag_keys[path].get(start,())):
++                if k not in waiting or k not in ad.wolf_page_primary:continue
++                pos=(priority if kind!='npc' or j==0 else (6 if priority==3 else 8),idx,j)
++                if k not in ranks or pos<ranks[k]:ranks[k]=pos
++    order.sort(key=lambda k:ranks.get(k,(10,0,0)))
++    ad.worker['priority40']=len(ranks)
++
++def merge(doc,current,proposal,previous):
++    """Keep verified older pages while accepting new ones, even in LZ4."""
++    from wolf_launch import retained_slot_coverage,merge_mixed_coverage
++    from wolf_text import Resource,npc_script_parts
++    if not isinstance(doc,Resource):
++        return merge_mixed_coverage(doc,current,proposal,previous) if getattr(doc,'profile',None)==PROFILE else None
++    if doc.slots.layout or doc.slots.menu_groups:return None
++    try:
++        changed=retained_slot_coverage(doc,proposal)
++        if changed is None or changed!=doc.applied_offsets:return None
++        old,new=doc.reopen(current),doc.reopen(proposal)
++        chunks=[];pos=0
++        for (a,_,_,src),(p,q,_,before),(i,j,_,after) in zip(doc.slots,old.slots,new.slots):
++            if a not in previous:continue
++            if a not in changed:field=old.body[p:q]
++            elif a in doc.slots.typed_npc_scripts:
++                parts=[npc_script_parts(x,True) for x in (src,before,after)]
++                if len(set(map(len,parts)))!=1:return None
++                combined=''.join(prior if visible and nxt==original else nxt
++                                 for (visible,original),(_,prior),(_,nxt) in zip(*parts))
++                if combined==after:continue
++                data=combined.encode(doc.codec)
++                if len(data)>4095:return None
++                field=struct.pack('<I',len(data)+1)+data+b'\0'
++            else:continue
++            chunks.extend((new.body[pos:i],field));pos=j
++        if not chunks:return proposal,changed
++        chunks.append(new.body[pos:]);payload=b''.join(chunks)
++        if doc.compressed:
++            from lz4.block import compress
++            block=compress(payload,store_size=False)
++            raw=doc.prefix+struct.pack('<II',len(payload),len(block))+block
++        else:raw=doc.prefix+payload
++        seen=retained_slot_coverage(doc,raw)
++        if seen is not None and previous|changed==seen:return raw,seen
++    except (ValueError,IndexError,UnicodeError,OSError):pass
++    return None
+diff --git a/conectar/integrado/wolf_text.py b/conectar/integrado/wolf_text.py
+--- a/conectar/integrado/wolf_text.py
++++ b/conectar/integrado/wolf_text.py
+@@ -1,5 +1,6 @@
+ """WOLF. Lectura estructural completa antes de producir una copia con textos localizados."""
+ import collections,struct,re,unicodedata,hashlib
++import wolf_pages40 as pg40
+ 
+ def require(ok,code):
+     if not ok:raise ValueError(code)
+@@ -514,7 +515,16 @@
+             review.layout[argument_at+4]=struct.pack('<III',0xffffffff,0,0)
+         role=None;selected=fields
+         my_fields=my_display_fields(getattr(review,'indirect_display_profile',None),getattr(review,'event',-1),line,op,args,fields,route,common=getattr(review,'common_event',False))
+-        if my_fields and isinstance(review,Slots):
++        shown=(pg40.presentation(review.event,line,op,args,fields,route)
++               if isinstance(review,Slots) and getattr(review,'common_event',False)
++               and getattr(review,'indirect_display_profile',None)==pg40.PROFILE else None)
++        if shown:
++            index,kind=shown
++            selected=fields[index:index+1];key=selected[0][0]
++            role='dialogue' if kind=='help' else 'choice'
++            review.display40[key]=kind;review.interaction_fields[key]='menu_labels'
++            counts['variable_choice' if role=='choice' else 'variable_dialogue']+=1
++        elif my_fields and isinstance(review,Slots):
+             for index,kind in sorted(my_fields.items()):
+                 start,end,raw=fields[index]
+                 try:source=raw.decode(encoding)
+@@ -608,6 +618,7 @@
+                     if getattr(review,'variable_dialogue',False) and getattr(review,'event',-1) in (110,111,112,113,114):review.priority.add(start)
+                     if getattr(review,'opening_events',()) and getattr(review,'event',-1) in review.opening_events and role=='dialogue':review.priority.add(start)
+                     if hasattr(review,'limits') and role=='choice':review.limits[start]=max(group+1,int(group*(1.25 if group<=10 else 1.55)))
++                    if shown and kind=='heading':review.limits[start]=max(16,review.limits[start])
+                     if hasattr(review,'limits') and role in ('picture','hud'):review.limits[start]=max(width(source),int(width(source)*1.15))
+     if menu_rows is not None:
+         start_idx=event_slot_start
+@@ -821,7 +832,7 @@
+ 
+ class Slots(list):
+     def __init__(self,character_message=False,center_choices=False,variable_dialogue=False):
+-        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set();self.ui_priority={};self.calls={};self.events={};self.slot_pages={};self.native_dialogue={};self.picture_geometry={};self.audit_fields={};self.audit_limited=False;self.field_inventory={};self.field_count=0;self.metadata_fields=collections.Counter();self.map_registry_ids=set();self.map_registry_counts=collections.Counter();self.inventory_limited=False;self.csv_io_refs=set();self.csv_input_refs={};self.csv_input_count=0;self.csv_input_limited=False;self.menu_groups={};self.menu_members={};self.npc_scripts=set();self.typed_npc_scripts=set();self.interaction_fields={};self.preserve_breaks=set()
++        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set();self.ui_priority={};self.calls={};self.events={};self.slot_pages={};self.native_dialogue={};self.picture_geometry={};self.audit_fields={};self.audit_limited=False;self.field_inventory={};self.field_count=0;self.metadata_fields=collections.Counter();self.map_registry_ids=set();self.map_registry_counts=collections.Counter();self.inventory_limited=False;self.csv_io_refs=set();self.csv_input_refs={};self.csv_input_count=0;self.csv_input_limited=False;self.menu_groups={};self.menu_members={};self.npc_scripts=set();self.typed_npc_scripts=set();self.interaction_fields={};self.preserve_breaks=set();self.display40={};self.early40=set()
+ # A custom native renderer consumes line zero as the speaker, not prose.
+ # This profile is selected only by the original CommonEvent fingerprint.
+ SPEAKER36_CORE='71e5f5f7a231d78c4041ea3baf9da5b8287c27308908a290b9d07b0385a9a591'
+@@ -1182,7 +1193,7 @@
+     visible=re.sub(r'\\[cCiI]\[[0-9]{1,6}\]','',line)
+     txt=visible.strip()
+     if re.fullmatch(r"[A-Za-zÀ-ÿぁ-ヿ一-鿿0-9 .’'・-]{1,35}[:：]",txt):return False
+-    if txt.endswith((':','：')):return False
++    if txt.endswith((':','：')) or re.fullmatch(r'.{1,48}：[0-9]+(?:,[0-9]+)?',txt):return False
+     if txt.startswith('*') and not re.match(r"^\*[^*/\\#%\r\n]+\*",txt):return False
+     if txt.startswith(('@','#','$','<','[','【','※','◆','■','●','＞','>','＝','=')):return False
+     if any(c in visible for c in ('<','>','{','}','|','_','=')):return False
+@@ -1319,6 +1330,14 @@
+                 # pages interleaved with actor names and slash commands.
+                 if mixed_project and table_idx==2 and i in MIXED_NPC_COLUMNS and NPC_LINE_BREAK.search(source):
+                     typed_npc=True
++                kind40=pg40.db_kind(table_idx,i) if getattr(review,'dbkey39_profile',False) else None
++                if kind40 and source.strip():
++                    if kind40=='npc':
++                        typed_npc=True
++                        if row<18 and i==3:review.early40.add(start)
++                    else:
++                        role='dialogue';interaction=('dialogue','npc')
++                    review.display40[start]=kind40
+                 if typed_npc and any(active for active,_ in npc_script_parts(source,True)):
+                     role='dialogue';review.npc_scripts.add(start);review.typed_npc_scripts.add(start)
+                     counts['npc_script_fields']+=1;interaction=('dialogue','npc')
+@@ -1400,7 +1419,7 @@
+         self.display_call_profile=(hashlib.sha256(data).hexdigest() in DISPLAY_CALL_CORES) if display_call_profile is None else display_call_profile
+         self.slots.display_call_profile=self.display_call_profile
+         resource_hash=hashlib.sha256(data).hexdigest()
+-        self.indirect_display_profile=indirect_display_profile or ('speaker-v36' if resource_hash==SPEAKER36_CORE else 'mixed-v35' if resource_hash==MIXED_CORE else 'my-v210' if resource_hash==MY_DISPLAY_CORE else 'cos-en' if resource_hash in DISPLAY_CALL_CORES else None)
++        self.indirect_display_profile=indirect_display_profile or (pg40.PROFILE if resource_hash==pg40.CORE else 'speaker-v36' if resource_hash==SPEAKER36_CORE else 'mixed-v35' if resource_hash==MIXED_CORE else 'my-v210' if resource_hash==MY_DISPLAY_CORE else 'cos-en' if resource_hash in DISPLAY_CALL_CORES else None)
+         self.slots.indirect_display_profile=self.indirect_display_profile
+         # Reopen inherits the proven profile, but only a matching schema enables it.
+         if isinstance(project,bytes) and hashlib.sha256(project).hexdigest()==MY_DB_PROOF[1] and (resource_hash==MY_DB_PROOF[0] or indirect_display_profile=='my-v210-db'):
+@@ -1477,6 +1496,8 @@
+         if len(self.slots.layout)!=len(other.slots.layout):return False
+         for (p,q,role,original),(i,j,kind,current) in zip(self.slots,other.slots):
+             if left[a:p]!=right[b:i] or role!=kind:return False
++            kind40=self.slots.display40.get(p)
++            if kind40!=other.slots.display40.get(i) or kind40 and not pg40.safe_shape(kind40,original,current):return False
+             if (p in self.slots.npc_scripts)!=(i in other.slots.npc_scripts):return False
+             typed=p in self.slots.typed_npc_scripts
+             if typed!=(i in other.slots.typed_npc_scripts):return False
+@@ -1527,8 +1548,15 @@
+                 # Per-page translation, with the interpreter's control lines
+                 # never entering the model or the generic whole-field reflow.
+                 fn=getattr(lookup,'npc_page',lambda page:lookup('dialogue',page))
++                if start in self.slots.display40:
++                    base=fn
++                    fn=lambda page:pg40.ornaments(page,base(page))
+                 dst,done,waiting,normal=npc_script_value(src,fn,self.codec,self.ascii_compat,start in self.slots.typed_npc_scripts)
+                 npc_done=done;self.npc_script_pages_pending+=done+waiting;self.encoding_normalized+=normal
++            elif start in self.slots.display40:
++                kind40=self.slots.display40[start]
++                dst=pg40.render(kind40,src,lookup)
++                if not dst or not pg40.safe_shape(kind40,src,dst):continue
+             elif role=='hud':
+                 terms={'Condition:':'Estado:','Affection:':'Afecto:','Interest:':'Interés:'}
+                 dst=''.join(part if i%2 else re.sub(r'Condition:|Affection:|Interest:',lambda m:terms[m[0]],part) for i,part in enumerate(re.split('('+ESCAPE.pattern+')',src)))
