@@ -24,6 +24,22 @@ jobs:
         with:
           go-version: '1.23.2'
           cache: false
+      - name: Validar puente nativo en KiriKiri Z real
+        working-directory: conectar/integrado/kirikiri24
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $nativeDir=Join-Path $env:RUNNER_TEMP 'kiri-engine-neutral'
+          New-Item -ItemType Directory -Path $nativeDir | Out-Null
+          $arc=Join-Path $nativeDir 'engine.7z'
+          Invoke-WebRequest -Uri 'https://github.com/krkrz/krkrz/releases/download/1.4.0r2/krkrz_20171225r2.7z' -OutFile $arc
+          if ((Get-Item $arc).Length -ne 4330388) {throw "KIRIKIRI_OFFICIAL_ARCHIVE_SIZE"}
+          & "C:\Program Files\7-Zip\7z.exe" x -y "-o$nativeDir" $arc | Out-Null
+          if ($LASTEXITCODE -ne 0) {throw "KIRIKIRI_OFFICIAL_ARCHIVE"}
+          $engine=Get-ChildItem $nativeDir -Recurse -File -Filter 'tvpwin32.exe' | Select-Object -First 1
+          if (!$engine) { Get-ChildItem $nativeDir -Recurse -File -Filter '*.exe' | Select-Object FullName; throw "KIRIKIRI_OFFICIAL_EXE" }
+          python test_native_engine.py $engine.FullName
       - name: Verificar exactamente Servidor 24 KIRIKIRI V0.2
         env:
           GH_TOKEN: ${{ github.token }}
@@ -69,16 +85,6 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           python -m pip install pyinstaller==6.11.1 pyinstaller-hooks-contrib==2024.10 pillow==11.3.0
           python tests.py
-          $nativeDir=Join-Path $env:RUNNER_TEMP 'kiri-engine-neutral'
-          New-Item -ItemType Directory -Path $nativeDir | Out-Null
-          $arc=Join-Path $nativeDir 'engine.7z'
-          Invoke-WebRequest -Uri 'https://github.com/krkrz/krkrz/releases/download/1.4.0r2/krkrz_20171225r2.7z' -OutFile $arc
-          if ((Get-Item $arc).Length -ne 4330388) {throw "KIRIKIRI_OFFICIAL_ARCHIVE_SIZE"}
-          & "C:\Program Files\7-Zip\7z.exe" x -y "-o$nativeDir" $arc | Out-Null
-          if ($LASTEXITCODE -ne 0) {throw "KIRIKIRI_OFFICIAL_ARCHIVE"}
-          $engine=Get-ChildItem $nativeDir -Recurse -File -Filter 'krkrz.exe' | Select-Object -First 1
-          if (!$engine) { Get-ChildItem $nativeDir -Recurse -File -Filter '*.exe' | Select-Object FullName; throw "KIRIKIRI_OFFICIAL_EXE" }
-          python test_native_engine.py $engine.FullName
           python test_windows_ocr.py
           python -c "from pathlib import Path; p=Path('../lancarse23/hud.py'); Path('hud.py').write_text(p.read_text(encoding='utf8').replace('LANCARSE','KIRIKIRI').replace('Lancarse','Kirikiri'),encoding='utf8')"
           python test_live_windows.py
