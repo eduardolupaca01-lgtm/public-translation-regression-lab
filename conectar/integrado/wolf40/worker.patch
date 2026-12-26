@@ -145,7 +145,7 @@ diff --git a/conectar/integrado/wolf_catalog.py b/conectar/integrado/wolf_catalo
          for group in self.groups():
 -            replacements=[];blocked=False
 +            replacements=[];blocked=False;full={}
-+            if group[0][0] in self.pages40 and hasattr(lookup,'with_breaks'):
++            if group[0][0] in getattr(self,'pages40',{}) and hasattr(lookup,'with_breaks'):
 +                page,indices=self.pages40[group[0][0]]
 +                text=pg40.flat(page)
 +                translated=lookup('dialogue',text)
