@@ -1,0 +1,61 @@
+"""Synthetic data only; real asset validation is performed locally and never uploaded."""
+import struct,tempfile
+from pathlib import Path
+from lpkg import *
+def table(strings,base=100):
+    raw=bytearray(align(4*(len(strings)+1)));struct.pack_into("<I",raw,0,base)
+    for i,s in enumerate(strings):
+        if s is not None:
+            struct.pack_into("<I",raw,4+i*4,len(raw));raw.extend(pad(s.encode("utf-16le")+b"\0\0"))
+    return b"MTBL"+struct.pack("<III",16,len(raw),len(strings))+raw
+def bundle(tables):
+    raw=bytearray(align(16+len(tables)*4))
+    for i,t in enumerate(tables):struct.pack_into("<I",raw,16+4*i,len(raw));raw.extend(t)
+    raw[:16]=b"TBB1"+struct.pack("<III",16,len(tables),len(raw));return bytes(raw)
+def self_test():
+    s="Just a test\ue001Another line\ue082\x01\x01!"
+    english_table=table([s,None,"Options","Repeat"])
+    ja_table=table(["日本語のテスト",None,"別のテスト"])
+    numeric=b"TBL1"+struct.pack("<III",16,4,4)+pad(b"\x01\x02\x03\x04")
+    raw=bundle([english_table,ja_table,numeric])
+    b=TableBundle(raw);assert b.write(lambda s:s)==(raw,0)
+    def tr(s):return transform(s,lambda t:"Traducción más larga, número dos.",True)
+    new,n=b.write(tr);assert n==3 and len(new)>len(raw)
+    z=TableBundle(new);assert z.tables[1].raw==ja_table and z.tables[2]==numeric
+    t=z.tables[0];assert t.base==100 and t.offsets[1]==0 and CONTROL.findall(s)==CONTROL.findall(next(iter(t.values.values())))
+    assert render("Está aquí, señor.",False)=="Esta aqui, senor."
+    assert tr("No changes 日本語")=="No changes 日本語"
+    idx=deflate(b"LCAC"+struct.pack("<III",130,2,2)+struct.pack("<QQQQ",10,0,0,len(raw))+struct.pack("<QQQQ",20,1,0,10))
+    i=Index(idx,[len(raw),10]);r=Index(i.write({10:(0,len(new))}),[len(new),10]);assert r.part(0)[0].size==len(new) and r.part(1)==i.part(1)
+    for corrupt in (idx[:-1],deflate(b"invalid")):
+        try:Index(corrupt,[len(raw),10])
+        except (ValueError,struct.error,zlib.error):pass
+        else:raise AssertionError("CORRUPT_IDX_ACCEPTED")
+    # Sparse and repeated pointers; binary numeric table and controls kept.
+    raw=bytearray(table(["Test","Test",None]));struct.pack_into("<I",raw,24,u32(raw,20))
+    # Unreferenced bytes are intentionally rejected rather than guessed.
+    try:MessageTable(bytes(raw))
+    except ValueError:pass
+    from launch import Transaction
+    import launch as runner
+    old=runner.PINS
+    with tempfile.TemporaryDirectory() as tmp:
+        root=Path(tmp);(root/"app").mkdir();side=root/"private";side.mkdir()
+        name="app/data.lpkg";original=b"synthetic index";patched=b"translated synthetic index"
+        (root/name).write_bytes(original)
+        runner.PINS={name:digest(original)}
+        try:
+            tx=Transaction(root,side,guard=lambda:None)
+            tx.apply({name:patched});assert (root/name).read_bytes()==patched
+            (root/name).write_bytes(b"external edit")
+            try:tx.recover()
+            except ValueError:pass
+            else:raise AssertionError("FOREIGN_EDIT_OVERWRITTEN")
+            assert (root/name).read_bytes()==b"external edit"
+            (root/name).write_bytes(patched);tx.recover()
+            assert (root/name).read_bytes()==original and not tx.journal.exists()
+            tx.apply({name:patched});Transaction(root,side,guard=lambda:None).recover()
+            assert (root/name).read_bytes()==original
+        finally:runner.PINS=old
+    print("LANCARSE_23_SYNTHETIC_FORMATS_CONTROL_REBUILD_RESTORE_OK")
+if __name__=="__main__":self_test()

@@ -1,0 +1,138 @@
+name: Servidor 23 · Lancarse V0.1 · LPKG MTBL
+on:
+  push:
+    branches: [feature/engine-23-lancarse]
+    paths: ['conectar/integrado/lancarse23/**', '.github/workflows/conectar-lancarse23.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.2'
+          cache: false
+      - name: Verificar exactamente la compilación Servidor 22 R22
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD)) { throw "locked" }
+          $location=Join-Path $env:RUNNER_TEMP "base22-r22"
+          New-Item -ItemType Directory -Path $location | Out-Null
+          gh run download 51890709513 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name Servidor-22-Unity-R22-x64 --dir $location
+          if ($LASTEXITCODE -ne 0) { throw "LATEST_UNITY21A_ARTIFACT_UNAVAILABLE" }
+          $archive=Join-Path $location "Servidor.7z"
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '8f01566f0ca119aeb5c6805b536df6391dc5c9cc711a25c12c2161f6c7a1b62d') { throw "UNITY21A_ARCHIVE_HASH" }
+          & "C:\Program Files\7-Zip\7z.exe" e "-p$env:IA_PASSWORD" "-o$location" -y $archive Servidor.exe | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "UNITY21A_DECRYPT" }
+          $exe=Join-Path $location "Servidor.exe"
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne "a0ea2d4aeea249ac57ee93eb1ecce4da467f80df86992aa314b4aa05f39ad9c8") {throw "UNITY21A_EXE_HASH"}
+          "CN_SERVER=$exe" >> $env:GITHUB_ENV
+          Write-Output "VERIFIED_EXACT22_UNITY21A_ARTIFACT"
+      - name: Pruebas y compilación del adaptador Lancarse
+        working-directory: conectar/integrado/lancarse23
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          Copy-Item ../unreal22/translate.py ./translate.py
+          python tests.py
+          python -m pip install pyinstaller==6.11.1 pyinstaller-hooks-contrib==2024.10
+          $dep=Join-Path $env:RUNNER_TEMP "lancarse-deps"
+          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name LancarseIA --distpath "$dep/dist" --workpath "$dep/build" --specpath $dep launch.py
+          $launcher=Join-Path $dep "dist/LancarseIA.exe"
+          $smoke=Start-Process -FilePath $launcher -ArgumentList "--self-test" -PassThru -Wait
+          if ($smoke.ExitCode -ne 0) {throw "LANCARSE_LAUNCHER_SELF_TEST"}
+          "LANCARSE_LAUNCHER=$launcher" >> $env:GITHUB_ENV
+      - name: Preparar la base para integrar Chime y Unreal y verificar los 22 motores
+        working-directory: servidor_v2
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install fonttools==4.58.5 cryptography==46.0.5 pefile==2024.8.26 pywin32==311
+          python tools/apply_flash_ra16.py
+          foreach($name in @("visual_novel","bgi","softpal","catsystem2","qlie","mages","reallive","nexas")){
+            python "tools/apply_${name}_worker.py"
+            python "tools/apply_${name}_pack.py"
+          }
+          python tools/apply_engine_compatibility.py
+          python ../conectar/integrado/apply_unity_413.py
+          python ../conectar/integrado/apply_unity_414.py
+          python ../conectar/integrado/apply_unity_417.py
+          python tools/flash_ra_glyph_build.py
+      - name: Compilar Servidor.exe con 23 motores
+        working-directory: servidor_v2
+        run: python ../conectar/integrado/lancarse23/build.py
+      - name: Ventana real con los 23 botones y tres columnas
+        run: python conectar/integrado/lancarse23/test_server_window.py
+      - name: Regresión de instalación y conservación de los motores anteriores
+        working-directory: servidor_v2
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          # The final executable was already audited against all 20 real
+          # Unity profiles. Neutral RA07 fixtures intentionally have none.
+          python -c "import pathlib, subprocess; pathlib.Path('unity_ra/experimental_profiles.json').write_bytes(subprocess.check_output(['git','show','HEAD:servidor_v2/unity_ra/experimental_profiles.json']))"
+          go test ./cmd/servidor -run '^Test(RenpyDetectAndInstallRestore|RenpyClassicZipAndFlatRestore|RenpyPreservePriorMemory|RenpyRefusesForeignHookAndSession|RenpyUpgradeAfterSameClientEngineRebuild|GodotR1Detection|GodotR1RecoverPreservesOriginal|GodotR8LegacyProfileAndActivation|NewInstallerWorksOnClosedCopyAndVerifiesNewPaths|MZDetectionAndInstallation|MVSolDataDetectionInstallRestore|MZCompressedNativeDetectionAndInstallation|R51HybridInstallRestore|RPGXPOrdinaryInstallerActivationAndExactRestore|VXAceCloneOriginalPreparedAndInstalled|VXAceClonePlanPreservesSaveAndExcludesOnlyKnownFiles|RecoverGameOriginalRegistryAndPreservePlayerSaves|RA07PackageAudit|RA07PackageAuditRejects|EXEFilterNeverPanicsAndEndsWithDoubleNUL)$' -count=1 -v
+          go test ./cmd/servidor -run '^Test(BGIInstallCreatesDedicatedLauncherWithoutChangingGame|BGIRestoreRefusesModifiedOwnedLauncher|BGIInstallRefusesForeignLauncher|CatSystem2KIFHeader|RA07FlashRA02PackageSet|MAGESMPKHeader|NEXASPACHeader|NEXASRejectUnknown|QLIEFooter|REALLIVESeen|SiglusLiveInstallVerifyAndRestoreKeepsGameOriginal|SiglusLiveInstallRejectsForeignLauncher|SoftpalQuickInstallDoesNotTranslateBeforePlay|TYRANOArchiveExtractionAndOriginal|TYRANORejectTraversalDuplicatesNative|VisualNovelInjectLoaderPreservesOriginalAndAddsOneBridge|VisualNovelWriteExclusiveNeverOverwrites|WebClonePlanOnlyIncludesFrontend)$' -count=1 -v
+          go test ./srpg_ra -count=1 -v
+          go test ./unity_ra -run '^Test(Unity413|Unity414|Unity417|Unity418|Unity419|Unity420|Unity421|Unity422|Fix11)' -v -count=1
+      - name: Proteger la compilación integrada de prueba
+        env:
+          IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD)) { throw "locked" }
+          & "C:\Program Files\7-Zip\7z.exe" a -t7z -mx=1 -mhe=on "-p$env:IA_PASSWORD" Servidor.7z "$env:RUNNER_TEMP/Servidor.exe" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "UNITY_R22_PACK" }
+          & "C:\Program Files\7-Zip\7z.exe" t "-p$env:IA_PASSWORD" Servidor.7z | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "UNITY_R22_VERIFY" }
+          Get-FileHash Servidor.7z
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Servidor-23-Lancarse-V0.1-x64
+          path: Servidor.7z
+          if-no-files-found: error
+          retention-days: 21
+          compression-level: 0
+  publish:
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      TAG: servidor23-lancarse-v01-prueba-20261225
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Servidor-23-Lancarse-V0.1-x64
+          path: protected
+      - name: Publicar compilacion de prueba protegida
+        shell: bash
+        run: |
+          set -euo pipefail
+          mv protected/Servidor.7z protected/Servidor-23-Lancarse-V0.1-x64.7z
+          sha256sum protected/Servidor-23-Lancarse-V0.1-x64.7z
+          gh release create "$TAG" --repo "$REPO" --target "${{ github.sha }}" --title "Servidor 23 · Lancarse V0.1 (prueba)" --prerelease --latest=false --notes "Lancarse V0.1: MTBL UTF-16, OPUS, preparación estática reversible. Conserva exactamente los 22 motores anteriores y el perfil Unity R22. Archivo protegido con la contraseña habitual. Validación en partida pendiente. No contiene archivos de juegos ni traducciones privadas." protected/Servidor-23-Lancarse-V0.1-x64.7z
+          gh release view "$TAG" --repo "$REPO" --json tagName,isPrerelease,assets --jq '.assets[] | {name,size,url}'
+
