@@ -10,6 +10,8 @@ global.IA24Applied = 0;
 global.IA24Choices = 0;
 global.IA24Fallback = 0;
 global.IA24Errors = 0;
+global.IA24Stage = "init";
+global.IA24LastError = "";
 global.IA24Read = function(path) {
     var a = new Array();
     a.load(path);
@@ -64,6 +66,7 @@ global.IA24Scenario = function(name) {
     if(original!==true && original!==1) return original;
     try {
         if(Storages.extractStorageExt(name)!=".ks" && Storages.extractStorageExt(name)!=".KS") return original;
+        global.IA24Stage="read-source";
         global.IA24Scene++;
         var path=global.IA24Base+"scenes/sc"+global.IA24Scene;
         var originalLines=new Array();
@@ -73,18 +76,22 @@ global.IA24Scenario = function(name) {
         originalLines.save(path+".src");
         ["ready"].save(path+".ready");
         // Only parser work; never wait for all translations or a whole scene.
-        var limit=System.getTickCount()+700;
+        global.IA24Stage="await-parse";
+        var limit=System.getTickCount()+1400;
         while(!Storages.isExistentStorage(path+".ks") && System.getTickCount()<limit) {}
-        if(!Storages.isExistentStorage(path+".ks") || !Storages.isExistentStorage(path+".map")) { global.IA24Stats(); return original; }
+        if(!Storages.isExistentStorage(path+".ks") || !Storages.isExistentStorage(path+".map")) { global.IA24Stage="parse-timeout"; global.IA24Stats(); return original; }
+        global.IA24Stage="read-map";
         var map=new Array();
         map.load(path+".map");
-        if(map.count%2!=0) return original;
+        if(map.count%2!=0) { global.IA24Stage="odd-map:"+map.count; return original; }
         for(var i=0;i<map.count;i+=2) global.IA24Texts[map[i]]=map[i+1];
+        global.IA24Stage="read-transformed";
         var text=global.IA24Read(path+".ks");
+        global.IA24Stage="prepared";
         global.IA24Prepared++;
         global.IA24Stats();
         return text;
-    } catch(e) { global.IA24Errors++; global.IA24Stats(); return original; }
+    } catch(e) { global.IA24LastError=e.message; global.IA24Errors++; global.IA24Stats(); return original; }
 };
 // Only extend an initialized KAG window with the verified expected handlers.
 // If the game's custom engine does not expose this interface, do nothing.

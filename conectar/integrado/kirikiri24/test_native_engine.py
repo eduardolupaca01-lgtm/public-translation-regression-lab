@@ -40,13 +40,13 @@ try {
  if(ovr!==void && ovr!='yes') Scripts.eval(ovr);
  var result=global.kag.onConductorScenarioLoad("neutral.ks");
  var check = (typeof result=="String" || typeof result=="string");
- if(!check || result.indexOf("ia24wait")==-1 || result.indexOf("var marker")==-1 || result.indexOf("target=*next")==-1) throw new Exception("scene");
+ if(!check || result.indexOf("ia24wait")==-1 || result.indexOf("var marker")==-1 || result.indexOf("target=*next")==-1) throw new Exception("scene; type="+typeof result+"; stage="+global.IA24Stage+"; detail="+global.IA24LastError+"; result="+result);
  var elm=%[]; elm.key="KEY_ONE";
  var begin=System.getTickCount();
  while(global.kag.tagHandlers.ia24wait(elm)==-5 && System.getTickCount()-begin<4000) {}
  var a=global.IA24Text("KEY_ONE",0);
  var b=global.IA24Text("KEY_TWO",1);
- if(a!="Bienvenido, amigo." || b!="Explorar") throw new Exception("translation");
+ if(a!="Bienvenido, amigo." || b!="Explorar") throw new Exception("translation; a="+a+"; b="+b+"; stage="+global.IA24Stage+"; detail="+global.IA24LastError);
  ["NATIVE_OK",a,b].save(System.exePath+"neutral-result.txt");
 } catch(e) {
  ["NATIVE_FAIL",e.message].save(System.exePath+"neutral-result.txt");
@@ -64,6 +64,11 @@ System.exit();
                 print('KAG_TEST_DIAG',diag,flush=True)
                 raise AssertionError('KAG_ENGINE_DID_NOT_RUN')
             val=decode(result.read_bytes())
+            session.step()
+            if not val.startswith('NATIVE_OK'):
+                for p in sorted(session.path.rglob('*')):
+                    if p.is_file() and p.suffix in ('.ks','.map','.txt') and p.stat().st_size<4000:
+                        print('NEUTRAL_DEBUG',p.name,repr(decode(p.read_bytes())),flush=True)
             assert val and val.startswith('NATIVE_OK'),(val,session.diagnostics())
             assert session.diagnostics()['handshake'] and session.diagnostics()['prepared']==1
             assert session.diagnostics()['indexed']==2
