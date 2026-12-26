@@ -1,0 +1,348 @@
+diff --git a/conectar/integrado/adaptadores.py b/conectar/integrado/adaptadores.py
+--- a/conectar/integrado/adaptadores.py
++++ b/conectar/integrado/adaptadores.py
+@@ -261,6 +261,9 @@
+             self.worker['storage_restored_bytes']=restore_assets(self.home,self.copy)
+         if self.slug=='JavaScript':
+             self.bridge=nw_setup(self.home,self.copy,Path(__file__).with_name('nativo.js'))
++        if self.slug=='WOLF':
++            from wolf_launch import repair_dbkey39_copy
++            repair_dbkey39_copy(self.wolf_source,self.copy,self.wolf_basic_folder,self.worker)
+         self.procgame=self.copy/self.game.name;self.worker.update(state='index')
+     def prepare_presentation(self):
+         # Snapshot efímero de las claves de memoria existentes, sin modificar la base.
+@@ -413,6 +416,7 @@
+             core=cores[basic];self.worker['native_core_files']=core
+             self.worker['native_locale_core']={folder:cores[root/'Data'/folder] for folder,root in locales.items()}
+             self.worker['database_export_bound']=0
++            self.worker['protected_db_keys']=0
+         else:
+             paths=[(source,p,None) for p in candidates(source,self.slug)]
+         if self.slug=='WOLF':
+@@ -425,7 +429,9 @@
+             # Only a fully parsed reader plus an actual catalog directory
+             # permits the filename-independent script grammar.
+             verified_reader=not legacy_reader and any((root/'Data'/'Evtext').is_dir() for root in roots) and verified_evtext_contract(source,basic_folder)
+-            self.worker.update(verified_evtext_reader=bool(verified_reader),verified_evtext_files=0,verified_evtext_slots=0,evtext_encoding_lines_isolated=0)
++            self.worker.update(verified_evtext_reader=bool(verified_reader),verified_evtext_files=0,verified_evtext_slots=0,evtext_encoding_lines_isolated=0,
++                               evtext_reader_profile=verified_reader if isinstance(verified_reader,str) else '')
++
+             for root in roots:
+                 data=root/'Data'
+                 for name in ('Text','Evtext','AddLanguage'):
+@@ -482,7 +488,7 @@
+                         self.worker['native_csv_cells']+=len(doc.slots)
+                         self.worker['native_csv_multiline']+=doc.unsupported_multiline
+                     else:
+-                        doc=ExternalCatalog(data,kind,mixed=(kind=='verified_evtext' and self.bank.mixed_display))
++                        doc=ExternalCatalog(data,kind,mixed=(kind=='verified_evtext' and self.bank.mixed_display),profile=verified_reader if isinstance(verified_reader,str) else None)
+                         doc.opening_priority=opening_slots(path.relative_to(root/'Data'),doc)
+                         if kind=='event_csv' and path.stem in ('0','1','10','100'):
+                             doc.opening_priority={a for a,_,_,_ in doc.slots[:24]}
+@@ -508,6 +514,9 @@
+                             project=schema.read_bytes()
+                         from wolf_export_runtime import open_native_database
+                         doc=open_native_database(data,project,path,self.home,self.wolf_ascii)
++                        if getattr(doc.slots,'dbkey39_profile',False):
++                            self.worker['protected_db_keys']=self.worker.get('protected_db_keys',0)+doc.counts['protected_db_keys']
++
+                         if getattr(doc,'export_schema_bound',False):
+                             self.worker['database_export_bound']=self.worker.get('database_export_bound',0)+1
+                     else:
+diff --git a/conectar/integrado/lectura.py b/conectar/integrado/lectura.py
+--- a/conectar/integrado/lectura.py
++++ b/conectar/integrado/lectura.py
+@@ -42,7 +42,7 @@
+         self.live=dict(connected=False,resource_replacements=0,resource_choices=0,native_replacements=0,native_choices=0,
+                        skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
+         self.worker=dict(state='starting',reason='',last_error='',messages=0,choices=0,indexed=0,pending=0)
+-        if self.slug=='WOLF':self.worker['build_revision']='V38.0-WOLF-Nombres-Comunes'
++        if self.slug=='WOLF':self.worker['build_revision']='V39.0-WOLF-Evtext-Claves'
+         self.opus=dict(ready=False,state='standby',translated=0,cached=0,rejected=0,dictionary=0,errors=0)
+         self.detail=False;self.startup_deadline=self.t0+15.0;self.wolf_persist_lock=threading.Lock()
+     def persist(self,force=False):
+@@ -73,7 +73,7 @@
+     def panel(self):
+         l,o,w=self.live,self.opus,self.worker
+         return '\n'.join(t for t in (
+-            'IA Traductora | '+self.worker.get('engine_family',self.slug)+(' V38.0' if self.slug=='WOLF' else '')+' | F10',
++            'IA Traductora | '+self.worker.get('engine_family',self.slug)+(' V39.0' if self.slug=='WOLF' else '')+' | F10',
+             'OPUS '+o['state']+' · '+w['state'],
+             ('Bakin '+w['runtime_version']+' · '+w.get('language_hint','')+'→ES') if w.get('runtime_version') else '',
+             ('JVM · '+w.get('runtime_mode','')+' · Catálogo '+str(w.get('catalog_entries',0))) if w.get('engine_family')=='Java/libGDX' else '',
+@@ -116,6 +116,7 @@
+             f"RAM: original {w['native_memory_probe'].get('source',0)} · ES {w['native_memory_probe'].get('target',0)}" if self.slug=='WOLF' and 'native_memory_probe' in w else '',
+             f"Sin resolver: {w.get('unresolved_keys',0)} · rechazo {w.get('rejected_keys',0)}" if self.slug=='WOLF' else '',
+             f"Evtext verificado: {w.get('verified_evtext_files',0)} · Líneas aisladas {w.get('evtext_encoding_lines_isolated',0)}" if self.slug=='WOLF' and w.get('verified_evtext_reader') else '',
++            f"Claves BD protegidas {w.get('protected_db_keys',0)} · Restauradas {w.get('dbkey39_restored',0)}" if self.slug=='WOLF' and w.get('protected_db_keys') else '',
+             f"Fallos local: {w.get('local_diagnostics_fields',0)} campos" if self.slug=='WOLF' and w.get('local_diagnostics') else '',
+             f"Campos no clasificados {w.get('unclassified_text_fields',0)}" if self.slug=='WOLF' else '', 
+             f"Export v1: {w.get('export_state','absent')} · {w.get('export_files',0)} JSON" if self.slug=='WOLF' and w.get('export_state') not in (None,'absent') else '',
+diff --git a/conectar/integrado/wolf_archive.py b/conectar/integrado/wolf_archive.py
+--- a/conectar/integrado/wolf_archive.py
++++ b/conectar/integrado/wolf_archive.py
+@@ -667,7 +667,7 @@
+                     raw=z.read(i);kind=catalog_kind(rel,verified_reader=verified_reader)
+                     if kind:
+                         try:
+-                            doc=ExternalCatalog(raw,kind);selected+=len(doc.slots)
++                            doc=ExternalCatalog(raw,kind,profile=verified_reader if isinstance(verified_reader,str) else None);selected+=len(doc.slots)
+                             report['encoding_lines_isolated']=report.get('encoding_lines_isolated',0)+len(getattr(doc,'bad_lines',()))
+                             report['recognized_files']=report.get('recognized_files',0)+1
+                         except (ValueError,UnicodeError):report['unrecognized']=report.get('unrecognized',0)+1
+@@ -688,9 +688,9 @@
+                             if source.stat().st_size==len(raw) and source.read_bytes()==raw and private.stat().st_size<=4<<20:
+                                 old=private.read_bytes()
+                                 if old!=raw:
+-                                    kind=catalog_kind(rel,verified_reader=True)
++                                    kind=catalog_kind(rel,verified_reader=verified_reader)
+                                     if kind:
+-                                        original=ExternalCatalog(raw,kind)
++                                        original=ExternalCatalog(raw,kind,profile=verified_reader if isinstance(verified_reader,str) else None)
+                                         from wolf_launch import retained_slot_coverage
+                                         if retained_slot_coverage(original,old) is not None:
+                                             keep=old;report['preserved_localized_files']=report.get('preserved_localized_files',0)+1
+diff --git a/conectar/integrado/wolf_catalog.py b/conectar/integrado/wolf_catalog.py
+--- a/conectar/integrado/wolf_catalog.py
++++ b/conectar/integrado/wolf_catalog.py
+@@ -49,7 +49,11 @@
+     plain=ESCAPE.sub('',s)
+     return not any(c in plain for c in '/\\<>{}[]#=$%_@|') and plain.count('*')%2==0
+ 
+-def event_lines(text,narration_starts=None,legacy=False,mixed=False):
++NESTED_EVTEXT_CORE='b20c72f870bcdf706805486b5c0217b299e5efadd60e0ef85cb7be96defffd84'
++NESTED_EVTEXT_PROFILE='nested-v39'
++INLINE_ACTOR=re.compile(r"^([ 	]*[A-Za-z][A-Za-z .'-]{0,34}：[ 	]*)(.+)$")
++
++def event_lines(text,narration_starts=None,legacy=False,mixed=False,profile=None):
+     """Slash commands/comments and the initial actor line of each page are immutable."""
+     actor=True
+     for p,q,v in lines(text):
+@@ -67,6 +71,15 @@
+         if s.startswith('/') or legacy and s.startswith(('*','@','#','$','<','[','【','※','◆','■','●','＞','>','＝','=')):continue
+         if legacy and EVTEXT_ACTOR.fullmatch(s):
+             actor=False;continue
++        if profile==NESTED_EVTEXT_PROFILE:
++            # Standalone actor/marker lines and the inline speaker prefix
++            # are consumed by the scenario interpreter, never by OPUS.
++            if s.endswith('：'):actor=False;continue
++            m=INLINE_ACTOR.match(v)
++            if m:
++                actor=False
++                yield p+m.start(2),q,'dialogue',m[2]
++                continue
+         if actor:
+             actor=False
+             # The first line is only an actor when explicitly labelled.
+@@ -179,7 +192,8 @@
+ class ExternalCatalog:
+     mixed=False
+     variable_dialogue=False;compressed=False;layout_applied=0;fit_skipped=0
+-    def __init__(self,raw,kind,*,mixed=False):
++    def __init__(self,raw,kind,*,mixed=False,profile=None):
++        self.profile=profile if kind=='verified_evtext' else None
+         self.mixed=mixed and kind=='verified_evtext'
+         self.source=raw;self.kind=kind;self.misses=collections.Counter();self.layout={}
+         # Respect explicit encoding signatures before checking the known
+@@ -210,7 +224,9 @@
+             require(re.search(grammar,self.body),'CATALOGO_EVENTO')
+             self.evtext_narration_starts=set()
+             self.actor_names={v.strip()[:-1] for _,_,v in lines(self.body) if EVTEXT_ACTOR.fullmatch(v.strip())} if kind in EVTEXT_STRICT else set()
+-            self.slots=list(event_lines(self.body,self.evtext_narration_starts,kind in EVTEXT_STRICT,self.mixed))
++            if self.profile==NESTED_EVTEXT_PROFILE:
++                self.actor_names.update(m[1].strip().split('：',1)[0] for _,_,v in lines(self.body) if (m:=INLINE_ACTOR.match(v)))
++            self.slots=list(event_lines(self.body,self.evtext_narration_starts,kind in EVTEXT_STRICT,self.mixed,self.profile))
+         elif kind=='tags':
+             require(TAG.search(self.body),'CATALOGO_TAGS')
+             self.slots=list(tagged(self.body))
+@@ -219,7 +235,7 @@
+         elif kind=='scene_script':self.slots=list(scene_script(self.body))
+         else:raise ValueError('CATALOGO_TIPO')
+         self.counts=collections.Counter(r for _,_,r,_ in self.slots)
+-    def reopen(self,raw):return ExternalCatalog(raw,self.kind,mixed=self.mixed)
++    def reopen(self,raw):return ExternalCatalog(raw,self.kind,mixed=self.mixed,profile=self.profile)
+     def same_structure(self,other):
+         if self.bom!=other.bom or self.codec!=other.codec or self.kind!=other.kind or self.bad_lines!=other.bad_lines or len(self.slots)!=len(other.slots):return False
+         a=b=0
+@@ -502,15 +518,26 @@
+     try:
+         if not ordinary(core) or not core.is_file() or not 0<core.stat().st_size<=32<<20:return False
+         if not core.resolve().is_relative_to(Path(root).resolve()):return False
++        raw=core.read_bytes()
++        # This version reads from both root and subdirectories; its string
++        # read opcode has four operands and dispatches through common events.
++        # The exact fully parsed reader was independently audited.
++        import hashlib
++        if hashlib.sha256(raw).hexdigest()==NESTED_EVTEXT_CORE:
++            common_events(raw)
++            return NESTED_EVTEXT_PROFILE
+         probe=EvtextLoaderProbe()
+-        common_events(core.read_bytes(),probe)
++        common_events(raw,probe)
+         return bool(probe.events)
+     except (OSError,ValueError,IndexError,RuntimeError):return False
+ 
+ def catalog_kind(relative,legacy_reader=False,verified_reader=False):
+     p=relative.parts
+     if legacy_reader and len(p)==2 and p[0].casefold() in ('evtext','evtext2') and relative.suffix.lower()=='.txt':return 'legacy_evtext'
+-    if len(p)==2 and p[0].casefold()=='evtext' and EVTEXT_NAME.fullmatch(p[1]):return 'evtext'
++    if verified_reader==NESTED_EVTEXT_PROFILE and len(p) in (2,3) and p[0].casefold()=='evtext' and (
++            len(p)==2 or p[1].casefold() in ('b','d')) and re.fullmatch(r'[A-Za-z0-9_-]{1,80}\.txt',p[-1],re.I):
++        return 'verified_evtext'
++    if len(p)==2 and p[0].casefold()=='evtext' and EVTEXT_NAME.fullmatch(p[1]):return 'evtext' 
+     if verified_reader and len(p)==2 and p[0].casefold()=='evtext' and relative.suffix.lower()=='.txt':return 'verified_evtext'
+     if len(p)==3 and p[:2]==('AddLanguage','ENG') and p[2] in ('EventErotic.txt','EventMasturbation.txt','EventScene.txt','EventSexualContact.txt','GameGuide.txt','MiniEvent.txt','TaskList.txt'):return 'tags'
+     if p==('AddLanguage','Restaurant.csv'):return 'restaurant'
+diff --git a/conectar/integrado/wolf_fast_start.py b/conectar/integrado/wolf_fast_start.py
+--- a/conectar/integrado/wolf_fast_start.py
++++ b/conectar/integrado/wolf_fast_start.py
+@@ -16,7 +16,7 @@
+ HEX=re.compile(r'[a-f0-9]{64}')
+ TEXT_EXT={'.mps','.dat','.project','.txt','.csv','.tsv','.json','.data','.wolf'}
+ FIXED_FOLDERS=('MapData','Text','Evtext','AddLanguage','EventCSV')
+-STATS=('speaker38_common_fields','speaker38_common_unwritten','speaker38_old_layout_errors','speaker38_repair_keys','speaker38_common_keys','speaker37_roles_unprotected','speaker37_fields_unwritten','speaker37_opening_unwritten','speaker36_verified','speaker36_fields','accent_mode','mixed_prepared_v35','native_basic_mode','archive_phase','archive_formats','native_status','native_core_files',
++STATS=('protected_db_keys','dbkey39_restored','evtext_reader_profile','speaker38_common_fields','speaker38_common_unwritten','speaker38_old_layout_errors','speaker38_repair_keys','speaker38_common_keys','speaker37_roles_unprotected','speaker37_fields_unwritten','speaker37_opening_unwritten','speaker36_verified','speaker36_fields','accent_mode','mixed_prepared_v35','native_basic_mode','archive_phase','archive_formats','native_status','native_core_files',
+        'native_locale_core','native_companion_status','catalog_imports','legacy_path_acp','legacy_path_aliases',
+        'legacy_path_unresolved','legacy_asset_aliases','legacy_asset_unresolved','disk_verified_resources',
+        'opening_pending','static_pending','candidate_keys','unresolved_keys','rejected_keys','npc_script_fields',
+@@ -155,7 +155,7 @@
+         rel=path.relative_to(ad.copy).as_posix()
+         if rel in private:ready[rel]=list(counts)
+     script_aliases=sorted(getattr(ad,'wolf_script_alias_sources',()) or ())
+-    record=dict(schema=1,layout_revision=38,game=ad.sha,content=identities[folder],identities=identities,
++    record=dict(schema=1,layout_revision=39,game=ad.sha,content=identities[folder],identities=identities,
+                 related=list(dict.fromkeys((*getattr(ad,'wolf_related_content',()),*identities.values()))),folder=folder,
+                 locales={f:source_label(ad,p) for f,p in locales.items()},catalog=catalog,
+                 source_stamps=sources,private_stamps=private,exe_stamp=stamp,aliases=aliases,legacy_scripts=legacy_scripts,ready_resources=ready,script_aliases=script_aliases,
+@@ -206,6 +206,13 @@
+     for label,p in paths.items():
+         if snapshot(p,locales,deadline,legacy_scripts)!=r['source_stamps'][label]:raise ValueError('WOLF_LISTO_ORIGEN_CAMBIO')
+     if snapshot(ad.copy,locales,deadline,legacy_scripts)!=r['private_stamps']:raise ValueError('WOLF_LISTO_COPIA_CAMBIO')
++    if r.get('layout_revision',0)!=39:
++        from wolf_text import DBKEY39_PROOF
++        # Old receipts for THIS schema can still contain broken lookup IDs.
++        # Require installation/repair, not a background write after DB load.
++        source=paths[locales[folder]]/'Data'/folder/'DataBase.dat'
++        if ordinary(source) and source.is_file() and source.stat().st_size<=32<<20 and sha(source)==DBKEY39_PROOF[0]:
++            raise ValueError('WOLF_LISTO_REINSTALAR')
+     explicit=native_basic_folder(ad.copy,None)
+     aliases=r.get('aliases',[])
+     if not isinstance(aliases,list) or len(aliases)>2048 or any(not isinstance(a,str) or Path(a).name!=a for a in aliases):raise ValueError('WOLF_LISTO_ALIAS')
+diff --git a/conectar/integrado/wolf_launch.py b/conectar/integrado/wolf_launch.py
+--- a/conectar/integrado/wolf_launch.py
++++ b/conectar/integrado/wolf_launch.py
+@@ -550,3 +550,59 @@
+         actual=retained_slot_coverage(doc,raw)
+         return (raw,actual) if actual is not None and proposed<=actual else None
+     except (ValueError,IndexError,UnicodeError,OSError):return None
++
++def repair_dbkey39_bytes(doc,current):
++    """Restore only protected keys; preserve independent valid cached fields.
++    No old text is accepted unless its original (pre-protection) layout and
++    every non-display byte are identical. Otherwise use the original DB.
++    """
++    from wolf_text import Resource,ESCAPE
++    import struct
++    if not getattr(doc.slots,'dbkey39_profile',False):raise ValueError('DBKEY39_PROFILE')
++    if current==doc.source:return current,0,0
++    try:
++        old=Resource(doc.source,doc.project,doc.ascii_compat,indirect_display_profile='db-key-v39-baseline')
++        previous=old.reopen(current)
++        if not old.same_structure(previous):raise ValueError('DBKEY39_LAYOUT')
++        eligible={a for a,_,_,_ in doc.slots}
++        chunks=[];pos=restored=preserved=0
++        for (a,b,role,src),(i,j,kind,dst) in zip(old.slots,previous.slots):
++            if a not in eligible:
++                restored+=int(src!=dst);continue
++            if src==dst or ESCAPE.findall(src)!=ESCAPE.findall(dst):continue
++            chunks.extend((doc.body[pos:a],previous.body[i:j]));pos=b;preserved+=1
++        chunks.append(doc.body[pos:]);payload=b''.join(chunks)
++        if doc.compressed:
++            from lz4.block import compress
++            block=compress(payload,store_size=False)
++            result=doc.prefix+struct.pack('<II',len(payload),len(block))+block
++        else:result=doc.prefix+payload
++        if not doc.same_structure(doc.reopen(result)):raise ValueError('DBKEY39_READBACK')
++        return result,restored,preserved
++    except (ValueError,OSError,UnicodeError,IndexError,RuntimeError):
++        # The authoritative original is verified. Unknown modifications to
++        # executable data are not kept on the private play copy.
++        return doc.source,-1,0
++
++def repair_dbkey39_copy(source,copy,folder,worker):
++    from pathlib import Path
++    from wolf_inventory import ordinary
++    from wolf_text import Resource,DBKEY39_PROOF
++    import hashlib
++    original=Path(source)/'Data'/folder/'DataBase.dat'
++    if not ordinary(original) or not original.is_file() or original.stat().st_size>32<<20:return
++    raw=original.read_bytes()
++    if hashlib.sha256(raw).hexdigest()!=DBKEY39_PROOF[0]:return
++    schema=original.with_suffix('.project')
++    if not ordinary(schema) or not schema.is_file() or schema.stat().st_size>16<<20:raise ValueError('DBKEY39_SCHEMA')
++    doc=Resource(raw,schema.read_bytes())
++    if not getattr(doc.slots,'dbkey39_profile',False):raise ValueError('DBKEY39_SCHEMA')
++    dest=Path(copy)/'Data'/folder/'DataBase.dat'
++    if not ordinary(dest) or not dest.is_file() or not dest.resolve().is_relative_to(Path(copy).resolve()) or dest.stat().st_size>32<<20:
++        raise ValueError('DBKEY39_PRIVATE')
++    current=dest.read_bytes()
++    result,restored,preserved=repair_dbkey39_bytes(doc,current)
++    if current!=result:
++        atomic_resource_replace(dest,result,seconds=2)
++        if dest.read_bytes()!=result:raise ValueError('DBKEY39_WRITE')
++    worker.update(protected_db_keys=doc.counts['protected_db_keys'],dbkey39_restored=max(0,restored),dbkey39_preserved=preserved,dbkey39_reset=restored<0)
+diff --git a/conectar/integrado/wolf_runtime.py b/conectar/integrado/wolf_runtime.py
+--- a/conectar/integrado/wolf_runtime.py
++++ b/conectar/integrado/wolf_runtime.py
+@@ -163,8 +163,8 @@
+ 
+ # WOLF Evtext scene hints: bounded match of known file names, not dialogue,
+ # not raw dumps. A resident path is a queue hint, never draw/read proof.
+-_SCENE_ASCII=re.compile(rb'(?i)(?<![a-z0-9_-])evtext2?[\\/]([a-z0-9_-]{1,80}\.txt)(?![a-z0-9_.-])')
+-_SCENE_UTF16=re.compile(rb'(?i)(?<![a-z0-9_-]\x00)e\x00v\x00t\x00e\x00x\x00t\x00(?:2\x00)?[\\/]\x00((?:[a-z0-9_-]\x00){1,80}\.\x00t\x00x\x00t\x00)(?![a-z0-9_.-]\x00)')
++_SCENE_ASCII=re.compile(rb'(?i)(?<![a-z0-9_-])evtext2?[\\/](?:(?:b|d)[\\/])?([a-z0-9_-]{1,80}\.txt)(?![a-z0-9_.-])')
++_SCENE_UTF16=re.compile(rb'(?i)(?<![a-z0-9_-]\x00)e\x00v\x00t\x00e\x00x\x00t\x00(?:2\x00)?[\\/]\x00(?:[bd]\x00[\\/]\x00)?((?:[a-z0-9_-]\x00){1,80}\.\x00t\x00x\x00t\x00)(?![a-z0-9_.-]\x00)')
+ 
+ 
+ _MAP_ASCII=re.compile(rb'(?i)(?<![a-z0-9_-])mapdata[\\/]([a-z0-9_-]{1,80}\.mps)(?![a-z0-9_.-])')
+diff --git a/conectar/integrado/wolf_text.py b/conectar/integrado/wolf_text.py
+--- a/conectar/integrado/wolf_text.py
++++ b/conectar/integrado/wolf_text.py
+@@ -1254,6 +1254,13 @@
+     if ordinary_price_context(source) and re.search(r"\d+\s*(?:/\s*\d+|%)",source):return 'price'
+     return None
+ 
++# The inspected database uses displayed names as actual runtime lookup keys.
++# Keep these identity columns immutable, even when the generic label
++# classifier would otherwise allow them. Match original DB and schema.
++DBKEY39_PROOF=('a58c77c79c9b37df0a4e3a7e106a83f0dfe904e541429d302d2acce8a1785b04',
++               '4729e231931bb060411e1ce4caa68075dcc5421772dd7ab1623d82fecce42d63')
++DBKEY39_COLUMNS=frozenset((6,7,10,13))
++
+ def database(body,project,codec,fmt,review,evidence=None):
+     r=Reader(body)
+     schema=project.tables if isinstance(project,_BoundDatabaseSchema) else read_project(project,codec,review)
+@@ -1333,6 +1340,11 @@
+                         or field in duplicate_fields):
+                     role=None
+                 inventory_field(review,start,raw,codec)
++                if getattr(review,'dbkey39_profile',False) and table_idx in DBKEY39_COLUMNS and i==0:
++                    # These are named lookup IDs, not independent UI labels.
++                    if role:counts['protected_db_keys']+=1
++                    if start in review.field_inventory:review.field_inventory[start]='internal'
++                    continue
+                 if role:
+                     counts[role]+=1;review.append((start,r.p,role,source))
+                     if interaction and role==interaction[0] and source.strip():
+@@ -1394,6 +1406,11 @@
+         if isinstance(project,bytes) and hashlib.sha256(project).hexdigest()==MY_DB_PROOF[1] and (resource_hash==MY_DB_PROOF[0] or indirect_display_profile=='my-v210-db'):
+             self.indirect_display_profile='my-v210-db'
+         self.slots.my_db_profile=self.indirect_display_profile=='my-v210-db'
++        if isinstance(project,bytes) and hashlib.sha256(project).hexdigest()==DBKEY39_PROOF[1] and (
++                (resource_hash==DBKEY39_PROOF[0] and indirect_display_profile is None) or indirect_display_profile=='db-key-v39'):
++            self.indirect_display_profile='db-key-v39'
++        self.slots.dbkey39_profile=self.indirect_display_profile=='db-key-v39'
++
+         self.npc_script_profile=(isinstance(project,bytes) and
+             (hashlib.sha256(data).hexdigest(),hashlib.sha256(project).hexdigest())==NPC_SCRIPT_PROOFS) if npc_script_profile is None else npc_script_profile
+         self.slots.npc_script_profile=self.npc_script_profile
