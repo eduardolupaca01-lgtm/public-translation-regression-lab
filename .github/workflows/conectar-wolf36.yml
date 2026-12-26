@@ -1,0 +1,133 @@
+name: Servidor 23 · WOLF V36.0
+on:
+  push:
+    branches: [feature/wolf-v36]
+    paths: ['conectar/integrado/wolf36/**', '.github/workflows/conectar-wolf36.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.2'
+          cache: false
+      - name: Verificar exactamente Servidor 23 Godot Fix5.2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD)) { throw "locked" }
+          $location=Join-Path $env:RUNNER_TEMP "base22-r22"
+          New-Item -ItemType Directory -Path $location | Out-Null
+          gh run download 51914589670 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name Servidor-23-Godot-Fix5.3-x64 --dir $location
+          if ($LASTEXITCODE -ne 0) { throw "LATEST_UNITY21A_ARTIFACT_UNAVAILABLE" }
+          $archive=Join-Path $location "Servidor.7z"
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '543baf7e1cca89cb5c304a829084b3adee5af20b468a518e4d48664055b24fc3') { throw "UNITY21A_ARCHIVE_HASH" }
+          & "C:\Program Files\7-Zip\7z.exe" e "-p$env:IA_PASSWORD" "-o$location" -y $archive Servidor.exe | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "UNITY21A_DECRYPT" }
+          $exe=Join-Path $location "Servidor.exe"
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne "137844c8addb1088476d29ec5b1afd611432f8b8df3b88fea84ff48183be35c3") {throw "UNITY21A_EXE_HASH"}
+          "CN_SERVER=$exe" >> $env:GITHUB_ENV
+          Write-Output "VERIFIED_EXACT22_UNITY21A_ARTIFACT"
+      - name: Preparar la base para integrar Chime y Unreal y verificar los 22 motores
+        working-directory: servidor_v2
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install fonttools==4.58.5 cryptography==46.0.5 pefile==2024.8.26 pywin32==311
+          python tools/apply_flash_ra16.py
+          foreach($name in @("visual_novel","bgi","softpal","catsystem2","qlie","mages","reallive","nexas")){
+            python "tools/apply_${name}_worker.py"
+            python "tools/apply_${name}_pack.py"
+          }
+          python tools/apply_engine_compatibility.py
+          python ../conectar/integrado/apply_unity_413.py
+          python ../conectar/integrado/apply_unity_414.py
+          python ../conectar/integrado/apply_unity_417.py
+          python tools/flash_ra_glyph_build.py
+      - name: Regresión WOLF V36 y formato de archivo
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install lz4==4.4.5 psutil==7.1.3 pillow==11.3.0
+          git apply --check conectar/integrado/wolf36/worker.patch
+          git apply conectar/integrado/wolf36/worker.patch
+          python conectar/integrado/wolf36/test.py
+          python conectar/integrado/test_wolf417.py
+      - name: Compilar Servidor.exe con 23 motores
+        working-directory: servidor_v2
+        run: python ../conectar/integrado/wolf36/build.py
+      - name: Ventana real con los 23 botones y tres columnas
+        run: python conectar/integrado/yofu23/test_server_window.py
+      - name: Regresión de instalación y conservación de los motores anteriores
+        working-directory: servidor_v2
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          # The final executable was already audited against all 20 real
+          # Unity profiles. Neutral RA07 fixtures intentionally have none.
+          python -c "import pathlib, subprocess; pathlib.Path('unity_ra/experimental_profiles.json').write_bytes(subprocess.check_output(['git','show','HEAD:servidor_v2/unity_ra/experimental_profiles.json']))"
+          go test ./cmd/servidor -run '^TestGodotFix5[13]' -v -count=1
+          go test ./cmd/servidor -run '^Test(RenpyDetectAndInstallRestore|RenpyClassicZipAndFlatRestore|RenpyPreservePriorMemory|RenpyRefusesForeignHookAndSession|RenpyUpgradeAfterSameClientEngineRebuild|GodotR1Detection|GodotR1RecoverPreservesOriginal|GodotR8LegacyProfileAndActivation|NewInstallerWorksOnClosedCopyAndVerifiesNewPaths|MZDetectionAndInstallation|MVSolDataDetectionInstallRestore|MZCompressedNativeDetectionAndInstallation|R51HybridInstallRestore|RPGXPOrdinaryInstallerActivationAndExactRestore|VXAceCloneOriginalPreparedAndInstalled|VXAceClonePlanPreservesSaveAndExcludesOnlyKnownFiles|RecoverGameOriginalRegistryAndPreservePlayerSaves|RA07PackageAudit|RA07PackageAuditRejects|EXEFilterNeverPanicsAndEndsWithDoubleNUL)$' -count=1 -v
+          go test ./cmd/servidor -run '^Test(BGIInstallCreatesDedicatedLauncherWithoutChangingGame|BGIRestoreRefusesModifiedOwnedLauncher|BGIInstallRefusesForeignLauncher|CatSystem2KIFHeader|RA07FlashRA02PackageSet|MAGESMPKHeader|NEXASPACHeader|NEXASRejectUnknown|QLIEFooter|REALLIVESeen|SiglusLiveInstallVerifyAndRestoreKeepsGameOriginal|SiglusLiveInstallRejectsForeignLauncher|SoftpalQuickInstallDoesNotTranslateBeforePlay|TYRANOArchiveExtractionAndOriginal|TYRANORejectTraversalDuplicatesNative|VisualNovelInjectLoaderPreservesOriginalAndAddsOneBridge|VisualNovelWriteExclusiveNeverOverwrites|WebClonePlanOnlyIncludesFrontend)$' -count=1 -v
+          go test ./srpg_ra -count=1 -v
+          go test ./unity_ra -run '^Test(Unity413|Unity414|Unity417|Unity418|Unity419|Unity420|Unity421|Unity422|Fix11)' -v -count=1
+      - name: Proteger la compilación integrada de prueba
+        env:
+          IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD)) { throw "locked" }
+          & "C:\Program Files\7-Zip\7z.exe" a -t7z -mx=1 -mhe=on "-p$env:IA_PASSWORD" Servidor.7z "$env:RUNNER_TEMP/Servidor.exe" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "UNITY_R22_PACK" }
+          & "C:\Program Files\7-Zip\7z.exe" t "-p$env:IA_PASSWORD" Servidor.7z | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "UNITY_R22_VERIFY" }
+          Get-FileHash Servidor.7z
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Servidor-23-WOLF-V36-x64
+          path: Servidor.7z
+          if-no-files-found: error
+          retention-days: 21
+          compression-level: 0
+  publish:
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      TAG: servidor23-wolf-v36-prueba-20261226
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Servidor-23-WOLF-V36-x64
+          path: protected
+      - name: Publicar compilacion de prueba protegida
+        shell: bash
+        run: |
+          set -euo pipefail
+          mv protected/Servidor.7z protected/Servidor-23-WOLF-V36-x64.7z
+          sha256sum protected/Servidor-23-WOLF-V36-x64.7z
+          gh release create "$TAG" --repo "$REPO" --target "${{ github.sha }}" --title "Servidor 23 · WOLF V36.0 (prueba)" --prerelease --latest=false --notes "WOLF V36.0: nombres separados del cuerpo, compatibilidad de fuente sin tildes en perfil verificado, reflujo seguro, prioridad de apertura y mapa observado. Resto de motores y payload conservados; prueba visual del juego pendiente. Archivo protegido con contraseña habitual." protected/Servidor-23-WOLF-V36-x64.7z
+          gh release view "$TAG" --repo "$REPO" --json tagName,isPrerelease,assets --jq '.assets[] | {name,size,url}'
+

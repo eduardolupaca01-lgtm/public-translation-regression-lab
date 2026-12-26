@@ -1,0 +1,319 @@
+--- a/conectar/integrado/adaptadores.py
++++ b/conectar/integrado/adaptadores.py
+@@ -383,18 +383,26 @@
+                         if candidate.is_file() and safe(candidate) and candidate.resolve().is_relative_to(root.resolve()) and candidate.stat().st_size<=32<<20:
+                             map_call_cores[folder]=digest(candidate)
+                     except (OSError,ValueError):pass
+-            from wolf_text import MY_DISPLAY_CORE,DISPLAY_CALL_CORES,MIXED_CORE
++            from wolf_text import MY_DISPLAY_CORE,DISPLAY_CALL_CORES,MIXED_CORE,SPEAKER36_CORE
+             indirect_map=None
+             try:
+                 common=basic/'CommonEvent.dat'
+                 core=digest(common) if safe(common) and common.is_file() and common.stat().st_size<=32<<20 else None
+-                if core==MIXED_CORE:
++                if core==SPEAKER36_CORE:
++                    indirect_map='speaker-v36'
++                    self.wolf_ascii=True
++                    mode=self.side/'wolf-layout.txt'
++                    if mode.is_file() and safe(mode) and mode.stat().st_size<64:
++                        self.wolf_ascii=mode.read_text('ascii').strip()!='unicode'
++                    self.worker.update(speaker36_verified=True,accent_mode='ascii-display' if self.wolf_ascii else 'unicode-opt-in')
++                elif core==MIXED_CORE:
+                     indirect_map='mixed-v35'
+                 elif core==MY_DISPLAY_CORE:
+                     indirect_map='my-v210'
+                 elif map_call_cores and set(map_call_cores.values())==set(DISPLAY_CALL_CORES):
+                     indirect_map='cos-en'
+             except (OSError,ValueError):pass
++            self.worker['speaker36_verified']=indirect_map=='speaker-v36'
+             self.bank.my_ui=indirect_map=='my-v210'
+             self.bank.mixed_display=indirect_map=='mixed-v35'
+             self.worker.update(indirect_display_contract=indirect_map or 'absent',indirect_display_dialogues=0,my_verified_ui_fields=0,map_display_call_resources=0,map_display_call_slots=0,npc_script_fields=0,npc_script_pages=0)
+@@ -550,6 +558,9 @@
+                 self.docs[target]=doc
+                 if self.slug=='WOLF' and getattr(doc,'kind',None) in ('legacy_evtext','verified_evtext'):
+                     self.bank.names.update(n.casefold() for n in doc.actor_names if not actor_name_is_generic(n))
++                for parts in getattr(doc,'speaker36_slots',{}).values():
++                    name=parts[0].strip()
++                    if re.fullmatch(r"[A-Z][A-Za-z' .-]{1,35}",name) and not actor_name_is_generic(name):self.bank.names.add(name.casefold())
+                 for _,_,role,text in doc.slots:
+                     self.worker['messages' if role=='dialogue' else 'choices']+=1
+                     actor=SPEAKER.match(text) if self.slug!='WOLF' or role=='dialogue' else None
+@@ -576,7 +587,12 @@
+             # Parsing is not proof of on-screen presentation. Keep that gate separate.
+             from wolf_text import opening_priority
+             self.worker['opening_resources']=opening_priority(self.docs)
+-            if self.wolf_running and self.worker.get('indirect_display_contract')=='mixed-v35' and hasattr(self,'start_mixed_observer'):
++            if self.worker.get('speaker36_verified'):
++                self.worker['speaker36_fields']=sum(len(getattr(d,'speaker36_slots',{})) for d in self.docs.values())
++                for path,d in self.docs.items():
++                    if path.suffix.casefold()=='.mps' and path.stem.casefold()=='op':
++                        d.opening_rank=0;d.slots.priority.update(a for a,_,r,_ in d.slots if r in ('dialogue','choice','picture'))
++            if self.wolf_running and self.worker.get('indirect_display_contract') in ('mixed-v35','speaker-v36') and hasattr(self,'start_mixed_observer'):
+                 self.start_mixed_observer()
+         ordered={};all_keys=set();all_static=set()
+         # Un primer bloque de cada mapa antes de completar los guiones largos.
+@@ -591,7 +607,7 @@
+         # Track the exact consuming slot for optional alternative segments.
+         # Do not spend OPUS on fallback plans for a page already written.
+         self.wolf_alt_uses={};self.wolf_alt_repairs={};self.wolf_alt_by_target={};self.wolf_retired_alts=set()
+-        bulk=page_mode and (verified_queue or self.worker.get('indirect_display_contract')=='my-v210')
++        bulk=page_mode and (verified_queue or self.worker.get('indirect_display_contract') in ('my-v210','speaker-v36'))
+         if verified_queue:self.worker['verified_mixed_page_queue']=True
+         if self.slug=='WOLF':self.bank.bulk_profile=bool(bulk)
+ 
+@@ -612,6 +628,9 @@
+                         keys.extend(self.bank.segments('dialogue',page,preserve_breaks=True))
+                         script_primary.extend(self.bank.last_primary_keys)
+                     keys=list(dict.fromkeys(keys));script_primary=list(dict.fromkeys(script_primary))
++                elif self.slug=='WOLF' and start in getattr(doc,'speaker36_slots',{}):
++                    # Index the spoken body, not the structural actor header.
++                    keys=self.bank.segments('dialogue',doc.speaker36_slots[start][2])
+                 elif status:keys=list(dict.fromkeys(k for _,label,_,_ in status if label for k in self.bank.segments('choice',label)))
+                 elif self.slug=='WOLF' and (getattr(doc,'kind',None)=='event_csv' or start in getattr(doc.slots,'preserve_breaks',())):
+                     keys=self.bank.segments(translation_role(role,text),text,preserve_breaks=True)
+@@ -700,7 +719,11 @@
+             # First active language/map pages and UI, then the other language
+             # and fallback fragmentations. No double work for shared keys.
+             from wolf_launch import active_page_queue
+-            self.pending.extend(active_page_queue(primary_pending,active_pending,active_groups.values(),page_groups.values(),priority_order,secondary_openers,completions,labels,ordered,ui_order))
++            if self.worker.get('speaker36_verified'):
++                from wolf_launch import speaker36_queue
++                self.pending.extend(speaker36_queue(active_pending,active_groups,priority_order,ordered,ui_order))
++            else:
++                self.pending.extend(active_page_queue(primary_pending,active_pending,active_groups.values(),page_groups.values(),priority_order,secondary_openers,completions,labels,ordered,ui_order))
+             self.worker['active_primary_pending']=len(active_pending)
+             self.worker.update(page_queue_enabled=True,page_primary_pending=len(primary_pending),page_alternate_pending=len(ordered)-len(primary_pending),page_priority_groups=len(page_groups))
+             self.wolf_page_primary=page_primary
+@@ -915,7 +938,7 @@
+             self.wolf_deferred=set(getattr(self,'wolf_deferred',set()))|deferred
+             self.dirty.difference_update(deferred)
+         # Opening maps must not wait behind hundreds of small later maps.
+-        my_queue=self.slug=='WOLF' and self.worker.get('indirect_display_contract')=='my-v210'
++        my_queue=self.slug=='WOLF' and self.worker.get('indirect_display_contract') in ('my-v210','speaker-v36')
+         verified_queue=self.slug=='WOLF' and self.worker.get('verified_mixed_page_queue')
+         recent=getattr(self,'wolf_recent_dirty',set())
+         focus=getattr(self,'wolf_active_target',None) or getattr(self,'evtext_focus_target',None)
+--- a/conectar/integrado/lectura.py
++++ b/conectar/integrado/lectura.py
+@@ -42,7 +42,7 @@
+         self.live=dict(connected=False,resource_replacements=0,resource_choices=0,native_replacements=0,native_choices=0,
+                        skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
+         self.worker=dict(state='starting',reason='',last_error='',messages=0,choices=0,indexed=0,pending=0)
+-        if self.slug=='WOLF':self.worker['build_revision']='V35.1-WOLF-Dialogos'
++        if self.slug=='WOLF':self.worker['build_revision']='V36.0-WOLF-Dialogos'
+         self.opus=dict(ready=False,state='standby',translated=0,cached=0,rejected=0,dictionary=0,errors=0)
+         self.detail=False;self.startup_deadline=self.t0+15.0;self.wolf_persist_lock=threading.Lock()
+     def persist(self,force=False):
+@@ -73,7 +73,7 @@
+     def panel(self):
+         l,o,w=self.live,self.opus,self.worker
+         return '\n'.join(t for t in (
+-            'IA Traductora | '+self.worker.get('engine_family',self.slug)+(' V35.1' if self.slug=='WOLF' else '')+' | F10',
++            'IA Traductora | '+self.worker.get('engine_family',self.slug)+(' V36.0' if self.slug=='WOLF' else '')+' | F10',
+             'OPUS '+o['state']+' · '+w['state'],
+             ('Bakin '+w['runtime_version']+' · '+w.get('language_hint','')+'→ES') if w.get('runtime_version') else '',
+             ('JVM · '+w.get('runtime_mode','')+' · Catálogo '+str(w.get('catalog_entries',0))) if w.get('engine_family')=='Java/libGDX' else '',
+@@ -95,6 +95,7 @@
+             f"Idiomas preparados: {len(w.get('native_prepared_locales',()))}" if self.slug=='WOLF' and w.get('native_prepared_locales') else '',
+             f"Cambio de ruta: {w.get('native_locale_next_boot') or w.get('native_route_requested') or '?'} · Reabrir IA" if self.slug=='WOLF' and w.get('native_locale_restart_required') else '',
+             f"Bloques {w.get('page_primary_pending',0)} · Alternativas {w.get('page_alternate_pending',0)}" if self.slug=='WOLF' and w.get('page_queue_enabled') else '', 
++            f"Perfil: nombre separado {w.get('speaker36_fields',0)} | Fuente {w.get('accent_mode','')}" if self.slug=='WOLF' and w.get('speaker36_verified') else '',
+             f"Reflujo {w.get('dialogue_wrapped',0)} · Bloques incompletos {w.get('dialogue_incomplete',0)}" if self.slug=='WOLF' else '',
+             f"Rutas multimedia {w.get('legacy_asset_aliases',0)} · No resueltas {w.get('legacy_asset_unresolved',0)}" if self.slug=='WOLF' and (w.get('legacy_asset_aliases') or w.get('legacy_asset_unresolved')) else '',
+             f"Catálogos {w.get('external_catalog_files',0)} · Textos {w.get('external_catalog_slots',0)}" if w.get('external_catalog_files') and not w.get('legacy_evtext_files') else '',
+--- a/conectar/integrado/wolf_export_runtime.py
++++ b/conectar/integrado/wolf_export_runtime.py
+@@ -399,8 +399,8 @@
+     else:matches=[p for p in by_file if p.name.casefold()==name.casefold()]
+     return matches[0] if len(matches)==1 else None
+ 
+-def legacy_map_targets(profile,copy,docs):
+-    if profile.get('family')!='wolf_2x' or profile.get('architecture')!='x86':return set()
++def legacy_map_targets(profile,copy,docs,speaker36=False):
++    if not speaker36 and (profile.get('family')!='wolf_2x' or profile.get('architecture')!='x86'):return set()
+     return {p for p,d in docs.items() if p.parent==copy/'Data'/'MapData' and p.suffix.casefold()=='.mps'
+             and isinstance(d,Resource) and d.counts.get('maps')==1 and d.slots}
+ 
+@@ -544,7 +544,7 @@
+         # the main thread resolves them against indexed targets afterwards.
+         if evtext_focus(self.side,self.docs):return
+         self.wolf_live_by_file={p:[] for p,d in self.docs.items() if getattr(d,'kind',None)=='verified_evtext'}
+-        maps=legacy_map_targets(self.wolf_exe_profile,self.copy,self.docs)
++        maps=legacy_map_targets(self.wolf_exe_profile,self.copy,self.docs,self.worker.get('speaker36_verified',False))
+         self.wolf_live_by_file.update({p:[] for p in maps})
+         self.worker['legacy_live_map_queue']=bool(maps)
+         self.start_evtext_observer()
+@@ -561,7 +561,7 @@
+             verified=self.worker.get('verified_mixed_page_queue')
+             order,self.evtext_by_file=evtext_queue(self.pending,self.slots,self.docs,self.wolf_start_priority,self.evtext_focus_target,getattr(self,'wolf_interaction_keys',()),self.wolf_page_primary if verified else None)
+             self.wolf_live_by_file=dict(self.evtext_by_file)
+-            legacy_maps=legacy_map_targets(self.wolf_exe_profile,self.copy,self.docs)
++            legacy_maps=legacy_map_targets(self.wolf_exe_profile,self.copy,self.docs,self.worker.get('speaker36_verified',False))
+             self.worker['legacy_live_map_queue']=bool(legacy_maps)
+             self.worker['legacy_live_map_targets']=len(legacy_maps)
+             if verified or legacy_maps:
+@@ -668,7 +668,7 @@
+             if target in self.evtext_by_file:self.evtext_focus_target=target
+             priority=self.wolf_live_by_file[target]
+             order=evtext_move_to_front(self.pending,priority,self.bank.known,self.bank.rejected,
+-                                      self.wolf_page_primary if self.worker.get('verified_mixed_page_queue') else None)
++                                      self.wolf_page_primary if self.worker.get('verified_mixed_page_queue') or self.worker.get('speaker36_verified') else None)
+             self.pending.clear();self.pending.extend(order)
+             self.worker.update(active_resource_kind='map' if target.suffix.casefold()=='.mps' else 'script',
+                                active_observation=method,active_resource_pending=sum(not self.bank.known.get(k) and k not in self.bank.rejected for k in priority))
+--- a/conectar/integrado/wolf_fast_start.py
++++ b/conectar/integrado/wolf_fast_start.py
+@@ -16,7 +16,7 @@
+ HEX=re.compile(r'[a-f0-9]{64}')
+ TEXT_EXT={'.mps','.dat','.project','.txt','.csv','.tsv','.json','.data','.wolf'}
+ FIXED_FOLDERS=('MapData','Text','Evtext','AddLanguage','EventCSV')
+-STATS=('mixed_prepared_v35','native_basic_mode','archive_phase','archive_formats','native_status','native_core_files',
++STATS=('speaker36_verified','speaker36_fields','accent_mode','mixed_prepared_v35','native_basic_mode','archive_phase','archive_formats','native_status','native_core_files',
+        'native_locale_core','native_companion_status','catalog_imports','legacy_path_acp','legacy_path_aliases',
+        'legacy_path_unresolved','legacy_asset_aliases','legacy_asset_unresolved','disk_verified_resources',
+        'opening_pending','static_pending','candidate_keys','unresolved_keys','rejected_keys','npc_script_fields',
+@@ -155,7 +155,7 @@
+         rel=path.relative_to(ad.copy).as_posix()
+         if rel in private:ready[rel]=list(counts)
+     script_aliases=sorted(getattr(ad,'wolf_script_alias_sources',()) or ())
+-    record=dict(schema=1,game=ad.sha,content=identities[folder],identities=identities,
++    record=dict(schema=1,layout_revision=36,game=ad.sha,content=identities[folder],identities=identities,
+                 related=list(dict.fromkeys((*getattr(ad,'wolf_related_content',()),*identities.values()))),folder=folder,
+                 locales={f:source_label(ad,p) for f,p in locales.items()},catalog=catalog,
+                 source_stamps=sources,private_stamps=private,exe_stamp=stamp,aliases=aliases,legacy_scripts=legacy_scripts,ready_resources=ready,script_aliases=script_aliases,
+--- a/conectar/integrado/wolf_launch.py
++++ b/conectar/integrado/wolf_launch.py
+@@ -100,7 +100,7 @@
+ def background_wait_seconds(worker):
+     # The verified mixed reader has tens of thousands of pending fields.
+     # If window detection misses an existing game, do not idle for 45s.
+-    if worker.get('indirect_display_contract')=='mixed-v35':return 1.0
++    if worker.get('indirect_display_contract') in ('mixed-v35','speaker-v36'):return 1.0
+     return 8.0 if worker.get('verified_evtext_reader') else 45.0
+ 
+ def background_needed(worker):
+@@ -399,6 +399,23 @@
+     result.update((key,None) for key in ordered if key not in result)
+     return list(result)
+ 
++def speaker36_queue(primary,groups,opening,ordered,ui=()):
++    # Opening first. Then complete a map's primary event pages in file
++    # order; do not scatter the first 12 lines across hundreds of pages.
++    primary=set(primary);out={}
++    for key in opening:
++        if key in primary:out.setdefault(key,None)
++    for key in list(ui)[:96]:
++        if key in primary:out.setdefault(key,None)
++    buckets={}
++    for (target,page),keys in groups.items():
++        buckets.setdefault(target,{})
++        buckets[target].update((k,None) for k in keys if k in primary)
++    for target in sorted(buckets,key=lambda p:not str(p).casefold().endswith('.mps')):
++        for k in buckets[target]:out.setdefault(k,None)
++    out.update((k,None) for k in ordered if k not in out)
++    return list(out)
++
+ def active_page_queue(primary,active,active_groups,all_groups,opening,secondary,repair,labels,ordered,ui=()):
+     # Retain the existing round-robin within each active page. A secondary
+     # locale must not consume half the first translation batches.
+--- a/conectar/integrado/wolf_text.py
++++ b/conectar/integrado/wolf_text.py
+@@ -791,6 +791,7 @@
+     return status_panel_rows(text) or plain_menu_rows(text)
+ 
+ def compatible(text):
++    text=unicodedata.normalize('NFC',text)
+     text=text.translate(str.maketrans({'—':'-','–':'-','‑':'-','−':'-','…':'...','“':'"','”':'"','„':'"','‘':"'",'’':"'",'ʼ':"'",'‹':"'",'›':"'",'«':'"','»':'"','¿':'','¡':'',' ':' ',' ':' ','：':':'}))
+     return text.translate(str.maketrans('áéíóúüñÁÉÍÓÚÜÑ','aeiouunAEIOUUN'))
+ def display_encoding(text,codec,ascii_compat=False):
+@@ -821,6 +822,40 @@
+ class Slots(list):
+     def __init__(self,character_message=False,center_choices=False,variable_dialogue=False):
+         super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set();self.ui_priority={};self.calls={};self.events={};self.slot_pages={};self.native_dialogue={};self.picture_geometry={};self.audit_fields={};self.audit_limited=False;self.field_inventory={};self.field_count=0;self.metadata_fields=collections.Counter();self.map_registry_ids=set();self.map_registry_counts=collections.Counter();self.inventory_limited=False;self.csv_io_refs=set();self.csv_input_refs={};self.csv_input_count=0;self.csv_input_limited=False;self.menu_groups={};self.menu_members={};self.npc_scripts=set();self.typed_npc_scripts=set();self.interaction_fields={};self.preserve_breaks=set()
++# A custom native renderer consumes line zero as the speaker, not prose.
++# This profile is selected only by the original CommonEvent fingerprint.
++SPEAKER36_CORE='71e5f5f7a231d78c4041ea3baf9da5b8287c27308908a290b9d07b0385a9a591'
++SPEAKER36_NAMES={'citizen':'Ciudadano','guard':'Guardia','merchant':'Mercader','villager':'Aldeano','shopkeeper':'Comerciante','man':'Hombre','woman':'Mujer','boy':'Chico','girl':'Chica','narrator':'Narrador','student':'Estudiante','teacher':'Profesor','worker':'Trabajador','customer':'Cliente','townsfolk':'Habitantes'}
++
++def speaker36_parts(src):
++    match=re.match(r'([^\r\n]*)(\r\n|\n|\r)([\s\S]+)\Z',src)
++    return match.groups() if match and visible_payload(match[3]) else None
++
++def speaker36_header(header):
++    # Never send a proper name, actor variable or blank header to OPUS.
++    label=re.fullmatch(r'([ \t]*)([A-Za-z]+)([ \t]+[A-Z0-9]+)?([ \t]*)',header)
++    if label and label[2].casefold() in SPEAKER36_NAMES:
++        return label[1]+SPEAKER36_NAMES[label[2].casefold()]+(label[3] or '')+label[4]
++    return header
++
++def speaker36_layout(parts,dst,codec,ascii_compat):
++    header,sep,body=parts
++    if not dst or dst==body or not visible_payload(dst) or ESCAPE.findall(body)!=ESCAPE.findall(dst):
++        return None
++    header=speaker36_header(header)
++    try:
++        dst,_=display_encoding(dst,codec,ascii_compat)
++    except UnicodeError:return None
++    # The inspected maps use up to 3 ordinary body rows (occasionally 4).
++    # The source's exceptional wider/taller rows are not made more restrictive.
++    cols=max(66,width(body));rows=max(3,len(body.splitlines()))
++    if width(dst)>cols or len(dst.splitlines())>rows:
++        if ESCAPE.search(body+dst):return None
++        dst=wrap_dialogue(body,dst,cols,rows)
++        if dst is None:return None
++    if width(dst)>cols or len(dst.splitlines())>rows:return None
++    return header+sep+dst.replace('\r\n','\n').replace('\r','\n').replace('\n',sep)
++
+ def dialogue_geometry(slots):
+     # Inference from original, plain direct message commands in the same
+     # event. A custom renderer or control sequence is not assumed to wrap.
+@@ -1309,6 +1344,9 @@
+             self.prefix=data[:n];self.compressed=bool(n)
+             self.body=unpack(data[n+8:],int.from_bytes(data[n:n+4],'little')) if n else data
+         if self.center_choices:require(len(self.slots.layout)==1,'LAYOUT_CONTRATO')
++        self.speaker36_slots={a:speaker36_parts(v) for a,_,role,v in self.slots
++            if self.indirect_display_profile=='speaker-v36' and role=='dialogue'
++            and a in self.slots.native_dialogue and speaker36_parts(v)}
+         self.dialogue_geometry=dialogue_geometry(self.slots)
+         self.picture_capacity=picture_capacity(self.slots)
+         self.picture_rows=collections.defaultdict(int)
+@@ -1431,6 +1469,19 @@
+                     else:self.status_rows_pending+=1
+                     result.append(prefix+translated+suffix+ending)
+                 dst=''.join(result)
++            elif start in self.speaker36_slots:
++                parts=self.speaker36_slots[start]
++                translated=lookup('dialogue',parts[2])
++                dst=speaker36_layout(parts,translated,self.codec,self.ascii_compat)
++                if dst is None:
++                    # Safely recover a previous complete field only when its
++                    # header is still the exact actor (or our fixed label).
++                    old=lookup('dialogue',src)
++                    old_parts=speaker36_parts(old) if old!=src else None
++                    if old_parts and old_parts[0] in (parts[0],speaker36_header(parts[0])):
++                        dst=speaker36_layout(parts,old_parts[2],self.codec,self.ascii_compat)
++                if dst is None:
++                    self.misses['speaker36_pending_or_fit']+=1;continue
+             elif start in self.slots.preserve_breaks:
+                 # Choice list is split by the game's interpreter; never join
+                 # physical lines or change their count/order.
+@@ -1455,7 +1506,7 @@
+                 # Preserve originally wider/taller layouts; apply only to
+                 # translated text, never to untouched source or other fields.
+                 columns=max(geometry[0],width(src));rows=max(geometry[1],len(src.splitlines()))
+-                if width(dst)>columns or len(dst.splitlines())>rows:
++                if start not in self.speaker36_slots and (width(dst)>columns or len(dst.splitlines())>rows):
+                     adjusted=wrap_dialogue(src,dst,columns,rows)
+                     if adjusted is None:self.misses['dialogue_fit']+=1;self.fit_skipped+=1;continue
+                     if adjusted!=dst:self.wrapped+=1;dst=adjusted
+@@ -1489,6 +1540,9 @@
+                         if fitted:dst=fitted;self.fit_alternatives+=1
+                 if width(dst)>limit or ESCAPE.findall(src)!=ESCAPE.findall(dst):
+                     self.fit_skipped+=1;self.misses['fit']+=1;continue
++            if self.ascii_compat:
++                try:dst,normal=display_encoding(dst,self.codec,True);self.encoding_normalized+=normal
++                except UnicodeError:self.misses['encoding']+=1;continue
+             try:raw=dst.encode(self.codec)
+             except UnicodeEncodeError:self.misses['encoding']+=1;continue
+             if not raw or b'\0' in raw or len(raw)>4095 or raw==self.body[start+4:end-1]:continue
