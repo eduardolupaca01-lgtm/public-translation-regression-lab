@@ -20,9 +20,9 @@ def reset_dll_directory():
         f.argtypes=[w.LPCWSTR];f.restype=w.BOOL
         if not f(None):raise OSError(C.get_last_error(),'SetDllDirectoryW')
 
-def spawn_game(exe):
+def spawn_game(exe,args=()):
     # Launch the original executable and working directory; no copies or arguments.
-    return subprocess.Popen([str(exe)],cwd=str(exe.parent),env=clean_environment())
+    return subprocess.Popen([str(exe),*args],cwd=str(exe.parent),env=clean_environment())
 
 if os.name=='nt':
     from ctypes import wintypes as w

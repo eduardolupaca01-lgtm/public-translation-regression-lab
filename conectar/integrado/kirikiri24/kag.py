@@ -17,6 +17,9 @@ class Span:
     choice:bool
 
 def decode(data):
+    if data.startswith(b'\xfe\xfe\x01\xff\xfe') and len(data)%2==1:
+        # Standard TVP text stream mode 1 (krkrz/base/TextStream.cpp).
+        data=b'\xff\xfe'+bytes(((x&0xaa)>>1)|((x&0x55)<<1) for x in data[5:])
     if data.startswith(b'\xfe\xfe') or data.startswith(b'TJS2'):return None
     encs=['utf-16'] if data.startswith((b'\xff\xfe',b'\xfe\xff')) else ['utf-8-sig','cp932']
     for e in encs:

@@ -70,6 +70,22 @@ class Tests(unittest.TestCase):
         import os
         env=clean_environment({'PATH':os.pathsep.join(['/bundle','/normal']),'_PYI_TEST':'x','PYTHONHOME':'bad','NORMAL':'ok'},'/bundle')
         self.assertEqual(env['PATH'],'/normal');self.assertNotIn('_PYI_TEST',env);self.assertNotIn('PYTHONHOME',env);self.assertEqual(env['NORMAL'],'ok')
+    def test_native_transform_and_options(self):
+        from native import transformed,required_flags
+        s='; comment\n*start\nWelcome, friend.[p]\n[link target=*next]Explore[endlink]\n[iscript]\nvar a = "secret";\n[endscript]\n@jump target=*next\n'
+        result,mapping,c=transformed(s)
+        self.assertEqual(set(mapping.values()),{'Welcome, friend.','Explore'});self.assertEqual(c,1)
+        self.assertIn('[p]',result);self.assertIn('[link target=*next]',result)
+        self.assertIn('var a = "secret";',result);self.assertIn('@jump target=*next',result)
+        self.assertEqual(result.count('[ia24wait key='),2)
+        startup='function set_cmdline_opts(opts) { System.getArgument(x); System.shellExecute(System.exeName); System.exit(); }\nset_cmdline_opts(["-debugwin=no", "-dbstyle=auto", "-waitvsync=yes"]);'
+        self.assertEqual(required_flags(startup),['-debugwin=no','-dbstyle=auto','-waitvsync=yes'])
+        self.assertEqual(required_flags(startup.replace('-waitvsync=yes','-ovr=malicious')),[])
+    def test_standard_tvp_mode1(self):
+        from kag import decode
+        original='Welcome, friend.'.encode('utf-16le')
+        coded=b'\xfe\xfe\x01\xff\xfe'+bytes(((x&0xaa)>>1)|((x&0x55)<<1) for x in original)
+        self.assertEqual(decode(coded),'Welcome, friend.')
     def test_patch_ambiguity(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);p=root/'data.xp3';write_patch(p,[('scene.ks',b'A peaceful morning.')])

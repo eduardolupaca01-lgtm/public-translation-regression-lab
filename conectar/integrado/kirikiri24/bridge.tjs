@@ -1,0 +1,98 @@
+// IA Traductora native KAG extension. No original game files are written.
+// Loaded only through KAG's supported -ovr option.
+global.IA24Base = System.exePath + "__IA_SESSION_PATH__";
+global.IA24Texts = %[];
+global.IA24Wait = %[];
+global.IA24Scene = 0;
+global.IA24WaitEnabled = __IA_WAIT_ENABLED__;
+global.IA24Prepared = 0;
+global.IA24Applied = 0;
+global.IA24Choices = 0;
+global.IA24Fallback = 0;
+global.IA24Errors = 0;
+global.IA24Read = function(path) {
+    var a = new Array();
+    a.load(path);
+    var s = "";
+    for(var i=0; i<a.count; i++) {
+        if(i>0) s += "\r\n";
+        s += a[i];
+    }
+    return s;
+};
+global.IA24Stats = function() {
+    try { [global.IA24Scene,global.IA24Prepared,global.IA24Applied,global.IA24Choices,global.IA24Fallback,global.IA24Errors].save(global.IA24Base+"state.txt"); } catch(e) {}
+};
+global.IA24Text = function(id, choice) {
+    var src=global.IA24Texts[id];
+    if(src===void) return "";
+    var result=src;
+    try {
+        var fn=global.IA24Base+"answers/"+id+".txt";
+        if(Storages.isExistentStorage(fn)) {
+            var t=global.IA24Read(fn);
+            if(t!="" && t.indexOf("[")==-1 && t.indexOf("]")==-1 && t.indexOf("\\")==-1 && t.indexOf("\r")==-1 && t.indexOf("\n")==-1) {
+                result=t;
+            }
+        }
+    } catch(e) { global.IA24Errors++; }
+    global.IA24Wait[id]=void;
+    if(result!=src) { global.IA24Applied++; if(choice) global.IA24Choices++; }
+    else global.IA24Fallback++;
+    global.IA24Stats();
+    return result;
+};
+global.IA24WaitTag = function(elm) {
+    try {
+        var id=elm.key;
+        if(global.IA24Texts[id]===void) return 0;
+        var fn=global.IA24Base+"answers/"+id+".txt";
+        if(Storages.isExistentStorage(fn)) return 0;
+        var now=System.getTickCount();
+        if(global.IA24Wait[id]===void) {
+            global.IA24Wait[id]=now+3000;
+            [id].save(global.IA24Base+"requests/"+id+".rq");
+        }
+        if(!global.IA24WaitEnabled || now>=global.IA24Wait[id]) return 0;
+        // Standard KAG Conductor -5: requeue and return to its event loop.
+        return -5;
+    } catch(e) { global.IA24Errors++; return 0; }
+};
+global.IA24Scenario = function(name) {
+    var original=(global.IA24Original incontextof global.kag)(name);
+    // A custom game's own scenario filter always takes precedence.
+    if(original!==true && original!==1) return original;
+    try {
+        if(Storages.extractStorageExt(name)!=".ks" && Storages.extractStorageExt(name)!=".KS") return original;
+        global.IA24Scene++;
+        var path=global.IA24Base+"scenes/sc"+global.IA24Scene;
+        var originalLines=new Array();
+        originalLines.load(name);
+        if(originalLines.count>100000) return original;
+        originalLines.insert(0,name);
+        originalLines.save(path+".src");
+        ["ready"].save(path+".ready");
+        // Only parser work; never wait for all translations or a whole scene.
+        var limit=System.getTickCount()+700;
+        while(!Storages.isExistentStorage(path+".ks") && System.getTickCount()<limit) {}
+        if(!Storages.isExistentStorage(path+".ks") || !Storages.isExistentStorage(path+".map")) { global.IA24Stats(); return original; }
+        var map=new Array();
+        map.load(path+".map");
+        if(map.count%2!=0) return original;
+        for(var i=0;i<map.count;i+=2) global.IA24Texts[map[i]]=map[i+1];
+        var text=global.IA24Read(path+".ks");
+        global.IA24Prepared++;
+        global.IA24Stats();
+        return text;
+    } catch(e) { global.IA24Errors++; global.IA24Stats(); return original; }
+};
+// Only extend an initialized KAG window with the verified expected handlers.
+// If the game's custom engine does not expose this interface, do nothing.
+try {
+    if(global.kag!==void && global.kag.tagHandlers!==void && global.kag.tagHandlers.ch!==void && global.kag.onConductorScenarioLoad!==void && global.kag.tagHandlers.ia24wait===void) {
+        global.IA24Original=global.kag.onConductorScenarioLoad;
+        global.kag.tagHandlers.ia24wait=(global.IA24WaitTag incontextof global.kag);
+        global.kag.onConductorScenarioLoad=(global.IA24Scenario incontextof global.kag);
+        ["native-v3"].save(global.IA24Base+"bridge.ok");
+    }
+} catch(e) { try { ["install-error"].save(global.IA24Base+"bridge.err"); } catch(e2) {} }

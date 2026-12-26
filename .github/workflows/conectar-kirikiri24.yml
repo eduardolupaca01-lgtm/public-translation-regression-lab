@@ -1,7 +1,7 @@
-name: Servidor 24 · KIRIKIRI V0.2
+name: Servidor 24 · KIRIKIRI V0.3
 on:
   push:
-    branches: [feature/kirikiri24-v02]
+    branches: [feature/kirikiri24-v03]
     paths: ['conectar/integrado/kirikiri24/**', '.github/workflows/conectar-kirikiri24.yml']
   workflow_dispatch:
 permissions:
@@ -24,7 +24,7 @@ jobs:
         with:
           go-version: '1.23.2'
           cache: false
-      - name: Verificar exactamente Servidor 24 KIRIKIRI V0.1
+      - name: Verificar exactamente Servidor 24 KIRIKIRI V0.2
         env:
           GH_TOKEN: ${{ github.token }}
           IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
@@ -34,14 +34,14 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD)) { throw "locked" }
           $location=Join-Path $env:RUNNER_TEMP "base22-r22"
           New-Item -ItemType Directory -Path $location | Out-Null
-          gh run download 52005005370 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name Servidor-24-KIRIKIRI-V0.1-x64 --dir $location
+          gh run download 52010165333 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name Servidor-24-KIRIKIRI-V0.2-x64 --dir $location
           if ($LASTEXITCODE -ne 0) { throw "LATEST_UNITY21A_ARTIFACT_UNAVAILABLE" }
           $archive=Join-Path $location "Servidor.7z"
-          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '1adca9a7db17c916d31b9b2a66e290eb4ab0f1a6775fb5982c037a6cb2ca797c') { throw "UNITY21A_ARCHIVE_HASH" }
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '431c73b4c96444f571ce3244b5541f3a319791f55b238aac742979e096fb5aee') { throw "UNITY21A_ARCHIVE_HASH" }
           & "C:\Program Files\7-Zip\7z.exe" e "-p$env:IA_PASSWORD" "-o$location" -y $archive Servidor.exe | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "UNITY21A_DECRYPT" }
           $exe=Join-Path $location "Servidor.exe"
-          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne "157c78cc6bac1dfea16c77d5b59baeeb6fa363747852cccc7a5bb59a7ab36749") {throw "UNITY21A_EXE_HASH"}
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne "f1e090b5a9011681eeb1b2bba4e2805044a565a8567f8e76ac5ab96f53b636c1") {throw "UNITY21A_EXE_HASH"}
           "CN_SERVER=$exe" >> $env:GITHUB_ENV
           Write-Output "VERIFIED_EXACT22_UNITY21A_ARTIFACT"
       - name: Preparar la base para integrar Chime y Unreal y verificar los 22 motores
@@ -69,12 +69,23 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           python -m pip install pyinstaller==6.11.1 pyinstaller-hooks-contrib==2024.10 pillow==11.3.0
           python tests.py
+          $nativeDir=Join-Path $env:RUNNER_TEMP 'kiri-engine-neutral'
+          New-Item -ItemType Directory -Path $nativeDir | Out-Null
+          $arc=Join-Path $nativeDir 'engine.7z'
+          Invoke-WebRequest -Uri 'https://github.com/krkrz/krkrz/releases/download/1.4.0r2/krkrz_20171225r2.7z' -OutFile $arc
+          if ((Get-Item $arc).Length -ne 4330388) {throw "KIRIKIRI_OFFICIAL_ARCHIVE_SIZE"}
+          & "C:\Program Files\7-Zip\7z.exe" x -y "-o$nativeDir" $arc | Out-Null
+          if ($LASTEXITCODE -ne 0) {throw "KIRIKIRI_OFFICIAL_ARCHIVE"}
+          $engine=Get-ChildItem $nativeDir -Recurse -File -Filter 'krkrz.exe' | Select-Object -First 1
+          if (!$engine) { Get-ChildItem $nativeDir -Recurse -File -Filter '*.exe' | Select-Object FullName; throw "KIRIKIRI_OFFICIAL_EXE" }
+          python test_native_engine.py $engine.FullName
           python test_windows_ocr.py
           python -c "from pathlib import Path; p=Path('../lancarse23/hud.py'); Path('hud.py').write_text(p.read_text(encoding='utf8').replace('LANCARSE','KIRIKIRI').replace('Lancarse','Kirikiri'),encoding='utf8')"
           python test_live_windows.py
           $dep=Join-Path $env:RUNNER_TEMP "kirikiri-launcher"
           $ocrPath=(Resolve-Path "ocr.ps1").Path
-          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name KiriKiriIA --paths ../unreal22 --add-data "$ocrPath;." --distpath "$dep/dist" --workpath "$dep/build" --specpath $dep launch.py
+          $bridgePath=(Resolve-Path "bridge.tjs").Path
+          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name KiriKiriIA --paths ../unreal22 --add-data "$ocrPath;." --add-data "$bridgePath;." --distpath "$dep/dist" --workpath "$dep/build" --specpath $dep launch.py
           $launcher=Join-Path $dep "dist/KiriKiriIA.exe"
           $smoke=Start-Process -FilePath $launcher -ArgumentList '--self-test' -Wait -PassThru
           if ($smoke.ExitCode -ne 0) {throw "KIRIKIRI24_LAUNCHER_SELF_TEST"}
@@ -114,7 +125,7 @@ jobs:
           Get-FileHash Servidor.7z
       - uses: actions/upload-artifact@v4
         with:
-          name: Servidor-24-KIRIKIRI-V0.2-x64
+          name: Servidor-24-KIRIKIRI-V0.3-x64
           path: Servidor.7z
           if-no-files-found: error
           retention-days: 21

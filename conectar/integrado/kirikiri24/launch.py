@@ -1,10 +1,10 @@
-"""KIRIKIRI IA V0.2 — original game + prioritized live OCR."""
+"""KIRIKIRI IA V0.3 — original game + prioritized live OCR."""
 import os,sys,ctypes,time,json,hashlib,subprocess,threading
 from pathlib import Path
 import resources as res
 from kag import candidate
 import translate as opus
-REV='kirikiri-v0.2'
+REV='kirikiri-v0.3'
 RECEIPT='.ia-kirikiri-install-v1'
 
 def verify(self,root,side):
@@ -47,16 +47,16 @@ class LiveWork:
         with self.guard:
             if self.stop.is_set():return False
             self.work=work
-            self.targets=set(work.mem.values())
+            self.targets={t for t in work.mem.values() if isinstance(t,str)}
             for s in reversed(list(self.buffer)):work.add(s,'ocr-activo',high=True,urgent=True)
             self.buffer.clear();work.start();return True
-    def add(self,s,origin,high=False,urgent=False):
+    def add(self,s,origin,high=False,urgent=False,force=False):
         with self.guard:
             if self.stop.is_set():return
             if urgent:
                 if s in self.targets:return
                 now=time.monotonic()
-                if now-self.urgent.get(s,-100)<5:return
+                if not force and now-self.urgent.get(s,-100)<5:return
                 self.urgent[s]=now
                 if len(self.urgent)>8000:self.urgent={k:v for k,v in self.urgent.items() if now-v<60}
             if self.work:self.work.add(s,origin,high,urgent)
@@ -72,7 +72,7 @@ class LiveWork:
         with self.guard:
             if not self.work:return {'opus':self.status,'ready':0,'indexed':len(self.buffer),'pending':len(self.buffer),'new':0,'rejected':0,'cached':0}
             c=self.work.count()
-            with self.work.lock:self.targets=set(self.work.mem.values())
+            with self.work.lock:self.targets={t for t in self.work.mem.values() if isinstance(t,str)}
             return c
     def close(self):
         self.stop.set()
@@ -83,14 +83,15 @@ def main():
     start=time.monotonic()
     from hud import HUD
     from visual import Visual
+    from native import Session,profile
     from winlaunch import reset_dll_directory,spawn_game,Tracker,game_running,processes
     from PIL import Image,ImageDraw,ImageFont,ImageGrab,ImageFilter
     try:ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
     except Exception:pass
     self=Path(sys.executable).absolute();root=self.parent;side=root/'IA Traductora'/'.local'/'KIRIKIRI'
     if not all(res.safe(d) and d.is_dir() for d in (root,root/'IA Traductora',side.parent,side)):raise ValueError('DIRECTORIO_NO_VERIFICADO')
-    mutex=lock(root);live=LiveWork();hud=None;vis=None;proc=None;catalog_info={};worker_thread=None
-    state={'schema':'ia-kirikiri-live-v2','motor':24,'revision':REV,'copia':False,'native':{'fragmentos':0,'opciones':0},'modo':'ocr-local-continuo'}
+    mutex=lock(root);live=LiveWork();hud=None;vis=None;proc=None;catalog_info={};worker_thread=None;session=None;prof={};profiles={}
+    state={'schema':'ia-kirikiri-live-v3','motor':24,'revision':REV,'copia':False,'native':{'fragmentos':0,'opciones':0},'modo':'kag-native-ipc+ocr-respaldo'}
     def report(**kwargs):
         state.update(kwargs)
         try:res.jwrite(side/'diagnostico.json',state)
@@ -98,12 +99,23 @@ def main():
     try:
         exe,pins=verify(self,root,side)
         if game_running(exe):raise ValueError('CIERRA_JUEGO_PRIMERO')
-        # Do not start any resource scan, model load, copy, or translation before
-        # the original process. PyInstaller's DLL search path must not leak.
         reset_dll_directory()
-        preexisting=set(processes());proc=spawn_game(exe);elapsed=round((time.monotonic()-start)*1000)
-        report(state='original_iniciado',startup_ms=elapsed,limite_ms=15000,limite_superado=elapsed>15000,original=True)
-        tracker=Tracker(exe,proc,preexisting)
+        # Bounded, read-only inspection of startup options; do not wait for the
+        # translation catalogue or OPUS. An unknown profile can probe the
+        # documented extension, but it will not use the KAG retry mechanism.
+        def inspect():
+            try:profiles.update(profile(root))
+            except Exception:pass
+        pth=threading.Thread(target=inspect,daemon=True);pth.start();pth.join(3.5)
+        prof=dict(profiles)
+        safe_mode=bool(ctypes.windll.user32.GetAsyncKeyState(0x10)&0x8000) or '--safe-original' in sys.argv
+        # For a profile that uses a script to relaunch itself, apply only the
+        # literal, allowlisted options already required by that game.
+        flags=list(prof.get('flags',[]))
+        if not safe_mode:
+            try:
+                session=Session(side,live,wait_enabled=bool(prof.get('native_verified')));session.start();flags.append(session.argument())
+            except Exception as e:report(native_init_error=type(e).__name__);session=None
         def prepare():
             try:
                 worker=verify_worker(side,pins);w=opus.Work(side,worker)
@@ -120,6 +132,9 @@ def main():
                 catalog_info['estado']='indexado'
             except Exception as e:live.status='worker-error:'+type(e).__name__;catalog_info['estado']='error:'+type(e).__name__
         worker_thread=threading.Thread(target=prepare,daemon=True);worker_thread.start()
+        preexisting=set(processes());proc=spawn_game(exe,flags);elapsed=round((time.monotonic()-start)*1000)
+        report(state='original_iniciado',startup_ms=elapsed,limite_ms=15000,limite_superado=elapsed>15000,original=True,profile=prof,safe_mode=safe_mode,launch_flags=[v for v in flags if not v.startswith('-ovr=')])
+        tracker=Tracker(exe,proc,preexisting)
         try:hud=HUD()
         except Exception as e:report(hud_error=type(e).__name__)
         if hud:
@@ -130,16 +145,17 @@ def main():
             now=time.monotonic()
             if now-last>=.75:
                 c=live.count()
+                nd=session.diagnostics() if session else {}
                 if hud:
                     d=hud.diagnostics()
-                    info=f'KIRIKIRI V0.2 · OPUS {c["opus"]}\nInicio original: {elapsed/1000:.1f}s · Sin copia\nListos {c["ready"]}/{c["indexed"]} · Pend. {c["pending"]}\nIndice: {catalog_info.get("estado","preparando")}\nOCR F9: {vis.status if vis else "no disponible"}\nF8 idioma: {vis.lang if vis else "-"}\nEscaneos {vis.scans if vis else 0} · visibles {vis.applied if vis else 0}\nMostrados total {vis.total if vis else 0} · no caben {vis.no_fit if vis else 0}'
+                    info=f'KIRIKIRI V0.3 · OPUS {c["opus"]}\nInicio original: {elapsed/1000:.1f}s · Sin copia\nListos {c["ready"]}/{c["indexed"]} · Pend. {c["pending"]}\nNativo: {"conectado" if nd.get("handshake") else "sin conexion"} · escenas {nd.get("prepared",0)}\nTexto nativo {nd.get("applied",0)} · opciones {nd.get("choices",0)}\nOCR F9: {vis.status if vis else "no disponible"}\nF8 idioma: {vis.lang if vis else "-"}\nEscaneos {vis.scans if vis else 0} · visibles {vis.applied if vis else 0}\nMostrados total {vis.total if vis else 0} · no caben {vis.no_fit if vis else 0}'
                     hud.tick(tracker.pid,info)
-                report(state='jugando',opus=c,**dict(catalog_info),ocr=vis.diagnostics() if vis else {},hud=hud.diagnostics() if hud else {},tracked=len(tracker.live),window_found=tracker.ever)
+                report(state='jugando',opus=c,**dict(catalog_info),ocr=vis.diagnostics() if vis else {},native=nd,hud=hud.diagnostics() if hud else {},tracked=len(tracker.live),window_found=tracker.ever)
                 last=now
             if hud:hud.tick(tracker.pid,hud.request[1])
             if vis:vis.tick()
             time.sleep(.07)
-        report(state='cerrado',opus=live.count(),exit_code=proc.poll(),ocr=vis.diagnostics() if vis else {},hud=hud.diagnostics() if hud else {})
+        report(state='cerrado',opus=live.count(),exit_code=proc.poll(),native=session.diagnostics() if session else {},ocr=vis.diagnostics() if vis else {},hud=hud.diagnostics() if hud else {})
     except Exception as e:
         report(state='error',reason=type(e).__name__+': '+str(e)[:160])
         # Never terminate the game if translation initialization fails.
@@ -149,6 +165,7 @@ def main():
             try:vis.close()
             except Exception:pass
         if hud:hud.close()
+        if session:session.close()
         live.close()
         ctypes.windll.kernel32.ReleaseMutex(ctypes.c_void_p(mutex));ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(mutex))
 
