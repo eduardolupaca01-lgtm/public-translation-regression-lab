@@ -72,5 +72,22 @@ def self_test():
     assert all(CONTROL.findall(src)==CONTROL.findall(t) for src,t in targets.items())
     assert queue_rank(16,INTRO_BUNDLE,"Opening")<queue_rank(11,1,sample)<queue_rank(16,1,"Narrative")
     assert queue_rank(8,3,"Item name")<queue_rank(8,3,"Long description "*30)
+    from display import window_patch,prefer_window
+    raw=b'{"system": {"WindowMode": 2}, "audio": {"volume": 17}}'
+    changed,mode=window_patch(raw)
+    assert mode==2 and changed==raw.replace(b'WindowMode": 2',b'WindowMode": 0')
+    assert window_patch(changed)==(changed,0)
+    for bad in (b'{"system":{"WindowMode":true}}',b'{"system":{"WindowMode":2,"WindowMode":1}}',b'{"other":{"WindowMode":2}}'):
+        try:window_patch(bad)
+        except ValueError:pass
+        else:raise AssertionError("UNVERIFIED_MODE_ACCEPTED")
+    with tempfile.TemporaryDirectory() as tmp:
+        root=Path(tmp);side=root/"local";side.mkdir();base=root/"Saved Games"/"MushokuTensei";base.mkdir(parents=True)
+        p=base/"settings.json";p.write_bytes(raw);save=base/"save-test.dat";save.write_bytes(b"synthetic save")
+        assert prefer_window(side,False,lambda:None,root)["status"]=="user-kept-mode"
+        result=prefer_window(side,True,lambda:None,root)
+        assert result["status"]=="windowed-preference-saved" and p.read_bytes()==changed and save.read_bytes()==b"synthetic save"
+        assert (side/result["backup"]).read_bytes()==raw
+        assert prefer_window(side,True,lambda:None,root)["status"]=="already-compatible"
     print("LANCARSE_23_SYNTHETIC_FORMATS_CONTROL_REBUILD_RESTORE_OK")
 if __name__=="__main__":self_test()

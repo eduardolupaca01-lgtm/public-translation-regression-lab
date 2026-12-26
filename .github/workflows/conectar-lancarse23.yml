@@ -1,4 +1,4 @@
-name: Servidor 23 · Lancarse V0.4 · LPKG MTBL
+name: Servidor 23 · Lancarse V0.4.1 · LPKG MTBL
 on:
   push:
     branches: [feature/engine-23-lancarse]
@@ -108,7 +108,7 @@ jobs:
           Get-FileHash Servidor.7z
       - uses: actions/upload-artifact@v4
         with:
-          name: Servidor-23-Lancarse-V0.4-x64
+          name: Servidor-23-Lancarse-V0.4.1-x64
           path: Servidor.7z
           if-no-files-found: error
           retention-days: 21
@@ -122,18 +122,18 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
-      TAG: servidor23-lancarse-v04-prueba-20261226
+      TAG: servidor23-lancarse-v041-prueba-20261226
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: Servidor-23-Lancarse-V0.4-x64
+          name: Servidor-23-Lancarse-V0.4.1-x64
           path: protected
       - name: Publicar compilacion de prueba protegida
         shell: bash
         run: |
           set -euo pipefail
-          mv protected/Servidor.7z protected/Servidor-23-Lancarse-V0.4-x64.7z
-          sha256sum protected/Servidor-23-Lancarse-V0.4-x64.7z
-          gh release create "$TAG" --repo "$REPO" --target "${{ github.sha }}" --title "Servidor 23 · Lancarse V0.4 (prueba)" --prerelease --latest=false --notes "Lancarse V0.4: MTBL UTF-16, OPUS, inicio automático en 15 s y prioridad de introducción, tutoriales y etiquetas de objetos; glosario contextual de controles, cuatro rutas nativas, diagnóstico de pendientes visibles y F10 Win32 por capas con DPI por monitor. Paquetes originales intactos. Conserva exactamente los 22 motores anteriores y el perfil Unity R22. Archivo protegido con la contraseña habitual. Validación en partida pendiente. No contiene archivos de juegos ni traducciones privadas." protected/Servidor-23-Lancarse-V0.4-x64.7z
+          mv protected/Servidor.7z protected/Servidor-23-Lancarse-V0.4.1-x64.7z
+          sha256sum protected/Servidor-23-Lancarse-V0.4.1-x64.7z
+          gh release create "$TAG" --repo "$REPO" --target "${{ github.sha }}" --title "Servidor 23 · Lancarse V0.4.1 (prueba)" --prerelease --latest=false --notes "Lancarse V0.4.1: MTBL UTF-16, OPUS, inicio automático en 15 s y prioridad de introducción, tutoriales y etiquetas de objetos; glosario contextual de controles, cuatro rutas nativas, diagnóstico de pendientes visibles y F10 Win32 por capas con DPI por monitor y opción para salir de pantalla completa exclusiva. Paquetes originales intactos. Conserva exactamente los 22 motores anteriores y el perfil Unity R22. Archivo protegido con la contraseña habitual. Validación en partida pendiente. No contiene archivos de juegos ni traducciones privadas." protected/Servidor-23-Lancarse-V0.4.1-x64.7z
           gh release view "$TAG" --repo "$REPO" --json tagName,isPrerelease,assets --jq '.assets[] | {name,size,url}'
 

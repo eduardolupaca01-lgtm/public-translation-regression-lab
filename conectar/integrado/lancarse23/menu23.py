@@ -19,7 +19,7 @@ def apply(ui):
         b=one(b,"case 318,319,320,321,322: "+suffix,"case 318,319,320,321,322,323: "+suffix)
     c=p.read_text("utf8")
     c=one(c,'21:"Unreal Engine"}\nfunc cnHuella','21:"Unreal Engine",22:"LANCARSE"}\nfunc cnHuella')
-    c=one(c,'func cnDescription(i int)string{','func cnDescription(i int)string{\n if i==22{return "[IA_LANCARSE] Motor 23 · LANCARSE V0.4 · perfil MT x64 v1.05. Inventario LPKG, tablas MTBL en UTF-16, OPUS local, memoria por juego, preparación de 15 segundos, prioridad de introducción, tutoriales, interfaz y nombres de objetos y cuatro rutas nativas durante la partida, paquetes originales intactos y F10. Instala y abre Lancarse IA.exe. Usa el idioma inglés del juego. Fase experimental: F10 por capas y cobertura en partida pendientes de validar."}')
+    c=one(c,'func cnDescription(i int)string{','func cnDescription(i int)string{\n if i==22{return "[IA_LANCARSE] Motor 23 · LANCARSE V0.4.1 · perfil MT x64 v1.05. Inventario LPKG, tablas MTBL en UTF-16, OPUS local, memoria por juego, preparación de 15 segundos, prioridad de introducción, tutoriales, interfaz y nombres de objetos y cuatro rutas nativas durante la partida, paquetes originales intactos y F10. Instala y abre Lancarse IA.exe. Usa el idioma inglés del juego. Fase experimental: F10 por capas y cobertura en partida pendientes de validar."}')
     c=one(c,'info:=cnDetecta(p,ui.cnPage)','''if ui.cnPage==22{
   if _,e:=lancarseProfile(p);e!=nil{iaNEXASLog(ui,"[IA_LANCARSE_PERFIL_NO_VERIFICADO] "+iaSafeInstallCode(e.Error()));iaSet(ui.nexasStatus,"Perfil exacto no verificado; cierra el juego.");return}
   ui.nexasFile=p;ui.cnTab[6].status="Perfil Lancarse MT v1.05 verificado. Instala Lancarse IA.exe."

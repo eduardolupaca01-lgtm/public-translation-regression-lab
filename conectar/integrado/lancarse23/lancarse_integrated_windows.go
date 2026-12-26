@@ -18,7 +18,7 @@ import (
 var lancarseLauncherBytes []byte
 const lancarseEntry="Lancarse IA.exe"
 const lancarseReceipt=".ia-lancarse-install-v2"
-const lancarseRevision="lancarse-v0.4"
+const lancarseRevision="lancarse-v0.4.1"
 const lancarseV03SHA="9306faf94919f5b69c00248eedddfd2c5b49bad42035dbe97ea498aff57ec16a"
 const lancarseV02SHA="8ac0cdc445f1e25305cf58dad205ba2a15c51ef88e00bdf3e6aaccf14012f228"
 const lancarseV01SHA="acf95f746e15595a25c4a668b532a74b423aca5fe8c22f03ebe1ee2f8bc174e2"
@@ -89,7 +89,7 @@ func lancarseServerInstall(game string)(string,error){
  return p,nil
 }
 func lancarseServerReport(game string)string{
- root:=filepath.Dir(game);s:="\r\n[IA_LANCARSE] Motor 23 · Lancarse V0.4 · MTBL UTF-16 · preparación 15 s y sustitución durante la partida · OPUS local · F10."
+ root:=filepath.Dir(game);s:="\r\n[IA_LANCARSE] Motor 23 · Lancarse V0.4.1 · MTBL UTF-16 · preparación 15 s y sustitución durante la partida · OPUS local · F10."
  if chimeFileHash(filepath.Join(root,lancarseEntry))==chimeSHA(lancarseLauncherBytes){s+="\r\n[IA_LANCARSE_ENTRADA_LISTA] "+lancarseEntry}
  path:=filepath.Join(root,"IA Traductora",".local","LANCARSE","diagnostico.json")
  if st,e:=os.Lstat(path);e==nil&&st.Mode().IsRegular()&&st.Size()<65536{

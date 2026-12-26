@@ -1,11 +1,11 @@
-"""Lancarse V0.4. Bounded preparation and verified MTBL lookup substitution."""
+"""Lancarse V0.4.1. Bounded preparation and verified MTBL lookup substitution."""
 import sys,os,ctypes,time,json,subprocess,traceback
 from pathlib import Path
 from lpkg import Game,Index,TableBundle,PARTS,PINS,SIZES,CONTROL,candidate,regular,dir_safe,atomic,digest,file_digest,require
 import translate as opus
 opus.CONTROL=CONTROL
 opus.visible=candidate
-REV="lancarse-v0.4"
+REV="lancarse-v0.4.1"
 RECEIPT=".ia-lancarse-install-v2"
 def message(s):
     ctypes.windll.user32.MessageBoxW(None,str(s),"IA Traductora | LANCARSE",0x10)
@@ -80,9 +80,12 @@ class Transaction:
             atomic(self.root/n,patch[n]);require(file_digest(self.root/n)==digest(patch[n]),"PATCH_HASH")
 def prepare(root,work,rows,intro):
     import tkinter as tk
-    root.title("IA Traductora | LANCARSE");root.configure(bg="#21172d");root.geometry("530x215");root.resizable(False,False)
+    root.title("IA Traductora | LANCARSE");root.configure(bg="#21172d");root.geometry("565x245");root.resizable(False,False)
     label=tk.Label(root,bg="#21172d",fg="#e9d9f6",justify="left",anchor="w",font=("Segoe UI",11),padx=14,pady=8);label.pack(fill="both",expand=True)
     choice=tk.BooleanVar(root,value=False);cb=tk.Checkbutton(root,text="Probar tildes y ñ (fuente nativa todavía sin verificar)",variable=choice,bg="#21172d",fg="#e9d9f6",activebackground="#21172d",activeforeground="white",selectcolor="#402758");cb.pack(anchor="w",padx=14)
+    window=tk.BooleanVar(root,value=True)
+    wnd=tk.Checkbutton(root,text="Guardar modo ventana si está en exclusiva (para F10)",variable=window,bg="#21172d",fg="#e9d9f6",activebackground="#21172d",activeforeground="white",selectcolor="#402758")
+    wnd.pack(anchor="w",padx=14)
     done=[False,False]
     def play():done[0]=True
     def cancel():done[0]=True;done[1]=True
@@ -97,7 +100,7 @@ def prepare(root,work,rows,intro):
         root.update()
         if c["pending"]==0 or c["opus"].startswith("worker-error"):btn.config(text="Entrar al juego")
         time.sleep(.15)
-    root.withdraw();return not done[1],choice.get()
+    root.withdraw();return not done[1],choice.get(),window.get()
 # Startup resources are identified by the exact local binary profile. Intro
 # table order is retained; visible lookups may preempt this background queue.
 from ui_text import INTRO_BUNDLE,queue_rank
@@ -121,12 +124,14 @@ def main():
         enqueue(work,g,rows)
         work.start();tkroot=tk.Tk();tkroot.withdraw()
         intro={opus.key(f) for k,i,o,s in rows if k==INTRO_BUNDLE for f in opus.fragments(s)}
-        play,unicode_mode=prepare(tkroot,work,len(rows),intro)
+        play,unicode_mode,window_mode=prepare(tkroot,work,len(rows),intro)
         if not play:return
+        from display import prefer_window
+        display_result=prefer_window(side,window_mode,closed)
         def memory():
             with work.lock:return dict(work.mem),dict(work.rejected)
         cat=Catalog(rows);hook_error="";window_observed=False;calls=0;relaunches=0;last_seen_pid=None
-        base={"resources":len(g.index.rows),"bundles":len(g.bundles),"candidates":len(rows),"unicode":unicode_mode,"preparation_max_seconds":15,"original_packages_unchanged":True}
+        base={"resources":len(g.index.rows),"bundles":len(g.bundles),"candidates":len(rows),"unicode":unicode_mode,"preparation_max_seconds":15,"original_packages_unchanged":True,"display_preference":display_result}
         def record(state,**kw):
             status(**base,state=state,pid=proc.pid if proc else None,hooks=4 if proc and proc.installed else 0,hook_error=hook_error,window_observed=window_observed,lookup_calls=calls,visible_sources=len(cat.seen),applied=len(cat.applied),render_calls=cat.render_calls,rendered=len(cat.rendered),runtime_detected=len(cat.runtime),published=len(cat.ready),relaunches=relaunches,badge_shown=bool(hud and hud.ever_shown),f10_count=hud.f10_count if hud else 0,hud_error=hud.error if hud else hud_error,foreground_pid=hud.foreground_pid if hud else 0,hud_details=hud.diagnostics() if hud else {},seen_pending=len(cat.seen-set(cat.ready)-cat.unusable),ready_after_seen=len(cat.late_ready),resolved_unchanged=len(cat.unusable&cat.seen),**work.count(),**kw)
         record("launching")
@@ -173,7 +178,7 @@ def main():
                 except (ValueError,OSError) as e:
                     hook_error=str(e)[:140]
                     if proc.poll() is not None:continue
-            info=f"Lancarse V0.4 · OPUS {q['opus']}\nHooks nativos: {4 if proc.installed else 0}/4 · Consultas: {calls}\nRuta visual: {cat.render_calls} · Aplicados en ruta: {len(cat.rendered)}\nVistos: {len(cat.seen)} · Aplicados: {len(cat.applied)}\nVisibles pendientes: {len(cat.seen-set(cat.ready)-cat.unusable)} · Listos después: {len(cat.late_ready)}\nCaptura dinámica: {len(cat.runtime)} · Listas: {len(cat.ready)}\nListas: {q['ready']}/{q['indexed']} · Pendientes: {q['pending']}\nRechazos: {q['rejected']} · {'Unicode' if unicode_mode else 'Latin basico'}"
+            info=f"Lancarse V0.4.1 · OPUS {q['opus']}\nHooks nativos: {4 if proc.installed else 0}/4 · Consultas: {calls}\nRuta visual: {cat.render_calls} · Aplicados en ruta: {len(cat.rendered)}\nVistos: {len(cat.seen)} · Aplicados: {len(cat.applied)}\nVisibles pendientes: {len(cat.seen-set(cat.ready)-cat.unusable)} · Listos después: {len(cat.late_ready)}\nCaptura dinámica: {len(cat.runtime)} · Listas: {len(cat.ready)}\nListas: {q['ready']}/{q['indexed']} · Pendientes: {q['pending']}\nRechazos: {q['rejected']} · {'Unicode' if unicode_mode else 'Latin basico'}"
             if hook_error:info+="\nAdaptador: "+hook_error[:70]
             if hud:window_observed=hud.tick(proc.pid,info) or window_observed
             if time.monotonic()-last_write>=1.0:
