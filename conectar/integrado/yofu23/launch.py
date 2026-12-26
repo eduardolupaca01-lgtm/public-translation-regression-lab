@@ -238,15 +238,22 @@ def main():
         if bridge:bridge.close()
         if cat:cat.work.close()
         if tx:
-            try:tx.recover()
+            try:
+                # Electron children may exit a few moments after the main process.
+                until=time.monotonic()+5
+                while True:
+                    try:tx.recover();break
+                    except ValueError as e:
+                        if str(e)!="YOFU_CLOSE_GAME" or time.monotonic()>=until:raise
+                        time.sleep(.2)
             except Exception:
                 if proc is None or proc.poll() is not None:raise
         if h:
             k=ctypes.WinDLL("kernel32");k.ReleaseMutex.argtypes=[ctypes.c_void_p];k.CloseHandle.argtypes=[ctypes.c_void_p];k.ReleaseMutex(h);k.CloseHandle(h)
 def selftest():
-    check(len(adapt_fixture())>0,"YOFU_SELF_TEST")
+    runtime=Path(getattr(sys,"_MEIPASS",Path(__file__).parent))/"runtime.js"
+    check(runtime.is_file() and b"__iaYofu" in runtime.read_bytes() and b"IA Traductora | JAVASCRIPT | F10" in runtime.read_bytes(),"YOFU_SELF_TEST_RUNTIME")
     check(list(fragments("A {b:word} {c:red:phrase}"))==["A","word","phrase"],"YOFU_MARKUP")
-def adapt_fixture():return jbytes({"schema":REV})
 if __name__=="__main__":
     if "--self-test" in sys.argv:selftest();sys.exit(0)
     try:main()

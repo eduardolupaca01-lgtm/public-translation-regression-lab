@@ -59,7 +59,8 @@ jobs:
           node test_runtime.cjs
           python -m pip install pyinstaller==6.11.1 pyinstaller-hooks-contrib==2024.10
           $dep=Join-Path $env:RUNNER_TEMP "yofu-deps"
-          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name JavaScriptIA --add-data "runtime.js;." --distpath "$dep/dist" --workpath "$dep/build" --specpath $dep launch.py
+          $runtime=(Resolve-Path runtime.js).Path
+          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name JavaScriptIA --add-data "$runtime;." --distpath "$dep/dist" --workpath "$dep/build" --specpath $dep launch.py
           $launcher=Join-Path $dep "dist/JavaScriptIA.exe"
           $smoke=Start-Process -FilePath $launcher -ArgumentList "--self-test" -PassThru -Wait
           if ($smoke.ExitCode -ne 0) {throw "YOFU_LAUNCHER_SELF_TEST"}
