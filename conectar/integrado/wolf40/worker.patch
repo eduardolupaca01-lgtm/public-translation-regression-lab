@@ -18,7 +18,7 @@ diff --git a/conectar/integrado/adaptadores.py b/conectar/integrado/adaptadores.
 -            first=0;scene_first=0;slot_keys={}
 +            first=0;scene_first=0;slot_keys={};page_keys40={}
 +            for page,offsets in getattr(doc,'pages40',{}).values():
-+                whole=self.bank.segments('dialogue',pg40.flat(page))
++                whole=self.bank.segments('dialogue',pg40.page_source(page),preserve_breaks=True)
 +                if whole:
 +                    for offset in offsets:page_keys40[offset]=(whole,self.bank.last_primary_keys)
              static=self.slug=='WOLF' and (not isinstance(doc,ExternalCatalog) or getattr(doc,'native_static',False)) and target.suffix.lower()!='.mps'
@@ -90,7 +90,7 @@ diff --git a/conectar/integrado/lectura.py b/conectar/integrado/lectura.py
                         skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
          self.worker=dict(state='starting',reason='',last_error='',messages=0,choices=0,indexed=0,pending=0)
 -        if self.slug=='WOLF':self.worker['build_revision']='V39.0-WOLF-Evtext-Claves'
-+        if self.slug=='WOLF':self.worker['build_revision']='V40.0-WOLF-Paginas'
++        if self.slug=='WOLF':self.worker['build_revision']='V40.1-WOLF-Paginas'
          self.opus=dict(ready=False,state='standby',translated=0,cached=0,rejected=0,dictionary=0,errors=0)
          self.detail=False;self.startup_deadline=self.t0+15.0;self.wolf_persist_lock=threading.Lock()
      def persist(self,force=False):
@@ -99,7 +99,7 @@ diff --git a/conectar/integrado/lectura.py b/conectar/integrado/lectura.py
          l,o,w=self.live,self.opus,self.worker
          return '\n'.join(t for t in (
 -            'IA Traductora | '+self.worker.get('engine_family',self.slug)+(' V39.0' if self.slug=='WOLF' else '')+' | F10',
-+            'IA Traductora | '+self.worker.get('engine_family',self.slug)+(' V40.0' if self.slug=='WOLF' else '')+' | F10',
++            'IA Traductora | '+self.worker.get('engine_family',self.slug)+(' V40.1' if self.slug=='WOLF' else '')+' | F10',
              'OPUS '+o['state']+' · '+w['state'],
              ('Bakin '+w['runtime_version']+' · '+w.get('language_hint','')+'→ES') if w.get('runtime_version') else '',
              ('JVM · '+w.get('runtime_mode','')+' · Catálogo '+str(w.get('catalog_entries',0))) if w.get('engine_family')=='Java/libGDX' else '',
@@ -139,7 +139,7 @@ diff --git a/conectar/integrado/wolf_catalog.py b/conectar/integrado/wolf_catalo
          self.counts=collections.Counter(r for _,_,r,_ in self.slots)
      def reopen(self,raw):return ExternalCatalog(raw,self.kind,mixed=self.mixed,profile=self.profile)
      def same_structure(self,other):
-@@ -259,9 +262,17 @@
+@@ -259,9 +262,24 @@
          groups=[];self.misses.clear();self.applied_offsets=set();self.encoding_normalized=0;self.actor_collision_adjusted=0;self.probe_pairs=[]
          needs=getattr(lookup,'needs_translation',None)
          for group in self.groups():
@@ -147,9 +147,16 @@ diff --git a/conectar/integrado/wolf_catalog.py b/conectar/integrado/wolf_catalo
 +            replacements=[];blocked=False;full={}
 +            if group[0][0] in getattr(self,'pages40',{}) and hasattr(lookup,'with_breaks'):
 +                page,indices=self.pages40[group[0][0]]
-+                text=pg40.flat(page)
-+                translated=lookup('dialogue',text)
-+                value=pg40.balanced(page,translated,max(72,max(map(len,page.splitlines())))) if translated and translated!=text else None
++                text=pg40.page_source(page)
++                value=None
++                if text!=page:
++                    translated=lookup('dialogue',text)
++                    if translated and translated!=text and not ESCAPE.search(translated):
++                        # Fit the actual display form. CP932 already normalizes
++                        # punctuation, so measuring before this rejects valid output.
++                        try:display,_=display_encoding(translated,self.codec)
++                        except UnicodeError:display=None
++                        if display:value=pg40.balanced(page,display,max(72,max(map(len,page.splitlines()))))
 +                if not value:value=lookup.with_breaks('dialogue',page)
 +                if value and value!=page and pg40.BREAK.findall(page)==pg40.BREAK.findall(value):
 +                    full=dict(zip(indices,pg40.BREAK.split(value)))
@@ -159,7 +166,7 @@ diff --git a/conectar/integrado/wolf_catalog.py b/conectar/integrado/wolf_catalo
                  if not dst or dst==src:
                      if src.strip():self.misses[role]+=1
                      if needs and needs(role,src):blocked=True
-@@ -546,6 +557,8 @@
+@@ -546,6 +564,8 @@
  
  def opening_slots(relative,doc):
      p=relative.parts
@@ -227,7 +234,7 @@ diff --git a/conectar/integrado/wolf_pages40.py b/conectar/integrado/wolf_pages4
 new file mode 100644
 --- /dev/null
 +++ b/conectar/integrado/wolf_pages40.py
-@@ -0,0 +1,217 @@
+@@ -0,0 +1,222 @@
 +"""Presentation-only extensions for one fingerprinted WOLF reader."""
 +import re,struct
 +CORE='b20c72f870bcdf706805486b5c0217b299e5efadd60e0ef85cb7be96defffd84'
@@ -372,12 +379,17 @@ new file mode 100644
 +        value=value.replace('*','♪')
 +    return value
 +
++def page_source(page):
++    # Color/icon positions attach to a physical row. Only join ordinary text.
++    return page if '\\' in page else flat(page)
++
 +def catalog_pages(doc):
 +    groups={}
 +    for g in doc.groups():
 +        if not 2<=len(g)<=4:continue
 +        page=doc.body[g[0][0]:g[-1][1]]
-+        if len(page)>385 or re.search(r'[\\/@#<>{}\[\]|$=：]',page):continue
++        plain=re.sub(r'\\[icIC]\[[0-9]{1,6}\]','',page)
++        if len(page)>385 or re.search(r'[\\/@#<>{}\[\]|$=：%]',plain):continue
 +        if any(not re.search('[a-zA-Z]',s) for _,_,_,s in g):continue
 +        groups[g[0][0]]=(page,tuple(p for p,*_ in g))
 +    return groups

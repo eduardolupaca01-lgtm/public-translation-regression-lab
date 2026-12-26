@@ -70,4 +70,23 @@ order=[one,three,two];pg.rank(ad,order)
 assert order==[two,one,three]
 ad.evtext_focus_target=other;pg.rank(ad,order)
 assert order==[three,two,one]
+# An ordinary sentence can span icon-bearing rows, but the icon index
+# and owning row may not change. A variable does not match this contract.
+body='/fin\r\nGo to \\i[7] the old\r\nstation at noon.\\i[8]\r\n/fin\r\n'
+cat=ExternalCatalog(body.encode('cp932'),'verified_evtext',profile=pg.PROFILE)
+assert len(cat.pages40)==1
+page=next(iter(cat.pages40.values()))[0]
+assert pg.page_source(page)==page
+def fmt(r,x):return x
+fmt.with_breaks=lambda r,x:'Ve a \\i[7] la vieja\r\nestación a mediodía.\\i[8]'
+new,n,_=cat.build(fmt)
+assert n==2 and b'estacion' in new and cat.same_structure(cat.reopen(new))
+fmt.with_breaks=lambda r,x:'Ve a \\i[8] la vieja\r\nestación a mediodía.\\i[7]'
+assert cat.build(fmt)[1]==0
+assert not ExternalCatalog(body.replace('\\i[7]','\\v[7]').encode('cp932'),'verified_evtext',profile=pg.PROFILE).pages40
+src='/fin\r\nThis is a line\r\nand the next one.\r\n/fin\r\n'
+cat=ExternalCatalog(src.encode('cp932'),'verified_evtext',profile=pg.PROFILE)
+def translated(r,x):return '¡'+('a'*72)+' '+('b'*72) if x==pg.flat(next(iter(cat.pages40.values()))[0]) else x
+translated.with_breaks=lambda r,x:x
+assert cat.build(translated)[1]==2
 print('WOLF40_NEUTRAL_PASS')

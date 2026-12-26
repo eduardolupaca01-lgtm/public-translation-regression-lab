@@ -1,4 +1,4 @@
-name: Servidor 23 · WOLF V40.0
+name: Servidor 23 · WOLF V40.1
 on:
   push:
     branches: [feature/wolf-v40]
@@ -115,7 +115,7 @@ jobs:
           Get-FileHash Servidor.7z
       - uses: actions/upload-artifact@v4
         with:
-          name: Servidor-23-WOLF-V40-x64
+          name: Servidor-23-WOLF-V40.1-x64
           path: Servidor.7z
           if-no-files-found: error
           retention-days: 21
@@ -129,17 +129,17 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
-      TAG: servidor23-wolf-v40-prueba-20261226
+      TAG: servidor23-wolf-v40-1-prueba-20261226
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: Servidor-23-WOLF-V40-x64
+          name: Servidor-23-WOLF-V40.1-x64
           path: protected
       - name: Publicar compilacion de prueba protegida
         shell: bash
         run: |
           set -euo pipefail
-          mv protected/Servidor.7z protected/Servidor-23-WOLF-V40-x64.7z
-          sha256sum protected/Servidor-23-WOLF-V40-x64.7z
-          gh release create "$TAG" --repo "$REPO" --target "${{ github.sha }}" --title "Servidor 23 · WOLF V40.0 (prueba)" --prerelease --latest=false --notes "WOLF V40.0 prioriza la entrada, reúne líneas de una misma página, reconoce diálogos de NPC, fichas, ayuda y opciones en el perfil verificado y conserva los textos ya aplicados sin modificar claves de BD. Se mantiene la contraseña habitual. Pendiente de prueba visual en el juego." protected/Servidor-23-WOLF-V40-x64.7z
+          mv protected/Servidor.7z protected/Servidor-23-WOLF-V40.1-x64.7z
+          sha256sum protected/Servidor-23-WOLF-V40.1-x64.7z
+          gh release create "$TAG" --repo "$REPO" --target "${{ github.sha }}" --title "Servidor 23 · WOLF V40.1 (prueba)" --prerelease --latest=false --notes "WOLF V40.1 prioriza la entrada, reúne líneas de una misma página, reconoce diálogos de NPC, fichas, ayuda y opciones en el perfil verificado y conserva los textos ya aplicados sin modificar claves de BD. Se mantiene la contraseña habitual. Pendiente de prueba visual en el juego." protected/Servidor-23-WOLF-V40.1-x64.7z
           gh release view "$TAG" --repo "$REPO" --json tagName,isPrerelease,assets --jq '.assets[] | {name,size,url}'
