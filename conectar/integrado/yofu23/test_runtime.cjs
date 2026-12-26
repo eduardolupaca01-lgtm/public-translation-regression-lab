@@ -1,0 +1,23 @@
+const fs=require("node:fs"), vm=require("node:vm"), assert=require("node:assert/strict");
+const els=[], events={};
+const doc={readyState:"complete",body:{append(...x){els.push(...x)}},createElement(){return {style:{},setAttribute(k,v){this[k]=v},textContent:""}}};
+const base={jsx:(type,p,key)=>({type,p,key}),jsxs:(type,p,key)=>({type,p,key}),Fragment:Symbol("Fragment")};
+const R={useSyncExternalStore:(sub,snap)=>snap(),useEffect:fn=>fn()};
+const context={console,document:doc,addEventListener:(k,f)=>events[k]=f,setInterval:()=>0,setTimeout,clearTimeout,AbortSignal,fetch:async()=>({ok:true,json:async()=>({session:"fixture",stats:{},memory:{}})}),
+ __iaYofuConfig:{session:"fixture",names:["Robin"],memoryUrl:"app://game/memory.json",endpoint:"",initial:{session:"fixture",memory:{"New Game":"Nueva partida","Good morning!":"¡Buenos días!","Go home":"Ir a casa","Robin":"Robin"},stats:{indexed:4,ready:4}}}};
+context.globalThis=context;
+vm.runInNewContext(fs.readFileSync(require("node:path").join(__dirname,"runtime.js"),"utf8"),context);
+const api=context.__iaYofu;api.installReact(R,base);
+assert.equal(els[0].textContent,"IA Traductora | JAVASCRIPT | F10");
+assert.equal(els[1].style.display,"none");
+events.keydown({key:"F10",preventDefault(){},stopImmediatePropagation(){}});
+assert.equal(els[1].style.display,"block");assert.match(els[1].textContent,/YOFU V1/);
+const node=base.jsx("button",{children:"New Game",value:"start_id",onClick:()=>{}});assert.equal(node.p.value,"start_id");assert.equal(node.p.children.type(node.p.children.p),"Nueva partida");
+assert.equal(api.useText(R,"Good morning!",true),"¡Buenos días!");
+assert.equal(api.useText(R,"Good morning!",false),"Good morning!");
+const choices=[{text:"Go home",goto:"scene_b",picked:true}];const display=api.useChoices(R,choices);
+assert.equal(display[0].text,"Ir a casa");assert.equal(display[0].goto,"scene_b");assert.equal(choices[0].text,"Go home");
+const raw=api.raw.jsx("span",{children:"Good morn"});assert.equal(raw.p.children,"Good morn");
+assert.equal(base.jsx("option",{children:"New Game"}).p.children,"New Game");
+assert.equal(base.jsx("div",{children:"Robin"}).p.children,"Robin");
+console.log("YOFU_NATIVE_REACT_F10_UNICODE_CHOICE_ID_OK");
