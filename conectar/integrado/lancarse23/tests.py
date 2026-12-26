@@ -57,5 +57,20 @@ def self_test():
             tx.apply({name:patched});Transaction(root,side,guard=lambda:None).recover()
             assert (root/name).read_bytes()==original
         finally:runner.PINS=old
+    # Generic synthetic controls, not a game script. A controller hint
+    # must be usable from cold start; an unrelated dialogue "Hold" must
+    # remain untranslated until its own OPUS result is available.
+    from live import Catalog
+    import translate as opus
+    from ui_text import queue_rank,INTRO_BUNDLE
+    sample="Press \ue082 to confirm.\ue001Hold \ue083 to speed up."
+    cat=Catalog([(1,1,1,sample),(2,1,1,"Hold")])
+    updates=cat.ready_updates({}, {},True)
+    targets={cat.sources[i][0]:raw[:-2].decode("utf-16le") for i,dst,raw in updates}
+    assert targets[sample]=="Pulsa \ue082 para confirmar.\ue001Mantén pulsado \ue083 para acelerar."
+    assert "Hold" not in targets and sample.replace("\ue001","\n") in targets
+    assert all(CONTROL.findall(src)==CONTROL.findall(t) for src,t in targets.items())
+    assert queue_rank(16,INTRO_BUNDLE,"Opening")<queue_rank(11,1,sample)<queue_rank(16,1,"Narrative")
+    assert queue_rank(8,3,"Item name")<queue_rank(8,3,"Long description "*30)
     print("LANCARSE_23_SYNTHETIC_FORMATS_CONTROL_REBUILD_RESTORE_OK")
 if __name__=="__main__":self_test()

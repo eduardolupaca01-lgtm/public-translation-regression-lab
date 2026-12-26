@@ -99,22 +99,38 @@ def self_test():
         cat.observations(C.string_at(base,HEADER+SLOT_BYTES))
         assert cat.render_calls==4 and len(cat.rendered)==2
     finally:release()
-    print("LANCARSE_V03_NATIVE_LOOKUP_RENDER_CAPTURE_LIVE_UPDATE_OK")
+    print("LANCARSE_V04_NATIVE_LOOKUP_RENDER_CAPTURE_LIVE_UPDATE_OK")
 def hud_test():
     if os.name!="nt":return
-    import hud as h
-    win=h.create(0,"STATIC","Synthetic game",0x90000000,30,30,640,480,None,None,h.module(None),None)
+    import hud as h,time
+    win=h.create(0,"STATIC","Synthetic game",0x90cf0000,30,30,640,480,None,None,h.module(None),None)
     assert win
     original_fg=h.foreground;original_key=h.async_key;badge=None
+    def until(f,t=4):
+        end=time.monotonic()+t
+        while time.monotonic()<end:
+            if f():return True
+            time.sleep(.04)
+        return False
     try:
-        badge=h.HUD();h.foreground=lambda:win;h.async_key=lambda code:0
-        assert badge.tick(os.getpid(),"Synthetic status") and badge.ever_shown
+        h.foreground=lambda:win;h.async_key=lambda code:0
+        badge=h.HUD();badge.tick(os.getpid(),"Synthetic status")
+        assert until(lambda:badge.ever_shown and badge.paint_count>0),badge.diagnostics()
+        assert badge.layered and badge.geometry and badge.display_mode=="windowed"
         h.async_key=lambda code:0x8000
-        assert badge.tick(os.getpid(),"Synthetic status") and badge.expanded and badge.f10_count==1
+        assert until(lambda:badge.expanded and badge.f10_count==1)
         assert h.visible(badge.handle)
-        print("LANCARSE_V03_NATIVE_F10_WINDOW_OK")
+        time.sleep(.08);assert badge.f10_count==1
+        h.async_key=lambda code:0;time.sleep(.12)
+        h.async_key=lambda code:0x8000
+        assert until(lambda:not badge.expanded and badge.f10_count==2)
+        h.foreground=lambda:None
+        # Some Windows runners return a null handle (rather than None); both
+        # cases should hide without disturbing the test window.
+        assert until(lambda:not badge.shown)
+        print("LANCARSE_V04_LAYERED_DPI_F10_WINDOW_OK")
     finally:
-        h.foreground=original_fg;h.async_key=original_key
         if badge:badge.close()
+        h.foreground=original_fg;h.async_key=original_key
         h.destroy(win)
 if __name__=="__main__":self_test();hud_test()

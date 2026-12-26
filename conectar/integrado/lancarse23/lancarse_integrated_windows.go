@@ -18,7 +18,8 @@ import (
 var lancarseLauncherBytes []byte
 const lancarseEntry="Lancarse IA.exe"
 const lancarseReceipt=".ia-lancarse-install-v2"
-const lancarseRevision="lancarse-v0.3"
+const lancarseRevision="lancarse-v0.4"
+const lancarseV03SHA="9306faf94919f5b69c00248eedddfd2c5b49bad42035dbe97ea498aff57ec16a"
 const lancarseV02SHA="8ac0cdc445f1e25305cf58dad205ba2a15c51ef88e00bdf3e6aaccf14012f228"
 const lancarseV01SHA="acf95f746e15595a25c4a668b532a74b423aca5fe8c22f03ebe1ee2f8bc174e2"
 var lancarsePins=map[string]string{
@@ -61,8 +62,8 @@ func lancarseServerInstall(game string)(string,error){
  record,e:=json.Marshal(map[string]any{"schema":"ia-lancarse-install-v2","motor":23,"revision":lancarseRevision,"launcher_sha256":pin,"opus":pins});if e!=nil{return "",e}
  installed:=false;upgrade:=false;prior:="";priorRev:=""
  if st,x:=os.Lstat(p);x==nil{
-  oldPin:=chimeFileHash(p);if !st.Mode().IsRegular()||(oldPin!=pin&&oldPin!=lancarseV01SHA&&oldPin!=lancarseV02SHA){return "",errors.New("IA_LANCARSE_FOREIGN_LAUNCHER")}
-  installed=true;upgrade=oldPin!=pin;prior=oldPin;if oldPin==lancarseV01SHA{priorRev="lancarse-v0.1"}else if oldPin==lancarseV02SHA{priorRev="lancarse-v0.2"}
+  oldPin:=chimeFileHash(p);if !st.Mode().IsRegular()||(oldPin!=pin&&oldPin!=lancarseV01SHA&&oldPin!=lancarseV02SHA&&oldPin!=lancarseV03SHA){return "",errors.New("IA_LANCARSE_FOREIGN_LAUNCHER")}
+  installed=true;upgrade=oldPin!=pin;prior=oldPin;if oldPin==lancarseV01SHA{priorRev="lancarse-v0.1"}else if oldPin==lancarseV02SHA{priorRev="lancarse-v0.2"}else if oldPin==lancarseV03SHA{priorRev="lancarse-v0.3"}
  }else if !os.IsNotExist(x){return "",x}
  expected:=record;if upgrade{expected,e=json.Marshal(map[string]any{"schema":"ia-lancarse-install-v2","motor":23,"revision":priorRev,"launcher_sha256":prior,"opus":pins});if e!=nil{return "",e}}
  if st,x:=os.Lstat(receipt);x==nil{if !installed||!st.Mode().IsRegular()||st.Size()>8192||chimeFileHash(receipt)!=chimeSHA(expected){return "",errors.New("IA_LANCARSE_FOREIGN_RECEIPT")}}else if !os.IsNotExist(x)||installed{return "",errors.New("IA_LANCARSE_INCOMPLETE_INSTALL")}
@@ -88,7 +89,7 @@ func lancarseServerInstall(game string)(string,error){
  return p,nil
 }
 func lancarseServerReport(game string)string{
- root:=filepath.Dir(game);s:="\r\n[IA_LANCARSE] Motor 23 · Lancarse V0.3 · MTBL UTF-16 · preparación 15 s y sustitución durante la partida · OPUS local · F10."
+ root:=filepath.Dir(game);s:="\r\n[IA_LANCARSE] Motor 23 · Lancarse V0.4 · MTBL UTF-16 · preparación 15 s y sustitución durante la partida · OPUS local · F10."
  if chimeFileHash(filepath.Join(root,lancarseEntry))==chimeSHA(lancarseLauncherBytes){s+="\r\n[IA_LANCARSE_ENTRADA_LISTA] "+lancarseEntry}
  path:=filepath.Join(root,"IA Traductora",".local","LANCARSE","diagnostico.json")
  if st,e:=os.Lstat(path);e==nil&&st.Mode().IsRegular()&&st.Size()<65536{
@@ -99,7 +100,7 @@ func lancarseServerReport(game string)string{
 }
 func lancarseServerStart(ui *iaUI){
  if !ui.nexasActive||ui.nexasFile==""||ui.busy{return}
- question:="Motor 23: instala Lancarse IA.exe con OPUS local. Selecciona inglés dentro del juego. Prepara durante un máximo de 15 segundos y sigue traduciendo durante la partida. No reescribe los paquetes originales. Conserva la memoria local y actualiza una instalación V0.1/V0.2 verificada. Cierra MT.exe. ¿Continuar?"
+ question:="Motor 23: instala Lancarse IA.exe con OPUS local. Selecciona inglés dentro del juego. Prepara durante un máximo de 15 segundos y sigue traduciendo durante la partida. No reescribe los paquetes originales. Conserva la memoria local y actualiza una instalación V0.1/V0.2/V0.3 verificada. Cierra MT.exe. ¿Continuar?"
  yes,_,_:=iaUser32.NewProc("MessageBoxW").Call(ui.hwnd,uintptr(unsafe.Pointer(iaUTF16(question))),uintptr(unsafe.Pointer(iaUTF16("Servidor · LANCARSE"))),0x24|0x100)
  if yes!=6{return}
  game:=ui.nexasFile;ui.busy=true;ui.nexasOutput="";iaRefreshNEXAS(ui);iaSet(ui.nexasStatus,"Verificando perfil y OPUS local...")

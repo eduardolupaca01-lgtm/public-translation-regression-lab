@@ -1,11 +1,11 @@
-"""Lancarse V0.3. Bounded preparation and verified MTBL lookup substitution."""
+"""Lancarse V0.4. Bounded preparation and verified MTBL lookup substitution."""
 import sys,os,ctypes,time,json,subprocess,traceback
 from pathlib import Path
 from lpkg import Game,Index,TableBundle,PARTS,PINS,SIZES,CONTROL,candidate,regular,dir_safe,atomic,digest,file_digest,require
 import translate as opus
 opus.CONTROL=CONTROL
 opus.visible=candidate
-REV="lancarse-v0.3"
+REV="lancarse-v0.4"
 RECEIPT=".ia-lancarse-install-v2"
 def message(s):
     ctypes.windll.user32.MessageBoxW(None,str(s),"IA Traductora | LANCARSE",0x10)
@@ -100,18 +100,11 @@ def prepare(root,work,rows,intro):
     root.withdraw();return not done[1],choice.get()
 # Startup resources are identified by the exact local binary profile. Intro
 # table order is retained; visible lookups may preempt this background queue.
-INTRO_BUNDLE=0x452b9bfde195d1ab
+from ui_text import INTRO_BUNDLE,queue_rank
 def enqueue(work,g,rows):
     parts={r.key:r.part for r in g.index.rows}
-    def rank(row):
-        k,i,o,s=row
-        if k==INTRO_BUNDLE:return 0
-        if parts[k]==11 and len(s)<80:return 1
-        if parts[k]==16:return 2
-        if parts[k]==11:return 3
-        return 4
-    for k,i,o,s in sorted(rows,key=rank):
-        work.add(s,f"{k:016x}/{i}/{o}",high=parts[k] in (11,16))
+    for k,i,o,s in sorted(rows,key=lambda row:queue_rank(parts[row[0]],row[0],row[3])):
+        work.add(s,f"{k:016x}/{i}/{o}",high=queue_rank(parts[k],k,s)<5)
 def main():
     import tkinter as tk
     from live import Catalog,Remote,processes,HEADER,SLOT_BYTES
@@ -135,7 +128,7 @@ def main():
         cat=Catalog(rows);hook_error="";window_observed=False;calls=0;relaunches=0;last_seen_pid=None
         base={"resources":len(g.index.rows),"bundles":len(g.bundles),"candidates":len(rows),"unicode":unicode_mode,"preparation_max_seconds":15,"original_packages_unchanged":True}
         def record(state,**kw):
-            status(**base,state=state,pid=proc.pid if proc else None,hooks=4 if proc and proc.installed else 0,hook_error=hook_error,window_observed=window_observed,lookup_calls=calls,visible_sources=len(cat.seen),applied=len(cat.applied),render_calls=cat.render_calls,rendered=len(cat.rendered),runtime_detected=len(cat.runtime),published=len(cat.ready),relaunches=relaunches,badge_shown=bool(hud and hud.ever_shown),f10_count=hud.f10_count if hud else 0,hud_error=hud.error if hud else hud_error,foreground_pid=hud.foreground_pid if hud else 0,**work.count(),**kw)
+            status(**base,state=state,pid=proc.pid if proc else None,hooks=4 if proc and proc.installed else 0,hook_error=hook_error,window_observed=window_observed,lookup_calls=calls,visible_sources=len(cat.seen),applied=len(cat.applied),render_calls=cat.render_calls,rendered=len(cat.rendered),runtime_detected=len(cat.runtime),published=len(cat.ready),relaunches=relaunches,badge_shown=bool(hud and hud.ever_shown),f10_count=hud.f10_count if hud else 0,hud_error=hud.error if hud else hud_error,foreground_pid=hud.foreground_pid if hud else 0,hud_details=hud.diagnostics() if hud else {},seen_pending=len(cat.seen-set(cat.ready)-cat.unusable),ready_after_seen=len(cat.late_ready),resolved_unchanged=len(cat.unusable&cat.seen),**work.count(),**kw)
         record("launching")
         proc=Remote.launch(exe)
         try:proc.install(cat,*memory(),unicode_mode)
@@ -145,6 +138,8 @@ def main():
         try:hud=HUD(tkroot)
         except Exception as e:hud_error=str(e)[:140]
         last_write=0;last_generation=None
+        # React to observed text before publishing background results. HUD
+        # polls F10 independently so catalog work cannot swallow keypresses.
         while True:
             code=proc.poll()
             if code is not None:
@@ -168,20 +163,24 @@ def main():
             q=work.count()
             if proc.installed:
                 try:
-                    generation=(q["ready"],q["rejected"],q["new"])
-                    if generation!=last_generation:
-                        cat.refresh(proc,*memory(),unicode_mode);last_generation=generation
                     calls,seen=cat.observations(proc.read(proc.data,HEADER+SLOT_BYTES))
                     for source in seen:work.add(source,"runtime-mtbl",high=True,urgent=True)
-                    for source in cat.capture(proc):work.add(source,"runtime-render",high=True,urgent=True)
+                    captured=cat.capture(proc)
+                    for source in captured:work.add(source,"runtime-render",high=True,urgent=True)
+                    generation=(q["ready"],q["rejected"],q["new"],len(cat.runtime))
+                    if generation!=last_generation:
+                        cat.refresh(proc,*memory(),unicode_mode);last_generation=generation
                 except (ValueError,OSError) as e:
                     hook_error=str(e)[:140]
                     if proc.poll() is not None:continue
-            info=f"Lancarse V0.3 · OPUS {q['opus']}\nHooks nativos: {4 if proc.installed else 0}/4 · Consultas: {calls}\nRuta visual: {cat.render_calls} · Aplicados en ruta: {len(cat.rendered)}\nVistos: {len(cat.seen)} · Aplicados: {len(cat.applied)}\nCaptura dinámica: {len(cat.runtime)} · Listas: {len(cat.ready)}\nListas: {q['ready']}/{q['indexed']} · Pendientes: {q['pending']}\nRechazos: {q['rejected']} · {'Unicode' if unicode_mode else 'Latin basico'}"
+            info=f"Lancarse V0.4 · OPUS {q['opus']}\nHooks nativos: {4 if proc.installed else 0}/4 · Consultas: {calls}\nRuta visual: {cat.render_calls} · Aplicados en ruta: {len(cat.rendered)}\nVistos: {len(cat.seen)} · Aplicados: {len(cat.applied)}\nVisibles pendientes: {len(cat.seen-set(cat.ready)-cat.unusable)} · Listos después: {len(cat.late_ready)}\nCaptura dinámica: {len(cat.runtime)} · Listas: {len(cat.ready)}\nListas: {q['ready']}/{q['indexed']} · Pendientes: {q['pending']}\nRechazos: {q['rejected']} · {'Unicode' if unicode_mode else 'Latin basico'}"
             if hook_error:info+="\nAdaptador: "+hook_error[:70]
             if hud:window_observed=hud.tick(proc.pid,info) or window_observed
             if time.monotonic()-last_write>=1.0:
-                record("running" if window_observed else "starting-game");last_write=time.monotonic()
+                record("running" if window_observed else "starting-game")
+                pending=cat.seen-cat.ready
+                jwrite(side/"textos-vistos-v1.json",{"schema":"lancarse-observed-v1","missing":[{"sha256":digest(cat.sources[i][0].encode("utf8")),"state":"unchanged-or-rejected" if i in cat.unusable else "pending","route":"runtime" if i in cat.runtime else "catalog"} for i in sorted(pending)],"late_ready":len(cat.late_ready)})
+                last_write=time.monotonic()
             tkroot.update();time.sleep(.25)
         record("game-closed" if window_observed else "game-window-not-observed",exit_code=code)
         if not window_observed:

@@ -6,6 +6,7 @@ import struct,ctypes,os,time
 from ctypes import wintypes as w
 from lpkg import PINS,require,digest,file_digest,regular,CONTROL,candidate,transform
 import hookblob,translate as opus
+from ui_text import control_lookup,variants
 SLOTS=32768
 SLOT_BYTES=SLOTS*32
 HEADER=16
@@ -29,13 +30,25 @@ class Catalog:
     """
     def __init__(self,rows):
         original={s for _,_,_,s in rows if candidate(s)}
+        alias={a for s in original for a in variants(s) if candidate(a)}
+        self.guides={s:control_lookup(s) for s in original|alias}
+        # A detached fragment is safe to override only if every occurrence is
+        # a controller hint, not a standalone string or a story fragment.
+        contextual={};ambiguous=set()
+        for s in original:
+            controls=self.guides[s]
+            for f in opus.fragments(s):
+                if f in controls:contextual[f]=controls[f]
+                else:ambiguous.add(f)
+        for f,t in contextual.items():
+            if f not in ambiguous and f not in original:self.guides[f]={f:t}
         # The native formatter may receive a single segment instead of the
         # complete MTBL row. Exact aliases only, never fuzzy matches.
         fragments={f for s in original for f in opus.fragments(s) if candidate(f)}
-        sources=sorted(original|fragments,key=lambda s:(len(s),s))
+        sources=sorted(original|fragments|alias,key=lambda s:(len(s),s))
         require(0<len(sources)<SLOTS//2,"LIVE_CATALOG_LIMIT")
         self.data=bytearray(HEADER+SLOT_BYTES);self.sources={};self.waiting={};self.ready=set();self.seen=set();self.applied=set();self.resolved=set()
-        self.occupied=set();self.known=set(sources);self.rendered=set();self.runtime=set();self.captured=set();self.render_calls=0;self.targets=set()
+        self.pending_seen=set();self.late_ready=set();self.unusable=set();self.original=original;self.occupied=set();self.known=set(sources);self.rendered=set();self.runtime=set();self.captured=set();self.render_calls=0;self.targets=set()
         for s in sources:
             raw=s.encode("utf-16le");require(0<len(raw)<=8190,"LIVE_SOURCE_LIMIT")
             h=hash_text(raw);i=h&(SLOTS-1)
@@ -53,14 +66,16 @@ class Catalog:
     def ready_updates(self,mem,rejected,unicode_mode):
         out=[]
         for i,(src,_,dst,cap,keys) in list(self.waiting.items()):
-            if not all(k in mem or k in rejected for k in keys):continue
+            guide=self.guides.get(src,{})
+            gkeys={opus.key(f) for f in guide}
+            if not all(k in mem or k in rejected or k in gkeys for k in keys):continue
             def lookup(s):
-                t=mem.get(opus.key(s));return t if opus.good(s,t) else None
+                t=guide.get(s,mem.get(opus.key(s)));return t if opus.good(s,t) else None
             t=transform(src,lookup,unicode_mode)
             self.waiting.pop(i);self.resolved.add(i)
-            if t==src:continue
+            if t==src:self.unusable.add(i);continue
             raw=t.encode("utf-16le")+b"\0\0"
-            if len(raw)>cap or len(raw)>8190:continue
+            if len(raw)>cap or len(raw)>8190:self.unusable.add(i);continue
             self.targets.add(t);out.append((i,dst,raw))
         return out
     def snapshot(self,base,mem,rejected,unicode_mode):
@@ -75,12 +90,15 @@ class Catalog:
             remote.write(remote.data+dst,raw)
             remote.write(remote.data+HEADER+32*i+28,b"\x01")
             self.ready.add(i)
+            if i in self.pending_seen:self.late_ready.add(i)
     def observations(self,b):
         require(len(b)==HEADER+SLOT_BYTES,"LIVE_OBSERVATION_SIZE")
         self.render_calls,calls=struct.unpack_from("<QQ",b,0);new=[]
         for i,(s,*_) in self.sources.items():
             off=HEADER+32*i
-            if b[off+29] and i not in self.seen:self.seen.add(i);new.append(s)
+            if b[off+29] and i not in self.seen:
+                self.seen.add(i);new.append(s)
+                if i not in self.ready:self.pending_seen.add(i)
             if b[off+30]:self.applied.add(i)
             if b[off+31]:self.rendered.add(i)
         return calls,new
@@ -114,6 +132,7 @@ class Catalog:
         remote.write(off,struct.pack("<Q",h))
         keys=tuple(opus.key(f) for f in opus.fragments(s))
         self.sources[i]=(s,src,dst,cap,keys);self.waiting[i]=self.sources[i]
+        self.guides[s]=control_lookup(s)
         self.occupied.add(i);self.known.add(s);self.runtime.add(i);self.dynamic_next=end
         return True
 
