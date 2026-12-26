@@ -42,8 +42,8 @@ def run():
                 buttons=Image.new('RGB',(520,100),'#202020');d=ImageDraw.Draw(buttons)
                 small=ImageFont.truetype(str(Path(os.environ['WINDIR'])/'Fonts'/'segoeui.ttf'),19)
                 for x,label in [(15,'SAVE'),(105,'LOAD'),(195,'CONFIG'),(325,'SKIP')]:d.text((x,35),label,font=small,fill='white')
-                buttons.resize((1040,200),Image.Resampling.LANCZOS).save(p)
-                result=ocr.read(p);lines=region_lines(scale_rows(result['lines'],2,2),520,100)
+                p2=p.with_name("menu.png");buttons.resize((1040,200),Image.Resampling.LANCZOS).save(p2)
+                result=ocr.read(p2);lines=region_lines(scale_rows(result['lines'],2,2),520,100)
                 assert {v[0].upper() for v in lines}>={'SAVE','LOAD','CONFIG','SKIP'},lines
                 patch,n,nofit,rects=render(buttons,group_lines(lines),lambda _:None)
                 assert n>=4 and nofit==0,(n,nofit,lines)
@@ -52,3 +52,4 @@ def run():
         finally:ocr.close()
     finally:layer.close();root.destroy()
 if __name__=='__main__':run()
+
