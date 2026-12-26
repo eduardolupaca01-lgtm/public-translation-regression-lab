@@ -1,0 +1,363 @@
+--- a/conectar/integrado/wolf_bank.py
++++ b/conectar/integrado/wolf_bank.py
+@@ -86,6 +86,11 @@
+ # Inferred speaker roles are not proper names. Preserve the speaker
+ # prefix itself, but don't prevent its ordinary words from being localized.
+ GENERIC_ACTOR=re.compile(r"(?:townsfolk|townsman|townswoman|villager|merchant|shopkeeper|guard|narrator|student|teacher|passerby|man|woman|boy|girl|citizen|customer|worker|name)(?:[ -]+[A-Z0-9])?",re.I)
++# These are grammatical roles, professions, kinship and species, not
++# immutable personal names. Enable only for a fingerprinted separated-name
++# renderer; other WOLF profiles retain their previous protection rules.
++SPEAKER37_ROLE_WORDS=frozenset('butler child count duke everyone maid manager master mother priest prince sister soldier orc goblin princess king queen lord lady baron duchess countess knight captain chief father brother son daughter doctor teacher guard merchant man woman boy girl customer owner worker citizen villager noble kid children grandmother grandfather uncle aunt husband wife friend stranger narrator hero heroine player enemy witch wizard priestess saint nun demon beast monster mayor receptionist adventurer hunter blacksmith alchemist bartender innkeeper shopkeeper clerk headmaster professor student waitress waiter chef cook baker farmer fisherman nobleman noblewoman'.split())
++
+ def actor_name_is_generic(name):
+     return bool(GENERIC_ACTOR.fullmatch(name.strip()))
+ BRACKET_LABEL=re.compile(r"\[(Name)\]([ \t]*[:：][ \t]*)(.*)",re.I)
+@@ -315,8 +320,29 @@
+             if identity not in (sha,content_id):
+                 for key,value in legacy_rows(side,identity).items():self.legacy.setdefault(key,value)
+         self.partial_pairs=set();self.incomplete_pairs=set();self.last_lookup_reason="";self.fit_requests={};self.fit_tried=set()
++        self.speaker37_bodies={};self.speaker37_context_keys=set()
+         self.db.execute("CREATE TABLE IF NOT EXISTS wolf_fit(k TEXT,dst TEXT,PRIMARY KEY(k,dst))")
+         self.db.execute("CREATE TABLE IF NOT EXISTS wolf_fit_attempt(k TEXT,n INTEGER,PRIMARY KEY(k,n))")
++    def register_speaker37(self,docs):
++        # Registration happens after ALL original resources contributed names,
++        # before any cache lookup; retain real proper names, not common titles.
++        old=len(self.names);self.names.difference_update(SPEAKER37_ROLE_WORDS)
++        self.speaker37_bodies={}
++        self.speaker37_context_keys=set()
++        for doc in docs:
++            for parts in getattr(doc,'speaker36_slots',{}).values():
++                self.speaker37_bodies.setdefault(parts[2],(parts,doc.codec,doc.ascii_compat))
++        return old-len(self.names)
++    def speaker37_context(self,text):
++        if text not in self.speaker37_bodies or ESCAPE.search(text) or re.search(r'[\r\n][ \t]*[\r\n]',text.replace('\r\n','\n')):
++            return None
++        key=' '.join(text.split())
++        if not wolf_plain(key) or len(key.split())<2:return None
++        return key
++    def speaker37_fits(self,text,value):
++        from wolf_text import speaker36_layout
++        parts,codec,ascii_mode=self.speaker37_bodies[text]
++        return speaker36_layout(parts,value,codec,ascii_mode) is not None
+     def acceptable(self,src,dst):
+         return (isinstance(dst,str) and wolf_plain(dst) and not quality_reason(src,dst)
+                 and src.casefold()!=dst.casefold() and len(dst)<=max(24,len(src)*(4 if JP.search(src) else 2)+5)
+@@ -326,7 +352,7 @@
+         # Fit alternatives only for short, single-slot UI strings; never
+         # shorten narration or discard words just to fit a rectangle.
+         from calidad_ja import quality_reason
+-        if item[0]!='choice' or len(item[1])>80:return
++        if not (item[0]=='choice' and len(item[1])<=80 or item[0]=='dialogue' and item in self.speaker37_context_keys and len(item[1])<=400):return
+         for value in values:
+             if self.acceptable(item[1],value) and not quality_reason(item[1],value,item[0]):
+                 self.db.execute('INSERT OR IGNORE INTO wolf_fit VALUES (?,?)',(self.key(*item),value))
+@@ -348,7 +374,7 @@
+         self.queue_fit((role,key),limit)
+         return None
+     def queue_fit(self,item,limit):
+-        if (item[0]!='choice' or not isinstance(limit,(int,float)) or not 0<limit<=10000
++        if (not (item[0]=='choice' or item in self.speaker37_context_keys) or not isinstance(limit,(int,float)) or not 0<limit<=10000
+             or (item,limit) in self.fit_tried or self.db.execute('SELECT 1 FROM wolf_fit_attempt WHERE k=? AND n=?',(self.key(*item),limit)).fetchone()):
+             return
+         if item in self.fit_requests:
+@@ -466,6 +492,7 @@
+                 if len(decoded)!=len(failed):raise RuntimeError('WOLF_BATCH_LENGTH')
+                 for item,result in zip(failed,decoded):
+                     values=[dst.decode(h).strip() for h in result.hypotheses]
++                    self.remember_alternatives(item,values)
+                     value=candidates(item[1],values,self.acceptable,item[0])
+                     if value:
+                         self.rejected.discard(item);self.stats['rejected']=max(0,self.stats.get('rejected',0)-1);self.save_recovery(item,value)
+@@ -510,6 +537,7 @@
+         notice=role=='dialogue' and key.casefold() in SYSTEM_NOTICES
+         if self.protected(key) and not (notice or getattr(self,'my_ui',False) and role=='choice' and key.casefold() in self.choice_labels() and key not in LANGUAGE_IDS):return False
+         if notice:return True
++        if role=='dialogue' and self.speaker37_bodies and key.casefold().strip(' .!?,:…') in SPEAKER37_ROLE_WORDS:return wolf_plain(key)
+         return (role in ('choice','dialogue') and key.casefold() in self.choice_labels() or bool(literal(key,role)) or wolf_plain(key) and
+             (role=='choice' or JP.search(key) or ' ' in key or not re.fullmatch(r'[A-Z][a-z]+',key)
+              or role=='dialogue' and key in contextual
+@@ -521,6 +549,8 @@
+         if role!='dialogue':return frozenset()
+         contextual=set();seen_prose=False;line_break=False
+         parsed=list(parts(text,self.names))
++        if text in self.speaker37_bodies:
++            contextual.update(k for active,k in parsed if active and wolf_plain(k) and not self.protected(k))
+         # Function words can be short first fragments before a formatting
+         # code. Require an actual adjacent prose fragment or a speaker plus
+         # prose; standalone title-cased names still stay protected.
+@@ -546,6 +576,10 @@
+         if role=='dialogue':
+             plans.append([(active,k,k) for active,k in parts(text,self.names)])
+             plans.append(list(sentence_plan(text,self.names)))
++            key=self.speaker37_context(text)
++            if key:
++                contextual=[(True,text,key)]
++                if contextual not in plans:plans.append(contextual)
+         return plans
+     def plan_keys(self,role,plan,contextual):
+         return list(dict.fromkeys((role,key) for active,_,key in plan if active and self.eligible(role,key,contextual)))
+@@ -567,6 +601,14 @@
+                 if group and all(self.prior(*k) for k in group) and self.lookup(role,text,preserve_breaks=preserve_breaks)!=text:
+                     self.last_primary_keys=tuple(group)
+                     return group
++            # Only schedule a new whole-body key when the existing memory
++            # cannot supply a complete, fitting dialogue. Do not regenerate
++            # the thousands of already translated fields.
++            key=self.speaker37_context(text)
++            if key:
++                item=(role,key);self.speaker37_context_keys.add(item)
++                self.last_primary_keys=(item,)
++                return list(dict.fromkeys([item]+[k for group in groups for k in group]))
+             return list(dict.fromkeys(k for group in groups for k in group))
+         old=Bank.segments(self,role,text)
+         keys=list(dict.fromkeys(k for k in groups[0]+old if k[1].strip() not in LANGUAGE_IDS))
+@@ -630,7 +672,8 @@
+     def lookup(self,role,text,*,preserve_breaks=False):
+         item=(role,text);self.partial_pairs.discard(item);self.incomplete_pairs.discard(item);self.last_lookup_reason="protected"
+         if text.strip() in LANGUAGE_IDS:return text
+-        actor=speaker(text);found=False;reasons=set()
++        separated=role=='dialogue' and not preserve_breaks and text in self.speaker37_bodies
++        actor='' if separated else speaker(text);found=False;reasons=set()
+         def valid(value):
+             # Imported CSV records must retain their exact physical line
+             # separators. Try another indexed assembly if the contextual
+@@ -645,6 +688,8 @@
+                     len(value)<=max(35,int(len(text)*(4 if JP.search(text) else 2))+5)):return False
+             if english_residual(ESCAPE.sub('',text[len(actor):]),ESCAPE.sub('',value[len(actor):]),self.names):
+                 reasons.add('mixed_language');return False
++            if separated and not self.speaker37_fits(text,value):
++                reasons.add('line_layout');return False
+             return True
+         contextual=self.dialogue_context(role,text)
+         plans=self.plans(role,text)
+@@ -656,7 +701,8 @@
+                     value=self.prior(role,key)
+                     if getattr(self,'my_ui',False) and role=='choice' and value==key and key.casefold() in MY_UI_LABELS:
+                         out.append(src);continue
+-                    localized=display_reflow(src,key,value) if value and value!=key else None
++                    localized=(value if separated and src==text and ' '.join(src.split())==key and value and value!=key
++                               else display_reflow(src,key,value) if value and value!=key else None)
+                     if localized is not None:found=True;out.append(localized);continue
+                     reasons.add('rejected' if (role,key) in self.rejected else 'assembly' if value else 'pending')
+                 else:reasons.add('ambiguous' if role=='dialogue' and re.fullmatch(r'[A-Z][a-z]+',key) else 'filtered')
+@@ -668,6 +714,18 @@
+                 value=join_visible(out)
+                 if valid(value):self.last_lookup_reason="applied";return value
+                 if value!=text:reasons.add("assembly")
++        if separated:
++            key=self.speaker37_context(text)
++            if key and 'line_layout' in reasons:
++                whole=(role,key);self.speaker37_context_keys.add(whole)
++                # Only independently validated complete alternatives. Never
++                # truncate words or modify the speaker row to force a fit.
++                for (candidate,) in self.db.execute('SELECT dst FROM wolf_fit WHERE k=? ORDER BY length(dst)',(self.key(*whole),)):
++                    if self.acceptable(key,candidate) and not quality_reason(key,candidate,role) and valid(candidate):
++                        self.last_lookup_reason='applied';return candidate
++                if self.prior(*whole):
++                    from wolf_text import width
++                    self.queue_fit(whole,max(66,width(text))*max(3,len(text.splitlines())))
+         if role=='dialogue':
+             if found:self.incomplete_pairs.add(item)
+             self.last_lookup_reason=next((v for v in ("mixed_language","rejected","pending","ambiguous","filtered","line_layout","assembly") if v in reasons),"protected")
+--- a/conectar/integrado/wolf_text.py
++++ b/conectar/integrado/wolf_text.py
+@@ -851,8 +851,23 @@
+     cols=max(66,width(body));rows=max(3,len(body.splitlines()))
+     if width(dst)>cols or len(dst.splitlines())>rows:
+         if ESCAPE.search(body+dst):return None
+-        dst=wrap_dialogue(body,dst,cols,rows)
+-        if dst is None:return None
++        # The body already excludes the name. Do not run the generic
++        # speaker inference on its first line (which may resemble a name).
++        paragraphs=re.split(r'((?:\r\n|\r|\n)[ \t]*(?:\r\n|\r|\n)(?:(?:[ \t]*)(?:\r\n|\r|\n))*)',dst)
++        result=[]
++        for i,paragraph in enumerate(paragraphs):
++            if i%2:result.append(paragraph);continue
++            lines=[];line=''
++            for word in paragraph.split():
++                if width(word)>cols:return None
++                candidate=(line+' '+word).strip()
++                if line and width(candidate)>cols:lines.append(line);line=word
++                else:line=candidate
++            if line:lines.append(line)
++            result.append('\n'.join(lines))
++        wrapped=''.join(result)
++        if wrapped.split()!=dst.split():return None
++        dst=wrapped
+     if width(dst)>cols or len(dst.splitlines())>rows:return None
+     return header+sep+dst.replace('\r\n','\n').replace('\r','\n').replace('\n',sep)
+ 
+--- a/conectar/integrado/adaptadores.py
++++ b/conectar/integrado/adaptadores.py
+@@ -589,6 +589,7 @@
+             self.worker['opening_resources']=opening_priority(self.docs)
+             if self.worker.get('speaker36_verified'):
+                 self.worker['speaker36_fields']=sum(len(getattr(d,'speaker36_slots',{})) for d in self.docs.values())
++                self.worker['speaker37_roles_unprotected']=self.bank.register_speaker37(self.docs.values())
+                 for path,d in self.docs.items():
+                     if path.suffix.casefold()=='.mps' and path.stem.casefold()=='op':
+                         d.opening_rank=0;d.slots.priority.update(a for a,_,r,_ in d.slots if r in ('dialogue','choice','picture'))
+@@ -614,7 +615,7 @@
+         inactive_folders=set(getattr(self,'wolf_locale_sources',{}))- {getattr(self,'wolf_basic_folder','BasicData')}
+         def active_resource(p):
+             return not (self.slug=='WOLF' and p.parent.name in inactive_folders and p.parent.parent.name=='Data')
+-        for target,doc in sorted(self.docs.items(),key=lambda item:(not active_resource(item[0]),0 if self.slug=='WOLF' and getattr(item[1],'opening_rank',1)==0 else 1)):
++        for target,doc in sorted(self.docs.items(),key=lambda item:(not active_resource(item[0]),0 if self.slug=='WOLF' and self.worker.get('speaker36_verified') and item[0].stem.casefold()=='op' else 1 if self.slug=='WOLF' and getattr(item[1],'opening_rank',1)==0 else 2)):
+             first=0;scene_first=0;slot_keys={}
+             static=self.slug=='WOLF' and (not isinstance(doc,ExternalCatalog) or getattr(doc,'native_static',False)) and target.suffix.lower()!='.mps'
+             for start,_,role,text in doc.slots:
+@@ -684,7 +685,7 @@
+                         ordered.setdefault(k,None)
+                     # Fit retries can change a choice that already had a
+                     # translation; maintain its affected-file index too.
+-                    if not known or self.slug=='WOLF' and k[0]=='choice':
++                    if not known or self.slug=='WOLF' and (k[0]=='choice' or k in getattr(self.bank,'speaker37_context_keys',())):
+                         if not self.slots[k] or self.slots[k][-1]!=target:self.slots[k].append(target)
+             if self.slug=='WOLF':self.wolf_diag_keys[target]=slot_keys
+             if self.slug=='WOLF' and isinstance(doc,ExternalCatalog):
+@@ -740,7 +741,9 @@
+         if self.slug=='WOLF':
+             if self.wolf_interaction_keys:
+                 wanted=set(self.wolf_interaction_keys)
+-                ordered_pending=[k for k in self.wolf_interaction_keys if k in ordered]
++                first_open=list(openers) if self.worker.get('speaker36_verified') else []
++                wanted.update(first_open)
++                ordered_pending=list(dict.fromkeys((*first_open,*(k for k in self.wolf_interaction_keys if k in ordered))))
+                 ordered_pending.extend(k for k in self.pending if k not in wanted)
+                 self.pending.clear();self.pending.extend(ordered_pending)
+             self.worker['interaction_scan_revision']=31
+@@ -749,7 +752,7 @@
+             self.worker['observed_miss_priority_keys']=len(visible_misses)
+             self.wolf_opening=opening_all
+             self.wolf_repair=list(completions);self.wolf_static_keys=list(static_keys);self.wolf_keys=all_keys;self.wolf_all_static=all_static
+-            self.wolf_start_priority=dict.fromkeys(k for k in (*opening_all,*list(completions)[:128],*list(scene_heads)[:96],*list(heads)[:48]) if not page_mode or k in page_primary)
++            self.wolf_start_priority=dict.fromkeys(k for k in (*opening_all,*list(completions)[:128],*list(scene_heads)[:96],*list(heads)[:48]) if not page_mode or k in page_primary or self.worker.get('speaker36_verified') and k in opening_all)
+             self.worker.update(opening_keys=len(opening_all),opening_pending=len(set(openers)|set(secondary_openers)),repair_pending=len(completions),static_pending=len(static_keys),startup_pending=sum(not self.bank.prior(*k) for k in self.wolf_start_priority))
+         self.flush()
+         if self.slug=='WOLF':self.coverage(True)
+@@ -974,6 +977,13 @@
+                         from wolf_archive import prepare_map_alias_update
+                         sync_alias=prepare_map_alias_update(self.copy,self.side,target,raw)
+                     current=target.read_bytes()
++                    if current!=raw and current!=doc.source and self.worker.get('speaker36_verified') and getattr(doc,'speaker36_slots',{}):
++                        from wolf_launch import merge_speaker37_coverage
++                        merged=merge_speaker37_coverage(doc,current,raw)
++                        if merged:
++                            raw,doc.applied_offsets=merged
++                            count=len(doc.applied_offsets);options=sum(a in doc.applied_offsets and role=='choice' for a,_,role,_ in doc.slots)
++                            doc.probe_pairs=[]
+                     if current!=raw and verified_queue and current!=doc.source:
+                         from wolf_launch import retained_slot_coverage
+                         previous=retained_slot_coverage(doc,current)
+@@ -1061,6 +1071,9 @@
+             for d in self.wolf_doc_misses.values():
+                 for k,v in d.items():misses[k]+=v
+             self.worker['unmodified_candidates']=dict(misses)
++            if self.worker.get('speaker36_verified'):
++                self.worker['speaker37_fields_unwritten']=sum(len(getattr(d,'speaker36_slots',{}))-len(set(getattr(d,'speaker36_slots',{}))&set(getattr(d,'applied_offsets',()))) for p,d in self.docs.items() if p in self.wolf_disk_verified)
++                self.worker['speaker37_opening_unwritten']=sum(len(getattr(d,'speaker36_slots',{}))-len(set(getattr(d,'speaker36_slots',{}))&set(getattr(d,'applied_offsets',()))) for p,d in self.docs.items() if p in self.wolf_disk_verified and p.stem.casefold()=='op')
+             self.worker['partial_candidates']=sum(getattr(self,'wolf_doc_partial',{}).values())
+             self.worker['dialogue_wrapped']=sum(getattr(d,'wrapped',0) for d in self.docs.values())
+             self.worker['fit_alternatives']=sum(getattr(d,'fit_alternatives',0) for d in self.docs.values())
+@@ -1232,7 +1245,7 @@
+             if self.slug=='WOLF':
+                 self.worker['pending']=len(self.pending)
+                 mode=startup_mode(self.wolf_policy,len(self.pending),self.worker.get('variable_dialogues',0),self.worker.get('startup_pending',0),self.worker.get('static_pending',0)) if warm else self.worker.get('startup_policy','cached')
+-                if warm and not startup and not offline and self.worker.get('verified_mixed_page_queue'):
++                if warm and not startup and not offline and (self.worker.get('verified_mixed_page_queue') or self.worker.get('speaker36_verified') and self.worker.get('opening_pending')):
+                     mode='verified-entry'
+                 if offline:
+                     mode='all-indexed'
+--- a/conectar/integrado/wolf_launch.py
++++ b/conectar/integrado/wolf_launch.py
+@@ -404,7 +404,7 @@
+     # order; do not scatter the first 12 lines across hundreds of pages.
+     primary=set(primary);out={}
+     for key in opening:
+-        if key in primary:out.setdefault(key,None)
++        if key in ordered:out.setdefault(key,None)
+     for key in list(ui)[:96]:
+         if key in primary:out.setdefault(key,None)
+     buckets={}
+@@ -491,3 +491,33 @@
+         if not actual or not previous<actual:return None
+         return raw,actual
+     except (ValueError,IndexError,UnicodeError,OSError):return None
++
++def merge_speaker37_coverage(doc,current,proposal):
++    """Keep already written, structurally proven complete display fields
++    while adding recovered ones. Works with verified compressed maps too."""
++    from wolf_text import Resource,speaker36_parts,speaker36_layout
++    import struct
++    if not isinstance(doc,Resource) or not doc.speaker36_slots or doc.slots.layout or doc.slots.menu_groups:return None
++    try:
++        previous=retained_slot_coverage(doc,current);proposed=retained_slot_coverage(doc,proposal)
++        if previous is None or proposed is None:return None
++        missing=previous-proposed
++        if not missing:return proposal,proposed
++        old,new=doc.reopen(current),doc.reopen(proposal)
++        chunks=[];pos=0
++        for (a,*_),prior,updated in zip(doc.slots,old.slots,new.slots):
++            if a not in missing:continue
++            if a in doc.speaker36_slots:
++                old_parts=speaker36_parts(prior[3])
++                if not old_parts or speaker36_layout(doc.speaker36_slots[a],old_parts[2],doc.codec,doc.ascii_compat)!=prior[3]:continue
++            i,j=updated[:2];p,q=prior[:2]
++            chunks.extend((new.body[pos:i],old.body[p:q]));pos=j
++        chunks.append(new.body[pos:]);payload=b''.join(chunks)
++        if doc.compressed:
++            from lz4.block import compress
++            block=compress(payload,store_size=False)
++            raw=doc.prefix+struct.pack('<II',len(payload),len(block))+block
++        else:raw=doc.prefix+payload
++        actual=retained_slot_coverage(doc,raw)
++        return (raw,actual) if actual is not None and proposed<=actual else None
++    except (ValueError,IndexError,UnicodeError,OSError):return None
+--- a/conectar/integrado/lectura.py
++++ b/conectar/integrado/lectura.py
+@@ -42,7 +42,7 @@
+         self.live=dict(connected=False,resource_replacements=0,resource_choices=0,native_replacements=0,native_choices=0,
+                        skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
+         self.worker=dict(state='starting',reason='',last_error='',messages=0,choices=0,indexed=0,pending=0)
+-        if self.slug=='WOLF':self.worker['build_revision']='V36.0-WOLF-Dialogos'
++        if self.slug=='WOLF':self.worker['build_revision']='V37.0-WOLF-Cobertura'
+         self.opus=dict(ready=False,state='standby',translated=0,cached=0,rejected=0,dictionary=0,errors=0)
+         self.detail=False;self.startup_deadline=self.t0+15.0;self.wolf_persist_lock=threading.Lock()
+     def persist(self,force=False):
+@@ -73,7 +73,7 @@
+     def panel(self):
+         l,o,w=self.live,self.opus,self.worker
+         return '\n'.join(t for t in (
+-            'IA Traductora | '+self.worker.get('engine_family',self.slug)+(' V36.0' if self.slug=='WOLF' else '')+' | F10',
++            'IA Traductora | '+self.worker.get('engine_family',self.slug)+(' V37.0' if self.slug=='WOLF' else '')+' | F10',
+             'OPUS '+o['state']+' · '+w['state'],
+             ('Bakin '+w['runtime_version']+' · '+w.get('language_hint','')+'→ES') if w.get('runtime_version') else '',
+             ('JVM · '+w.get('runtime_mode','')+' · Catálogo '+str(w.get('catalog_entries',0))) if w.get('engine_family')=='Java/libGDX' else '',
+@@ -96,6 +96,7 @@
+             f"Cambio de ruta: {w.get('native_locale_next_boot') or w.get('native_route_requested') or '?'} · Reabrir IA" if self.slug=='WOLF' and w.get('native_locale_restart_required') else '',
+             f"Bloques {w.get('page_primary_pending',0)} · Alternativas {w.get('page_alternate_pending',0)}" if self.slug=='WOLF' and w.get('page_queue_enabled') else '', 
+             f"Perfil: nombre separado {w.get('speaker36_fields',0)} | Fuente {w.get('accent_mode','')}" if self.slug=='WOLF' and w.get('speaker36_verified') else '',
++            f"Campos inicio sin cambio {w.get('speaker37_opening_unwritten',0)} | Total {w.get('speaker37_fields_unwritten',0)}" if self.slug=='WOLF' and w.get('speaker36_verified') and 'speaker37_fields_unwritten' in w else '',
+             f"Reflujo {w.get('dialogue_wrapped',0)} · Bloques incompletos {w.get('dialogue_incomplete',0)}" if self.slug=='WOLF' else '',
+             f"Rutas multimedia {w.get('legacy_asset_aliases',0)} · No resueltas {w.get('legacy_asset_unresolved',0)}" if self.slug=='WOLF' and (w.get('legacy_asset_aliases') or w.get('legacy_asset_unresolved')) else '',
+             f"Catálogos {w.get('external_catalog_files',0)} · Textos {w.get('external_catalog_slots',0)}" if w.get('external_catalog_files') and not w.get('legacy_evtext_files') else '',
+--- a/conectar/integrado/wolf_fast_start.py
++++ b/conectar/integrado/wolf_fast_start.py
+@@ -16,7 +16,7 @@
+ HEX=re.compile(r'[a-f0-9]{64}')
+ TEXT_EXT={'.mps','.dat','.project','.txt','.csv','.tsv','.json','.data','.wolf'}
+ FIXED_FOLDERS=('MapData','Text','Evtext','AddLanguage','EventCSV')
+-STATS=('speaker36_verified','speaker36_fields','accent_mode','mixed_prepared_v35','native_basic_mode','archive_phase','archive_formats','native_status','native_core_files',
++STATS=('speaker37_roles_unprotected','speaker37_fields_unwritten','speaker37_opening_unwritten','speaker36_verified','speaker36_fields','accent_mode','mixed_prepared_v35','native_basic_mode','archive_phase','archive_formats','native_status','native_core_files',
+        'native_locale_core','native_companion_status','catalog_imports','legacy_path_acp','legacy_path_aliases',
+        'legacy_path_unresolved','legacy_asset_aliases','legacy_asset_unresolved','disk_verified_resources',
+        'opening_pending','static_pending','candidate_keys','unresolved_keys','rejected_keys','npc_script_fields',
+@@ -155,7 +155,7 @@
+         rel=path.relative_to(ad.copy).as_posix()
+         if rel in private:ready[rel]=list(counts)
+     script_aliases=sorted(getattr(ad,'wolf_script_alias_sources',()) or ())
+-    record=dict(schema=1,layout_revision=36,game=ad.sha,content=identities[folder],identities=identities,
++    record=dict(schema=1,layout_revision=37,game=ad.sha,content=identities[folder],identities=identities,
+                 related=list(dict.fromkeys((*getattr(ad,'wolf_related_content',()),*identities.values()))),folder=folder,
+                 locales={f:source_label(ad,p) for f,p in locales.items()},catalog=catalog,
+                 source_stamps=sources,private_stamps=private,exe_stamp=stamp,aliases=aliases,legacy_scripts=legacy_scripts,ready_resources=ready,script_aliases=script_aliases,
