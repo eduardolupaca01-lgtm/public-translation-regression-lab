@@ -9,6 +9,9 @@ COOKIE=struct.Struct('!8sIIII64s')
 ENTRY=struct.Struct('!IIIIBB')
 MAGIC=b'MEI\014\013\012\013\016'
 MODULES=('adaptadores','wolf_text','wolf_launch','wolf_export_runtime','wolf_fast_start')
+SOURCE_MODULES={'adaptadores','memoria','regiones','calidad_ja','pantalla','bakin_dic','bakin_espacio','bakin_inicio','bakin_probe','bakin_texto','java_probe','java_text'}
+def project_modules(root):
+    return SOURCE_MODULES|{p.stem for p in root.glob('wolf_*.py')}
 def compile_source(root,name):
     return marshal.dumps(compile((root/(name+'.py')).read_bytes(),name+'.py','exec',dont_inherit=True,optimize=0))
 def patch_pyz(raw,root):
@@ -17,14 +20,16 @@ def patch_pyz(raw,root):
     original=marshal.loads(raw[off:]);is_dict=isinstance(original,dict)
     items=list(original.items()) if is_dict else list(original)
     header_len=min(pos for _,(_,pos,length) in items if length and pos>=12)
-    out=bytearray(raw[:header_len]);new=[];seen=set()
+    out=bytearray(raw[:header_len]);new=[];seen=set();wanted=project_modules(root)
     for name,(typecode,pos,length) in items:
-        if name in MODULES:
+        if name in wanted:
             assert typecode==0 and name not in seen
             data=zlib.compress(compile_source(root,name),9);seen.add(name)
         else:data=raw[pos:pos+length]
         new.append((name,(typecode,len(out),len(data))));out.extend(data)
-    assert seen==set(MODULES),seen
+    for name in sorted(wanted-seen):
+        data=zlib.compress(compile_source(root,name),9);new.append((name,(0,len(out),len(data))));out.extend(data)
+    assert {n for n,_ in new}>=set(MODULES)
     struct.pack_into('!I',out,8,len(out))
     out.extend(marshal.dumps(dict(new) if is_dict else new))
     return bytes(out)
@@ -45,6 +50,8 @@ def patch(raw,root):
             decoded=patch_pyz(decoded,root);uncompressed=len(decoded);blob=zlib.compress(decoded,9) if flag else decoded;patched.add('pyz')
         elif typ==ord('s') and name in ('lectura','lectura.py'):
             assert 'lectura' not in patched
+            previous=zlib.decompress(blob) if flag else blob
+            assert len(previous)==uncompressed
             decoded=compile_source(root,'lectura');uncompressed=len(decoded);blob=zlib.compress(decoded,9) if flag else decoded;patched.add('lectura')
         toc.extend(ENTRY.pack(size,len(data),len(blob),uncompressed,flag,typ));toc.extend(nameblock);data.extend(blob);i+=size
     assert i==limit and patched=={'pyz','lectura'},patched
