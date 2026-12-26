@@ -3,6 +3,9 @@
 global.IA24Base = System.exePath + "__IA_SESSION_PATH__";
 global.IA24Texts = %[];
 global.IA24Wait = %[];
+global.IA24AnswerPaths = %[];
+global.IA24PollCount = %[];
+global.IA24PollAt = %[];
 global.IA24Scene = 0;
 global.IA24WaitEnabled = __IA_WAIT_ENABLED__;
 global.IA24Prepared = 0;
@@ -22,6 +25,28 @@ global.IA24Read = function(path) {
     }
     return s;
 };
+// KiriKiri caches unsuccessful storage lookups by the original name.
+ // Use bounded, equivalent local-path spellings that normalize to the same
+ // file, without clearing the game's archive caches or resource paths.
+global.IA24Alias = function(path, serial) {
+    var prefix=Storages.extractStoragePath(path);
+    var name=Storages.extractStorageName(path);
+    var alias=prefix;
+    for(var i=0;i<(serial%80);i++) alias+="./";
+    return alias+name;
+};
+global.IA24Answer = function(id) {
+    if(global.IA24AnswerPaths[id]!==void) return global.IA24AnswerPaths[id];
+    var n=global.IA24PollCount[id];
+    if(n===void) n=0;
+    global.IA24PollCount[id]=n+1;
+    var fn=global.IA24Alias(global.IA24Base+"answers/"+id+".txt",n);
+    if(Storages.isExistentStorage(fn)) {
+        global.IA24AnswerPaths[id]=fn;
+        return fn;
+    }
+    return "";
+};
 global.IA24Stats = function() {
     try { [global.IA24Scene,global.IA24Prepared,global.IA24Applied,global.IA24Choices,global.IA24Fallback,global.IA24Errors].save(global.IA24Base+"state.txt"); } catch(e) {}
 };
@@ -30,15 +55,15 @@ global.IA24Text = function(id, choice) {
     if(src===void) return "";
     var result=src;
     try {
-        var fn=global.IA24Base+"answers/"+id+".txt";
-        if(Storages.isExistentStorage(fn)) {
+        var fn=global.IA24Answer(id);
+        if(fn!="") {
             var t=global.IA24Read(fn);
             if(t!="" && t.indexOf("[")==-1 && t.indexOf("]")==-1 && t.indexOf("\\")==-1 && t.indexOf("\r")==-1 && t.indexOf("\n")==-1) {
                 result=t;
             }
         }
     } catch(e) { global.IA24Errors++; }
-    global.IA24Wait[id]=void;
+    global.IA24Wait[id]=void; global.IA24PollAt[id]=void;
     if(result!=src) { global.IA24Applied++; if(choice) global.IA24Choices++; }
     else global.IA24Fallback++;
     global.IA24Stats();
@@ -48,9 +73,11 @@ global.IA24WaitTag = function(elm) {
     try {
         var id=elm.key;
         if(global.IA24Texts[id]===void) return 0;
-        var fn=global.IA24Base+"answers/"+id+".txt";
-        if(Storages.isExistentStorage(fn)) return 0;
         var now=System.getTickCount();
+        if(global.IA24PollAt[id]===void || now>=global.IA24PollAt[id]) {
+            global.IA24PollAt[id]=now+45;
+            if(global.IA24Answer(id)!="") return 0;
+        }
         if(global.IA24Wait[id]===void) {
             global.IA24Wait[id]=now+3000;
             [id].save(global.IA24Base+"requests/"+id+".rq");
@@ -78,15 +105,22 @@ global.IA24Scenario = function(name) {
         // Only parser work; never wait for all translations or a whole scene.
         global.IA24Stage="await-parse";
         var limit=System.getTickCount()+1400;
-        while(!Storages.isExistentStorage(path+".ks") && System.getTickCount()<limit) {}
-        if(!Storages.isExistentStorage(path+".ks") || !Storages.isExistentStorage(path+".map")) { global.IA24Stage="parse-timeout"; global.IA24Stats(); return original; }
+        var nextPoll=0, serial=0, sceneFile="";
+        while(System.getTickCount()<limit) {
+            var now=System.getTickCount();
+            if(now<nextPoll) continue;
+            nextPoll=now+40;
+            var probe=global.IA24Alias(path+".ks",serial++);
+            if(Storages.isExistentStorage(probe)) { sceneFile=probe; break; }
+        }
+        if(sceneFile=="" || !Storages.isExistentStorage(path+".map")) { global.IA24Stage="parse-timeout"; global.IA24Stats(); return original; }
         global.IA24Stage="read-map";
         var map=new Array();
         map.load(path+".map");
         if(map.count%2!=0) { global.IA24Stage="odd-map:"+map.count; return original; }
         for(var i=0;i<map.count;i+=2) global.IA24Texts[map[i]]=map[i+1];
         global.IA24Stage="read-transformed";
-        var text=global.IA24Read(path+".ks");
+        var text=global.IA24Read(sceneFile);
         global.IA24Stage="prepared";
         global.IA24Prepared++;
         global.IA24Stats();
