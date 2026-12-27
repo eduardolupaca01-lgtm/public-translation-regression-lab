@@ -164,6 +164,13 @@ def thumb(img):
     from PIL import Image
     return img.convert('L').resize((40,24),Image.Resampling.BILINEAR).tobytes()
 
+def sample_label(img,rect):
+    # Ignore the unpainted corners of a rounded button. They belong to the
+    # game, so comparing them to transparent black would miss a screen echo.
+    l,t,r,b=rect
+    pad=min(3,(b-t)//4,(r-l)//4)
+    return thumb(img.crop((l+pad,t+pad,r-pad,b-pad)).convert('RGB'))
+
 def signature(img,line):
     from PIL import Image,ImageFilter
     _,x,y,w,h=line
@@ -278,7 +285,7 @@ class Visual:
         img=ImageGrab.grab(bbox=tuple(b),all_screens=True,include_layered_windows=False)
         if not self.fg():return
         now=time.monotonic()
-        if self.samples and any(same(thumb(img.crop(rect)),key,2) for rect,key in self.samples):
+        if self.samples and any(same(sample_label(img,rect),key,2) for rect,key in self.samples):
             # Some compositors include layered windows even without CAPTUREBLT.
             # Never translate our own output. Request the game client alone,
             # off the UI thread, with a single outstanding request.
@@ -359,7 +366,7 @@ class Visual:
         out,n,nofit,rects=render(img,groups,self.work.lookup,self.badge)
         self.no_fit=nofit
         if n and self.fg() and self.layer.paint(out,box):
-            self.samples=[(rect,thumb(out.crop(rect).convert('RGB'))) for rect in rects]
+            self.samples=[(rect,sample_label(out,rect)) for rect in rects]
             self.applied=n;self.max_visible=max(self.max_visible,n)
             previous=self.render_key[1] if self.render_key else ()
             self.dialogue_visible=0

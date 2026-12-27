@@ -103,6 +103,7 @@ jobs:
           python test_windows_ocr.py
           python prepare_hud.py
           python test_live_windows.py
+          python test_opus_windows.py
           $dep=Join-Path $env:RUNNER_TEMP "kirikiri-launcher"
           $ocrPath=(Resolve-Path "ocr.ps1").Path
           $bridgePath=(Resolve-Path "bridge.tjs").Path
