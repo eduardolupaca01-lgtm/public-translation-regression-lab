@@ -72,7 +72,7 @@ try {
 System.exit();
 '''.replace('KEY_ONE',k).replace('KEY_TWO',c).replace('KEY_COLD',cold)
         (data/'startup.tjs').write_bytes(encode(ts))
-        start=time.monotonic();proc=subprocess.Popen([str(engine),session.argument(),'-debugwin=no'],cwd=root,env=clean_environment())
+        start=time.monotonic();proc=subprocess.Popen([str(engine),session.argument(compact=True),'-debugwin=no'],cwd=root,env=clean_environment())
         try:
             while time.monotonic()-start<20 and not (root/'neutral-result.txt').exists() and proc.poll() is None:time.sleep(.05)
             result=root/'neutral-result.txt'

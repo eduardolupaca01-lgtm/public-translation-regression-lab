@@ -49,7 +49,19 @@ def run():
                 assert n>=4 and nofit==0,(n,nofit,lines)
                 assert all(not (a[0]<b[2] and a[2]>b[0] and a[1]<b[3] and a[3]>b[1]) for i,a in enumerate(rects) for b in rects[i+1:])
                 print('KIRIKIRI_REAL_OCR_BITMAP_MENU_FOUR_SEPARATE_LABELS_OK',flush=True)
+                from visual import scan_frame,ui_label,bounds
+                graphic=Image.new('RGB',(1600,900),'#655340');draw=ImageDraw.Draw(graphic)
+                italic=ImageFont.truetype(str(Path(os.environ['WINDIR'])/'Fonts'/'segoeuii.ttf'),44)
+                for yy,label in [(245,'Keep going'),(445,'Go back')]:
+                    draw.rounded_rectangle((430,yy-16,1170,yy+80),radius=10,fill='#1b1921')
+                    draw.text((600,yy),label,font=italic,fill='white',stroke_width=1,stroke_fill='black')
+                focused,passes,found=scan_frame(ocr,graphic,p.parent)
+                assert passes>=1 and found>=2,(passes,found)
+                values=[bounds(g)[0].lower() for g in focused]
+                assert any('keep going' in v for v in values) and any('go back' in v for v in values),values
+                _,n,_,rects=render(graphic,focused,lambda _:None)
+                assert n>=2
+                print('KIRIKIRI_REAL_FOCUSED_ITALIC_OPTIONS_OK',passes,found,flush=True)
         finally:ocr.close()
     finally:layer.close();root.destroy()
 if __name__=='__main__':run()
-

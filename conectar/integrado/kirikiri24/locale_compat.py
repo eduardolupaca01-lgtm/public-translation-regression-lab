@@ -1,0 +1,40 @@
+"""Opt-in-by-installation Japanese locale for legacy x86 programs only.
+Uses an unchanged, hash-pinned official Locale Emulator release, privately.
+No system locale change, no elevation, no installer, no updater.
+"""
+import hashlib,io,os,struct,tempfile,zipfile,sys,subprocess
+from pathlib import Path
+from winlaunch import clean_environment,legacy_ansi,representable,LaunchPath
+LE_HASH='808ff584426d52cc775ad6406da00622f454be95bd4c8fbca42eef4b7235ad5c'
+LE_GUID='6a97aa5c-d8ae-42d3-8e20-b63d9f8a67ce'
+LE_FILES={'LEProc.exe','LECommonLibrary.dll','LoaderDll.dll','LocaleEmulator.dll'}
+LE_CONFIG=f'''<?xml version="1.0" encoding="utf-8"?>
+<LEConfig><Profiles><Profile Name="IA Japanese" Guid="{LE_GUID}" MainMenu="false"><Parameter></Parameter><Location>ja-JP</Location><Timezone>Tokyo Standard Time</Timezone><RunAsAdmin>false</RunAsAdmin><RedirectRegistry>true</RedirectRegistry><IsAdvancedRedirection>false</IsAdvancedRedirection><RunWithSuspend>false</RunWithSuspend></Profile></Profiles></LEConfig>'''
+
+def x86(raw):
+    try:
+        p=struct.unpack_from('<I',raw,0x3c)[0]
+        return raw[:2]==b'MZ' and raw[p:p+4]==b'PE\0\0' and struct.unpack_from('<H',raw,p+4)[0]==0x14c
+    except (struct.error,IndexError):return False
+
+def needs_locale(exe,raw,acp,forced=False):
+    return x86(raw) and (forced or legacy_ansi(raw) and not representable(exe,acp) and representable(exe,932))
+
+class Locale:
+    def __init__(self,archive=None):
+        src=Path(archive or Path(getattr(sys,'_MEIPASS',Path(__file__).parent))/'Locale.Emulator.2.5.0.1.zip')
+        data=src.read_bytes()
+        if hashlib.sha256(data).hexdigest()!=LE_HASH:raise ValueError('LOCALE_JP_HASH')
+        self.tmp=tempfile.TemporaryDirectory(prefix='ia-kiri-locale-')
+        self.root=Path(self.tmp.name)
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                for n in LE_FILES:
+                    matches=[q for q in z.infolist() if Path(q.filename).name==n and not q.is_dir()]
+                    if len(matches)!=1 or matches[0].file_size>4<<20:raise ValueError('LOCALE_JP_COMPONENT')
+                    (self.root/n).write_bytes(z.read(matches[0]))
+            (self.root/'LEConfig.xml').write_text(LE_CONFIG,encoding='utf-8')
+        except Exception:self.close();raise
+    def spawn(self,exe,flags=()):
+        return subprocess.Popen([str(self.root/'LEProc.exe'),'-runas',LE_GUID,str(exe),*flags],cwd=str(Path(exe).parent),env=clean_environment())
+    def close(self):self.tmp.cleanup()

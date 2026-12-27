@@ -78,6 +78,38 @@ class Tests(unittest.TestCase):
         self.assertEqual((n,no),(4,0))
         self.assertTrue(all(rects[i][2]<=rects[i+1][0] for i in range(3)))
         self.assertEqual(scale_rows([row],2,2)[0]['words'][0]['x'],5)
+    def test_option_display_catalog_readonly(self):
+        from option_catalog import labels_from_display_tables,option_key
+        s='var labels = ["", "1", "Explore the forest", "2", "Return home", "99", ""];\ndrawText(10, 5, labels[index+1], 0xffffff);'
+        self.assertEqual(labels_from_display_tables(s),{'Explore the forest','Return home'})
+        self.assertFalse(labels_from_display_tables(s.replace('drawText','jump')))
+        self.assertEqual(option_key("Let's continue..."),option_key("Let’s continue"))
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);p=root/'plugin_ks';p.mkdir();f=p/'display.ks';f.write_text(s)
+            before=f.read_bytes();c=Catalog(root,prefetch_only=True)
+            self.assertEqual(len(c.option_labels),2);self.assertEqual(f.read_bytes(),before)
+    def test_focused_choices_independent_and_mapped(self):
+        from PIL import Image
+        from visual import focus_crops,offset_rows,merge_regions,ui_label
+        img=Image.new('RGB',(1600,900),'#263244')
+        crops=list(focus_crops(img,0));self.assertEqual(len(crops),2)
+        c,(x,y,r,b),sx,sy=crops[0]
+        row={'text':'Keep going','x':100,'y':140,'w':200,'h':40}
+        projected=offset_rows([row],x,y,sx,sy)[0]
+        self.assertGreater(projected['x'],x)
+        self.assertGreater(projected['y'],y)
+        self.assertEqual(ui_label("Let’s keep going..."),'Sigamos')
+        self.assertEqual(len(group_lines([('Explore the forest',25,30,220,20),('Return home',25,55,150,20)])),2)
+        self.assertEqual(len(merge_regions([('Keep',100,100,50,22)],[('Keep going',100,100,120,22)])),1)
+    def test_locale_only_legacy_x86(self):
+        import struct
+        from locale_compat import needs_locale
+        raw=bytearray(256);raw[:2]=b'MZ';struct.pack_into('<I',raw,0x3c,0x80);raw[0x80:0x84]=b'PE\0\0';struct.pack_into('<H',raw,0x84,0x14c)
+        raw+=b'GetModuleFileNameA GetCommandLineA'
+        self.assertTrue(needs_locale('C:/game/日本.exe',raw,1252))
+        self.assertFalse(needs_locale('C:/game/latin.exe',raw,1252))
+        self.assertFalse(needs_locale('C:/game/日本.exe',raw,932))
+        struct.pack_into('<H',raw,0x84,0x8664);self.assertFalse(needs_locale('C:/game/日本.exe',raw,1252))
     def test_ansi_alias_preserves_original(self):
         from winlaunch import compatible_path,same_file
         with tempfile.TemporaryDirectory() as d:

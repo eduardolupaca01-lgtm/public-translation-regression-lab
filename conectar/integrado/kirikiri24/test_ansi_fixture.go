@@ -4,6 +4,7 @@ package main
 
 import (
     "os"
+    "strconv"
     "syscall"
     "unsafe"
 )
@@ -18,5 +19,12 @@ func main() {
     h, _, _ := k.NewProc("CreateFileA").Call(uintptr(unsafe.Pointer(&buf[0])), 0x80000000, 7, 0, 3, 0, 0)
     if h == ^uintptr(0) { os.Exit(3) }
     k.NewProc("CloseHandle").Call(h)
+    acp,_,_ := k.NewProc("GetACP").Call()
+    if err := os.WriteFile("ansi-acp.txt", []byte(strconv.Itoa(int(acp))), 0600); err != nil { os.Exit(5) }
+    cmd,_,_ := k.NewProc("GetCommandLineA").Call()
+    if cmd == 0 { os.Exit(6) }
+    var args []byte
+    for i:=uintptr(0); i<32768; i++ { v:=*(*byte)(unsafe.Pointer(cmd+i)); if v==0 {break}; args=append(args,v) }
+    if err := os.WriteFile("ansi-args.txt", args, 0600); err != nil {os.Exit(7)}
     if err := os.WriteFile("ansi-started.txt", buf[:n], 0600); err != nil { os.Exit(4) }
 }

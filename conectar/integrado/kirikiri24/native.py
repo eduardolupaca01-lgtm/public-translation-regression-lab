@@ -112,7 +112,9 @@ class Session:
         guard='try { Scripts.execStorage(System.exePath + "'+self.relative+'bridge.tjs"); } catch(e) { try { ["bridge-error"].save(System.exePath + "'+self.relative+'bridge.err"); } catch(e2) {} }'
         write(self.path/'guard.tjs',encode(guard))
         self.known={};self.seen=set();self.pending={};self.written=set();self.preloaded=set();self.locations={};self.orders={};self.response_count=0;self.prefetch_count=0;self.scene_count=0;self.choices=0;self.rejected=0;self.errors=0;self.stop=threading.Event();self.stats={}
-    def argument(self):return "-ovr=Scripts.execStorage(System.exePath+'"+self.relative+"guard.tjs')"
+    def argument(self,compact=False):
+        if not compact:return "-ovr=Scripts.execStorage(System.exePath+'"+self.relative+"guard.tjs')"
+        return "-ovr=Scripts.execStorage(System.exePath+'IA'+$(32)+'"+self.relative[3:]+"guard.tjs')"
     def start(self):
         self.thread=threading.Thread(target=self.loop,daemon=True,name='KAG-native-IPC');self.thread.start()
     def read_input(self,p,limit=MAX_SCENE):

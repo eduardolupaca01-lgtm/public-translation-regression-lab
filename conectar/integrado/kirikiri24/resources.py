@@ -5,6 +5,7 @@ from collections import Counter
 from dataclasses import dataclass
 from xp3 import index,script,write_patch
 from kag import decode,parse,apply,encode,is_scene
+from option_catalog import labels_from_display_tables
 SKIP={'ia traductora','.git','.ia','_ia_traductora'}
 SAVE={'savedata','save','saves','save_data'}
 MAX_FILES=250000;MAX_SCRIPT=16<<20;MAX_TOTAL=192<<20
@@ -62,7 +63,7 @@ def priority(scene):
 
 class Catalog:
     def __init__(self,root,prefetch_only=False):
-        self.prefetch_only=prefetch_only;self.root=Path(root);self.stats=Counter();self.scenes=[];self.graphics=set();self.patch_enabled=False;self.patch_next=None
+        self.prefetch_only=prefetch_only;self.root=Path(root);self.stats=Counter();self.scenes=[];self.graphics=set();self.option_labels=set();self.patch_enabled=False;self.patch_next=None
         self.files=enumerate_files(self.root,save=False);self.signed=any(p.suffix.lower()=='.sig' and (p.name.lower().endswith(('.xp3.sig','.exe.sig','.ks.sig','.tjs.sig'))) for p in self.files)
         self.stats['firmas']=sum(p.suffix.lower()=='.sig' for p in self.files)
         self.stats['xp3']=sum(p.suffix.lower()=='.xp3' for p in self.files)
@@ -75,6 +76,12 @@ class Catalog:
         names={};name_rank={}
         for p in self.files:
             suffix=p.suffix.lower()
+            if self.prefetch_only and suffix in ('.ks','.tjs') and p.stat().st_size<=MAX_SCRIPT and len(self.option_labels)<4000:
+                try:
+                    raw=p.read_bytes()
+                    if b'drawText' in raw or 'drawText'.encode('utf-16le') in raw:
+                        self.option_labels.update(labels_from_display_tables(decode(raw) or ''))
+                except OSError:pass
             if suffix=='.ks' and is_scene(p.relative_to(self.root).as_posix()):
                 n=p.stat().st_size
                 if n>MAX_SCRIPT or used+n>MAX_TOTAL:self.stats['limite']+=1;continue
@@ -109,6 +116,9 @@ class Catalog:
                         t=decode(script(p,rec)) or ''
                         if 'patch.xp3' in t.lower() and 'addAutoPath' in t:self.patch_enabled=True
                     except (ValueError,OSError,OverflowError):pass
+                if self.prefetch_only and ext in ('.tjs','.ks') and not other and not rec[1] and not rec[6] and rec[2]<=MAX_SCRIPT and not is_scene(name) and len(self.option_labels)<4000:
+                    try:self.option_labels.update(labels_from_display_tables(decode(script(p,rec)) or ''))
+                    except (OSError,ValueError,OverflowError):pass
                 if ext!='.ks':continue
                 self.stats['xp3_guiones']+=1
                 if key in names and names[key].casefold()!=name.casefold() and (rank(p)[0]==0 or name_rank.get(key)==rank(p)):blocked.add(key)

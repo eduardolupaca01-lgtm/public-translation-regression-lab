@@ -14,8 +14,15 @@ UI_LABELS={
  'yes':'Sí','no':'No','next':'Siguiente','previous':'Anterior','close':'Cerrar',
  'cancel':'Cancelar','confirm':'Confirmar','ok':'Aceptar','help':'Ayuda','sound':'Sonido',
  'volume':'Volumen','music':'Música','language':'Idioma','play':'Jugar','resume':'Continuar',
+ 'lets keep going':'Sigamos','lets end this here':'Dejémoslo aquí','keep going':'Continuar',
+ 'lets continue':'Continuemos','go back':'Volver','leave':'Salir','stay':'Quedarse',
+ 'accept':'Aceptar','decline':'Rechazar','wait':'Esperar','try again':'Intentar de nuevo',
+ 'lets go':'Vamos','give up':'Rendirse','end here':'Terminar aquí','stop here':'Parar aquí',
 }
-def label_key(s):return re.sub(r'[^a-z0-9. ]','',s.strip().lower()).strip()
+def label_key(s):
+    # Apostrophe styles and final ellipses must not prevent a choice match.
+    s=re.sub(r"[’‘`´']", '', s.strip().lower())
+    return ' '.join(re.sub(r'[^a-z0-9. ]','',s).strip(' .').split())
 def ui_label(s):return UI_LABELS.get(label_key(s))
 def combine_words(words):
     return {'text':' '.join(x['text'] for x in words),'x':min(x['x'] for x in words),'y':min(x['y'] for x in words),
@@ -41,7 +48,7 @@ def separate_words(row):
     groups=[[words[0]]]
     for q in words[1:]:
         prev=groups[-1][-1];gap=q['x']-(prev['x']+prev['w'])
-        if gap>max(9,.95*max(q['h'],prev['h'])):groups.append([q])
+        if gap>max(12,1.65*max(q['h'],prev['h'])):groups.append([q])
         else:groups[-1].append(q)
     return [combine_words(g) for g in groups] if len(groups)>1 else [row]
 def region_lines(rows,w,h):
@@ -62,6 +69,69 @@ def scale_rows(rows,sx,sy):
         if 'words' in q:a['words']=[scale(v) for v in q['words']]
         return a
     return [scale(q) for q in rows]
+
+def offset_rows(rows,x,y,sx,sy):
+    def offset(a):
+        b=dict(a);b['x']+=x;b['y']+=y
+        if 'words' in b:b['words']=[offset(v) for v in b['words']]
+        return b
+    return [offset(a) for a in scale_rows(rows,sx,sy)]
+
+def focus_crops(img,cycle=0):
+    """A full-width pass alone misses small labels and outlined italic glyphs.
+    Focus on the center, then alternate overlapping screen halves for menus.
+    The returned coordinates are in original client pixels, not desktop pixels.
+    """
+    from PIL import Image,ImageOps,ImageEnhance
+    w,h=img.size
+    regions=[(int(w*.16),int(h*.12),int(w*.84),int(h*.83))]
+    # Alternating side crops catch small draggable/corner menus at full scale.
+    if cycle%2==0:regions.append((0,0,int(w*.58),h))
+    else:regions.append((int(w*.42),0,w,h))
+    for l,t,r,b in regions:
+        if r-l<40 or b-t<40:continue
+        c=img.crop((l,t,r,b)).convert('L')
+        c=ImageOps.autocontrast(c,cutoff=1)
+        c=ImageEnhance.Contrast(c).enhance(1.55)
+        factor=min(2.5,2360/max(c.size))
+        if factor>1:c=c.resize((round(c.width*factor),round(c.height*factor)),Image.Resampling.LANCZOS)
+        yield c,(l,t,r,b),c.width/(r-l),c.height/(b-t)
+
+def merge_regions(primary,focused):
+    def overlap(a,b):
+        _,x,y,w,h=a;_,X,Y,W,H=b
+        area=max(0,min(x+w,X+W)-max(x,X))*max(0,min(y+h,Y+H)-max(y,Y))
+        return area/max(1,min(w*h,W*H))
+    out=list(primary)
+    for a in focused:
+        hits=[b for b in out if overlap(a,b)>.58]
+        # Prefer a complete recognized label over fragments of the same line.
+        if hits:
+            if (ui_label(a[0]) and not any(ui_label(b[0]) for b in hits)) or (
+                len(a[0])>max(len(b[0]) for b in hits)*1.22 and
+                all(a[2]<=b[2]+b[4]*.6 and a[2]+a[4]>=b[2]+b[4]*.4 for b in hits)):
+                out=[b for b in out if b not in hits];out.append(a)
+        else:out.append(a)
+    return sorted(out,key=lambda a:(a[2],a[1]))[:180]
+
+def scan_frame(ocr,img,directory,cycle=0,first=None):
+    from PIL import Image
+    p=Path(directory)/'frame.png'
+    scale=min(2.0,2360/max(img.size))
+    enlarged=img.resize((round(img.width*scale),round(img.height*scale)),Image.Resampling.LANCZOS) if scale>1 else img
+    enlarged.save(p)
+    result=ocr.read(p)
+    rows=scale_rows(result['lines'],enlarged.width/img.width,enlarged.height/img.height)
+    lines=region_lines(rows,img.width,img.height)
+    if first:first(group_lines(lines))
+    focused_count=0;focus_passes=0
+    for c,box,sx,sy in focus_crops(img,cycle):
+        try:
+            c.save(p);a=ocr.read(p);focus_passes+=1
+            found=region_lines(offset_rows(a['lines'],box[0],box[1],sx,sy),img.width,img.height)
+            focused_count+=len(found);lines=merge_regions(lines,found)
+        except Exception:continue # normal OCR result remains usable
+    return group_lines(lines),focus_passes,focused_count
 
 def ocr_command(language):
     src=Path(getattr(sys,'_MEIPASS',Path(__file__).parent))/'ocr.ps1'
@@ -113,13 +183,18 @@ def signature(img,line):
 def same(a,b,tol=5):
     return len(a)==len(b) and sum(abs(x-y) for x,y in zip(a,b))<=len(a)*tol
 
+def separate_choices(a,b):
+    # Two short, independently capitalized labels on adjacent menu rows
+    # must never become one translation covering both click targets.
+    return len(a)<=60 and len(b)<=60 and a[:1].isupper() and b[:1].isupper() and not a.endswith(',')
+
 def group_lines(lines):
     groups=[]
     for l in lines:
         if groups:
             prev=groups[-1][-1];_,x,y,w,h=l;_,px,py,pw,ph=prev
             # Same column, close baseline; no joining independent buttons.
-            if not ui_label(l[0]) and not ui_label(prev[0]) and y>=py+ph*.65 and y-(py+ph)<=max(h,ph)*.65 and abs(h-ph)<=max(h,ph)*.5 and abs(x-px)<=max(25,ph*2) and max(0,min(x+w,px+pw)-max(x,px))>=min(w,pw)*.4:
+            if not ui_label(l[0]) and not ui_label(prev[0]) and not separate_choices(prev[0],l[0]) and y>=py+ph*.65 and y-(py+ph)<=max(h,ph)*.65 and abs(h-ph)<=max(h,ph)*.5 and abs(x-px)<=max(25,ph*2) and max(0,min(x+w,px+pw)-max(x,px))>=min(w,pw)*.4:
                 groups[-1].append(l);continue
         groups.append([l])
     return groups
@@ -195,7 +270,7 @@ class Visual:
         self.tracker=tracker;self.work=work;self.hud=hud;self.enabled=enabled;self.lang=language;self.layer=Layer();self.ocr=OCR(language)
         self.U=ctypes.WinDLL('user32',use_last_error=True);self.U.GetAsyncKeyState.restype=ctypes.c_short
         self.holding=False;self.lang_held=False;self.last=0;self.nextscan=0;self.epoch=0;self.active=None;self.pending=False;self.response=queue.Queue()
-        self.input_held=False;self.current=[];self.status='OCR preparando';self.scans=0;self.recognized=0;self.applied=0;self.fails=0;self.total=0;self.max_visible=0;self.no_fit=0;self.focus_lost=0;self.foreground_before=0;self.last_failure=0;self.render_key=None
+        self.input_held=False;self.current=[];self.status='OCR preparando';self.scans=0;self.recognized=0;self.applied=0;self.fails=0;self.total=0;self.max_visible=0;self.no_fit=0;self.focus_lost=0;self.foreground_before=0;self.last_failure=0;self.render_key=None;self.focus_passes=0;self.focus_lines=0;self.pending_labels=0;self.reused_frames=0
     def fg(self):
         from winlaunch import fg_pid,fg_is_dialog
         return fg_pid() in self.tracker.live and not fg_is_dialog()
@@ -213,15 +288,11 @@ class Visual:
         def task():
             try:
                 with tempfile.TemporaryDirectory(prefix='ia-kiri-ocr-') as d:
-                    from PIL import Image
-                    path=Path(d)/'region.png'
-                    scale=min(2.0,2400/max(img.size)) if max(img.size)<=1500 else 1.0
-                    enlarged=img.resize((round(img.width*scale),round(img.height*scale)),Image.Resampling.LANCZOS) if scale>1 else img
-                    enlarged.save(path);result=ocr.read(path)
-                    if scale>1:result['lines']=scale_rows(result['lines'],enlarged.width/img.width,enlarged.height/img.height)
-                groups=group_lines(region_lines(result['lines'],img.width,img.height))
-                self.response.put((epoch,box,[(g,[signature(img,line) for line in g]) for g in groups],None))
-            except Exception as e:self.response.put((epoch,box,[],type(e).__name__))
+                    def deliver(groups,done,passes=0,focused=0):
+                        self.response.put((epoch,box,[(g,[signature(img,line) for line in g]) for g in groups],None,passes,focused,done))
+                    groups,passes,focused=scan_frame(ocr,img,d,self.scans,lambda groups:deliver(groups,False))
+                deliver(groups,True,passes,focused)
+            except Exception as e:self.response.put((epoch,box,[],type(e).__name__,0,0,True))
         self.pending=True;threading.Thread(target=task,daemon=True).start()
     def tick(self):
         self.layer.pump()
@@ -246,16 +317,6 @@ class Visual:
         box=tuple(g['client']) if g and self.hud.window and self.hud.foreground_pid==self.tracker.pid else None
         if not box or not 200<=box[2]-box[0]<=4000 or not 120<=box[3]-box[1]<=2400:self.hide();return
         if box!=self.active:self.active=box;self.change()
-        while True:
-            try:epoch,xy,groups,err=self.response.get_nowait()
-            except queue.Empty:break
-            self.pending=False
-            if epoch!=self.epoch or box!=xy:continue
-            if err:self.fails+=1;self.status='OCR sin respuesta/idioma';self.last_failure=now;continue
-            self.scans+=1;self.recognized=sum(len(x[0]) for x in groups);self.current=groups
-            for group,_ in reversed(groups):
-                source=bounds(group)[0]
-                if not ui_label(source):self.work.add(source,'ocr-activo',high=True,urgent=True)
         if now-self.last<.18:return
         self.last=now
         try:
@@ -263,7 +324,29 @@ class Visual:
             if img is None:self.hide();return
             stable=[(group,sigs) for group,sigs in self.current if all(same(signature(img,l),s,8) for l,s in zip(group,sigs))]
             changed=len(stable)!=len(self.current);self.current=stable
+            while True:
+                try:epoch,xy,groups,err,passes,focus_count,done=self.response.get_nowait()
+                except queue.Empty:break
+                if done:self.pending=False
+                if box!=xy:continue
+                if err:self.fails+=1;self.status='OCR sin respuesta/idioma';self.last_failure=now;continue
+                # A click or hover during OCR need not discard a still-present
+                # choice. Never draw an old result until its pixels are checked.
+                verified=[(group,sigs) for group,sigs in groups if all(same(signature(img,l),s,8) for l,s in zip(group,sigs))]
+                self.scans+=int(done);self.focus_passes+=passes;self.focus_lines+=focus_count
+                if epoch!=self.epoch:
+                    self.reused_frames+=len(verified)
+                    if not verified:continue
+                self.recognized=sum(len(x[0]) for x in verified)
+                if verified or not stable:self.current=verified
+                stable=self.current
+                # Put short visible choices ahead of the entire catalog,
+                # independently rather than concatenate adjacent buttons.
+                for group,_ in sorted(verified,key=lambda g:len(bounds(g[0])[0]),reverse=True):
+                    source=bounds(group)[0]
+                    if not ui_label(source):self.work.add(source,'ocr-activo',high=True,urgent=True)
             groups=[x[0] for x in stable];ready=tuple((bounds(x)[0],ui_label(bounds(x)[0]) or self.work.lookup(bounds(x)[0]),bounds(x)[1:]) for x in groups)
+            self.pending_labels=sum(1 for _,t,_ in ready if not t)
             badge=None
             if self.hud.shown and g.get('badge'):
                 bx,by,bw,bh=g['badge'];badge=(bx-box[0],by-box[1],bx-box[0]+bw,by-box[1]+bh)
@@ -277,6 +360,6 @@ class Visual:
                 self.nextscan=now+(1.8 if self.current and not changed else .45);self.scan(img,box,self.epoch)
         except Exception as e:self.hide();self.fails+=1;self.last_failure=now;self.status='OCR captura: '+type(e).__name__
     def diagnostics(self):
-        return {'escaneos':self.scans,'lineas':self.recognized,'visibles':self.applied,'total_mostrados':self.total,'max_visibles':self.max_visible,'no_caben':self.no_fit,'perdidas_foco':self.focus_lost,'fallos':self.fails,'estado':self.status,'idioma':self.lang}
+        return {'escaneos':self.scans,'enfoques':self.focus_passes,'lineas_enfoque':self.focus_lines,'pendientes_visuales':self.pending_labels,'reusadas':self.reused_frames,'lineas':self.recognized,'visibles':self.applied,'total_mostrados':self.total,'max_visibles':self.max_visible,'no_caben':self.no_fit,'perdidas_foco':self.focus_lost,'fallos':self.fails,'estado':self.status,'idioma':self.lang}
     def close(self):
         self.ocr.close();self.layer.close()
