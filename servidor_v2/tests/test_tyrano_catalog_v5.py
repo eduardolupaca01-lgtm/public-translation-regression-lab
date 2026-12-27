@@ -6,7 +6,7 @@ from tyrano_runtime import catalog_tyrano
 class TyranoCatalogV5Tests(unittest.TestCase):
     def test_prepares_inline_text_and_literal_macro_choices_only(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp)
+            root=Path(tmp).resolve()
             scenes=root/"data"/"scenario";scenes.mkdir(parents=True)
             (scenes/"first.ks").write_text(
                 'First[r]Second[p]\n'
