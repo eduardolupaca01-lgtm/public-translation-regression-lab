@@ -8,11 +8,11 @@ from pathlib import Path, PurePosixPath
 import psutil
 from websockets.sync.client import connect as ws_connect
 from websockets.exceptions import WebSocketException
-from IATraductora import NeuralOPUS, Service, TranslationMemory, write_startup_code
+from IATraductora import NeuralOPUS, Service, TranslationMemory, write_startup_code, native_quality_reason, CACHE_SCHEMA
 from tyrano_runtime import TAG,LABEL,VISIBLE_TOKEN,VISIBLE_INLINE,GRAPHIC_TAG,GRAPHIC_FIELD,language,safe_v2_name
-from tyrano_ui_images import UIImageWorker, selected_assets, group_key
+from tyrano_ui_images import UIImageWorker, selected_assets, group_key, HybridOCR
 
-SCHEMA="ia-tyrano-native-v6"
+SCHEMA="ia-tyrano-native-v7"
 LAUNCHER="TYRANO IA.exe"
 ROOT=Path(getattr(sys,"_MEIPASS",Path(__file__).parent))
 CREATE_NO_WINDOW=0x08000000 if sys.platform=="win32" else 0
@@ -142,39 +142,85 @@ class Translator(Service):
 class NativeQueue:
     def __init__(self,translate,stop):
         self.translator=translate;self.stop=stop
-        self.live=collections.deque();self.warm=collections.deque();self.pending=set();self.results=collections.OrderedDict();self.lock=threading.Lock()
+        self.live=collections.deque();self.warm=collections.deque()
+        self.pending=set();self.urgent=set();self.inflight=set()
+        self.results=collections.OrderedDict();self.attempts={};self.lock=threading.Lock()
         self.wakeup=threading.Event()
+    def preload(self):
+        # Previously learned strings must be available immediately, not
+        # behind 25k previously inventoried lines or a fresh OPUS batch.
+        memory=getattr(self.translator,"memory",None)
+        if memory is None:return
+        with memory.lock:
+            cached=memory.db.execute("SELECT key_sha256,source,original,translated FROM translations WHERE schema_version=? LIMIT 40000",(CACHE_SCHEMA,)).fetchall()
+        for digest,l,s,t in cached:
+            if self.stop.is_set():break
+            if language(s)==l and digest==hashlib.sha256((l+"\0"+s).encode()).hexdigest() and not native_quality_reason(l,s,t):
+                with self.lock:self.results[l,s]=t;self.pending.discard((l,s));self.urgent.discard((l,s))
     def add(self,keys,live=False):
+        # A live cache hit bypasses model inference and warm work entirely.
+        if live:
+            m=getattr(self.translator,"memory",None)
+            if m is not None:
+                for l,s in keys:
+                    k=(l,s)
+                    with self.lock:
+                        if k in self.results:continue
+                    t=m.get(hashlib.sha256((l+"\0"+s).encode()).hexdigest(),l,s)
+                    if t:
+                        with self.lock:self.results[k]=t;self.pending.discard(k);self.urgent.discard(k)
         with self.lock:
             for l,s in keys:
                 if language(s)!=l:continue
                 k=(l,s)
-                if k in self.results:continue
+                if k in self.results or k in self.inflight:continue
                 if k not in self.pending:
-                    self.pending.add(k);(self.live if live else self.warm).append(k)
-                elif live:self.live.appendleft(k)
+                    self.pending.add(k)
+                    if not live:self.warm.append(k)
+                if live and k not in self.urgent:
+                    self.urgent.add(k);self.live.append(k)
         self.wakeup.set()
+    def _take(self,items):
+        while items:
+            k=items.popleft()
+            if k not in self.pending or k in self.inflight or k in self.results:continue
+            self.pending.discard(k);self.urgent.discard(k);self.inflight.add(k)
+            return k
+        return None
     def run(self):
         while not self.stop.is_set():
             with self.lock:
-                first=None
-                while self.live or self.warm:
-                    k=(self.live or self.warm).popleft()
-                    if k in self.pending:first=k;self.pending.discard(k);break
+                first=self._take(self.live);is_live=first is not None
+                if first is None:first=self._take(self.warm)
                 batch=[] if first is None else [first]
-                # One active line ahead of warm work; modest warm batches.
-                if first is not None and not self.live:
-                    while self.warm and len(batch)<3:
-                        k=self.warm[0]
-                        if k[0]!=first[0]:break
-                        self.warm.popleft()
-                        if k in self.pending:self.pending.discard(k);batch.append(k)
+                # A requested line never waits inside a large warm batch.
+                if first is not None and not is_live:
+                    while self.warm and len(batch)<2 and not self.live:
+                        if self.warm[0][0]!=first[0]:break
+                        k=self._take(self.warm)
+                        if k is None:break
+                        if k[0]!=first[0]:
+                            self.inflight.discard(k);self.pending.add(k);self.warm.appendleft(k);break
+                        batch.append(k)
             if not batch:self.wakeup.wait(.15);self.wakeup.clear();continue
             try:outputs=self.translator.translate_batch(batch[0][0],[s for l,s in batch])
             except (ValueError,RuntimeError,OSError):outputs=[{}]*len(batch)
+            if len(outputs)!=len(batch):outputs=[{}]*len(batch)
             with self.lock:
-                for (l,s),out in zip(batch,outputs):
-                    self.results[l,s]=out.get("translated")
+                for k,out in zip(batch,outputs):
+                    self.inflight.discard(k)
+                    t=out.get("translated")
+                    if t:
+                        self.results[k]=t
+                    elif out.get("permanent"):
+                        self.results[k]=None
+                    else:
+                        # Do not permanently poison memo on a transient
+                        # error, nor retry without bound.
+                        n=self.attempts.get(k,0)+1;self.attempts[k]=n
+                        if n<2:
+                            self.pending.add(k);self.urgent.add(k);self.live.append(k)
+                        else:self.results[k]=None
     def snapshot(self,keys):
         with self.lock:return [[l,s,self.results[l,s]] for l,s in keys if (l,s) in self.results]
 
@@ -188,7 +234,7 @@ def prepare_graphics(archive,private,refs,translator,stop,state):
     index=cache/"index.json"
     try:
         m=json.loads(index.read_text("utf8"))
-        if m.get("fingerprint")==fingerprint:
+        if m.get("fingerprint")==fingerprint and m.get("version")==7:
             for n,filename in m.get("assets",{}).items():
                 if n not in candidates or not re.fullmatch(r"[a-f0-9]{64}\.(?:png|webp)",filename):continue
                 p=cache/filename
@@ -208,7 +254,7 @@ def prepare_graphics(archive,private,refs,translator,stop,state):
                 if total+len(raw)>96*1024*1024:break
                 f=root.joinpath(*n.split("/"));f.parent.mkdir(parents=True,exist_ok=True);f.write_bytes(raw);assets.add(n);total+=len(raw)
             except (ValueError,OSError):continue
-        worker=UIImageWorker(root,assets,refs,translator)
+        worker=UIImageWorker(root,assets,refs,translator,ocr=HybridOCR())
         # Its temporary image tree is isolated; only the output is persistent.
         # UIImageWorker's path check requires cache below its temporary root,
         # so use a per-session cache then copy only individually verified outputs.
@@ -216,7 +262,9 @@ def prepare_graphics(archive,private,refs,translator,stop,state):
         worker.start()
         state["ui_count"]=len(candidates)+len(state["images"])
         def publish():
-            for n in worker.snapshot()["assets"]:
+            snapshot=worker.snapshot()
+            state["ui_processed"]=snapshot["processed"];state["ui_skipped"]=snapshot["skipped"];state["ui_error"]=snapshot["errors"];state["ui_ocr"]=worker.ocr.backend
+            for n in snapshot["assets"]:
                 if stop.is_set() or n in state["images"]:continue
                 f=worker.file(n)
                 if not f:continue
@@ -228,7 +276,7 @@ def prepare_graphics(archive,private,refs,translator,stop,state):
             state["ui_ready"]=len(state["images"])
             if not stop.is_set():
                 tmp=index.with_suffix(".tmp")
-                tmp.write_text(json.dumps({"fingerprint":fingerprint,"assets":{n:p.name for n,p in state["images"].items()}}),"utf8")
+                tmp.write_text(json.dumps({"version":7,"fingerprint":fingerprint,"assets":{n:p.name for n,p in state["images"].items()}}),"utf8")
                 os.replace(tmp,index)
         while not stop.is_set():
             publish()
@@ -312,7 +360,7 @@ def launch_native(exe,private,receipt,engine=None):
     cdp=CDP(port,game.pid,receipt["profile"])
     script=(ROOT/"tyrano_native_adapter.js").read_text("utf8")
     pending=set();sent=set();images_sent=set();installed=False
-    write_status(private,version="V6",state="ORIGINAL_STARTED",pid=game.pid,profile=receipt["profile"])
+    write_status(private,version="V7",state="ORIGINAL_STARTED",pid=game.pid,profile=receipt["profile"])
     try:
         # Separate preparation thread; native game remains responsive even
         # if the model, catalog or OCR fails.
@@ -322,6 +370,7 @@ def launch_native(exe,private,receipt,engine=None):
                 tr=Translator(private);holder["translator"]=tr
                 nq=NativeQueue(tr,stop);holder["queue"]=nq
                 t=threading.Thread(target=nq.run,daemon=True);holder["thread"]=t;t.start()
+                nq.preload()
                 a=Archive(exe.parent,receipt["archive"],receipt["profile"]);holder["archive"]=a
                 rows,refs,choices=catalog(a,stop);state["catalog"]=len(rows);state["choices"]=choices
                 nq.add(rows)
@@ -329,13 +378,14 @@ def launch_native(exe,private,receipt,engine=None):
             except Exception as exc:state["prepare_error"]=type(exc).__name__
         prep_thread=threading.Thread(target=prepare,daemon=True);prep_thread.start()
         deadline=time.monotonic()+35;last_status=0
+        last_info={}
         while game.poll() is None and not stop.is_set():
             if cdp.ws is None:
                 if time.monotonic()<deadline and cdp.attach():
                     installed=False;pending.clear();sent.clear();images_sent.clear()
                 else:
                     if time.monotonic()>=deadline:
-                        write_status(private,version="V6",state="NATIVO_SIN_CONEXION",profile=receipt["profile"],pid=game.pid,
+                        write_status(private,version="V7",state="NATIVO_SIN_CONEXION",profile=receipt["profile"],pid=game.pid,
                                      note="El juego original sigue funcionando; no se sustituyó su entorno.")
                         # Don't close or restart the real game.
                         while game.poll() is None:time.sleep(.5)
@@ -352,12 +402,13 @@ def launch_native(exe,private,receipt,engine=None):
                         if isinstance(item,list) and len(item)==2 and language(item[1])==item[0]:pending.add(tuple(item))
                     nq=holder.get("queue")
                     if nq:
-                        nq.add(pending,live=True)
+                        nq.add(tuple(pending),live=True)
                         ready=nq.snapshot(pending)
                         # Also push prepared cache to native tags before first appearance.
                         with nq.lock:
-                            warm=[[l,s,t] for (l,s),t in nq.results.items() if (l,s) not in sent][:80]
-                        for l,s,t in ready+warm:sent.add((l,s));pending.discard((l,s))
+                            warm=[[l,s,t] for (l,s),t in nq.results.items() if (l,s) not in sent and (l,s) not in pending][:160]
+                        for l,s,t in ready+warm:
+                            sent.add((l,s));pending.discard((l,s))
                         if ready or warm:cdp.evaluate("window.__iaNativeTyrano.receive("+quote(ready+warm)+")")
                     image_map={}
                     for n,p in list(state["images"].items()):
@@ -370,14 +421,15 @@ def launch_native(exe,private,receipt,engine=None):
                         if len(image_map)>=4:break
                     if image_map:cdp.evaluate("window.__iaNativeTyrano.images("+quote(image_map)+")")
                     if time.monotonic()-last_status>1:
-                        info={"version":"V6","state":"NATIVO_CONECTADO","profile":receipt["profile"],"pid":game.pid,
-                              "catalog":state["catalog"],"choices":state["choices"],"ready":len(sent),"ui":len(images_sent),
-                              "ui_candidates":state["ui_count"],"hooks":report.get("hooks",0),"applied":report.get("applied",0)}
-                        cdp.evaluate("window.__iaNativeTyrano.status("+quote(info)+")");write_status(private,**info);last_status=time.monotonic()
+                        info={"version":"V7","state":"NATIVO_CONECTADO","profile":receipt["profile"],"pid":game.pid,
+                              "catalog":state["catalog"],"choices":state["choices"],"ready":len(sent),"ui":len(images_sent),"live":len(pending),"ui_processed":state.get("ui_processed",0),"ui_skipped":state.get("ui_skipped",0),"ui_error":state.get("ui_error",0),"ui_ocr":state.get("ui_ocr","preparando"),"prepare_error":state.get("prepare_error",""),
+                              "ui_candidates":state["ui_count"],"hooks":report.get("hooks",0),"applied":report.get("applied",0),"refreshed":report.get("refreshed",0)}
+                        cdp.evaluate("window.__iaNativeTyrano.status("+quote(info)+")");write_status(private,**info);last_info=info;last_status=time.monotonic()
                 time.sleep(.15)
             except (OSError,ValueError,TimeoutError,WebSocketException):
                 cdp.close();deadline=time.monotonic()+8
-        write_status(private,version="V6",state="CERRADO",profile=receipt["profile"],connected=installed)
+        last_info.update(version="V7",state="CERRADO",profile=receipt["profile"],connected=installed)
+        write_status(private,**last_info)
     finally:
         stop.set();cdp.close()
         if prep_thread:prep_thread.join(timeout=3)
@@ -402,6 +454,21 @@ def lock_session(root):
     return lambda:None
 
 def main():
+    if "--check-ocr" in sys.argv:
+        from PIL import Image, ImageDraw
+        from tyrano_ui_images import font_at, normalized, paint
+        parser=argparse.ArgumentParser();parser.add_argument("--check-ocr",action="store_true");parser.add_argument("--diagnostic-file",type=Path);args=parser.parse_args()
+        ocr=HybridOCR()
+        try:
+            img=Image.new("RGBA",(300,75),(30,40,60,255))
+            ImageDraw.Draw(img).text((108,20),"SAVE",font=font_at(30),fill=(255,255,255,255))
+            found=ocr._rapid(img)
+            if not found or normalized(found[0])!="SAVE":raise RuntimeError("TYRANO_ONNX_OCR")
+            result=paint(img,found[1],"GUARDAR")
+            if result is None or result.size!=img.size:raise RuntimeError("TYRANO_UI_PAINT")
+            write_startup_code(args.diagnostic_file,"IA_TYRANO_OCR_LOCAL_LISTO")
+        finally:ocr.close()
+        return
     if "--check-models" in sys.argv:
         parser=argparse.ArgumentParser();parser.add_argument("--check-models",action="store_true");parser.add_argument("--diagnostic-file",type=Path);args=parser.parse_args()
         neural=NeuralOPUS(Path(sys.executable).resolve().parent);neural.check_all();neural.check_inference();write_startup_code(args.diagnostic_file,"IA_MODELOS_REALES_CT2_LISTOS");return

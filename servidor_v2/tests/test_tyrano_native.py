@@ -35,6 +35,25 @@ class TestNative(unittest.TestCase):
                 self.assertEqual(choices,1)
                 self.assertEqual(before,hashlib.sha256(p.read_bytes()).digest())
             self.assertEqual(sorted(x.name for x in root.iterdir()),["app.asar","game.exe"])
+    def test_cached_live_bypasses_warm_and_inference(self):
+        from IATraductora import TranslationMemory
+        class Fake:
+            def translate_batch(self,*args):raise AssertionError("cached text entered inference")
+        with tempfile.TemporaryDirectory() as tmp:
+            obj=Fake();obj.memory=TranslationMemory(Path(tmp))
+            try:
+                source="The garden is very beautiful today."
+                translated="El jardín está muy hermoso hoy."
+                digest=hashlib.sha256(("en\0"+source).encode()).hexdigest()
+                self.assertTrue(obj.memory.put(digest,"en",source,translated))
+                nq=NativeQueue(obj,threading.Event())
+                nq.add([("en","We must prepare all the other lines first.")])
+                nq.add([("en",source)],live=True)
+                self.assertEqual(nq.snapshot([("en",source)]),[["en",source,translated]])
+                self.assertNotIn(("en",source),nq.pending)
+                second=NativeQueue(obj,threading.Event());second.preload()
+                self.assertEqual(second.snapshot([("en",source)]),[["en",source,translated]])
+            finally:obj.memory.close()
     def test_native_target(self):
         self.assertTrue(native_target("app://./index.html","nw-exe"))
         self.assertTrue(native_target("file:///C:/Test/resources/app.asar/index.html","electron-asar"))

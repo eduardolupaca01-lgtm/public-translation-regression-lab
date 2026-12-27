@@ -4,10 +4,10 @@ No screen capture, no DOM text overlay, no edits to source game files.
 from __future__ import annotations
 import io, json, math, os, queue, re, subprocess, sys, tempfile, threading, time, hashlib
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 from tyrano_runtime import tyrano_path
 
-UI_VERSION="tyrano-ui-v5-1"
+UI_VERSION="tyrano-ui-v7-1"
 UI_DIR=re.compile(r"^(?:data/image/(?:button|buttons|title|menu|config|system)/|tyrano/images/system/|data/others/plugin/[^/]+/image/(?:button|buttons|title|menu|config|system)/)",re.I)
 UI_WORD=re.compile(r"(?:^|[/_ .-])(?:button\w*|btn\w*|option\w*|choice\w*|menu\w*|start|continue|back|next|give|talk|save|load|config|skip|auto|gallery|confirm|cancel|return|shop|inventory|title)(?:[/_ .-]|$)",re.I)
 EXCLUDE=re.compile(r"(?:^|[/_ .-])(?:bg|background|portrait|chara|character|scene|room|door|sprite|animation|anim|cg|effect|texture|loadingbar)(?:[/_ .-]|$)",re.I)
@@ -58,6 +58,7 @@ class OCR:
     def __init__(self):self.proc=None;self.lines=queue.Queue()
     def open(self):
         if sys.platform!="win32":raise OSError("OCR Windows required")
+        self.lines=queue.Queue()
         script=Path(getattr(sys,"_MEIPASS",Path(__file__).parent))/"tyrano_ui_ocr.ps1"
         power=Path(os.environ.get("SystemRoot",r"C:\Windows"))/"System32/WindowsPowerShell/v1.0/powershell.exe"
         self.proc=subprocess.Popen([str(power),"-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",str(script),"-Server","-Language","en-US"],
@@ -101,6 +102,57 @@ class OCR:
             return r["text"],box
         except (OSError,ValueError,KeyError,queue.Empty):
             self.close();raise OSError("OCR unavailable")
+
+class HybridOCR:
+    """Offline English OCR, independent of installed Windows language packs.
+    ONNX weights are bundled with this worker; never fetch models at runtime.
+    The verified WinRT reader remains a fallback for unusual compact labels.
+    """
+    def __init__(self):
+        self.engine=None;self.disabled=False;self.win=OCR();self.win_disabled=False;self.backend="preparando"
+    def close(self):self.win.close();self.engine=None
+    def _rapid(self,img):
+        from rapidocr_onnxruntime import RapidOCR
+        import numpy as np
+        if self.engine is None:
+            self.engine=RapidOCR(intra_op_num_threads=1,inter_op_num_threads=1)
+        scale=max(1,min(4,math.ceil(96/img.height)))
+        alpha=img.getchannel("A");flat=Image.new("RGBA",img.size,(0,0,0,255));flat.alpha_composite(img)
+        if alpha.histogram()[0]>img.width*img.height*.45 and alpha.histogram()[255]<img.width*img.height*.50:flat=alpha.convert("RGB")
+        pad=12
+        flat=ImageOps.expand(flat.convert("RGB").resize((img.width*scale,img.height*scale),Image.Resampling.LANCZOS),border=pad,fill="black")
+        pixels=np.asarray(flat)[:,:,::-1].copy()
+        rows,_=self.engine(pixels,use_cls=False)
+        if not rows:return None
+        groups=[]
+        for poly,label,confidence in rows:
+            if confidence<.78 or not label.strip():return None
+            xs=[q[0] for q in poly];ys=[q[1] for q in poly]
+            groups.append((min(xs),min(ys),max(xs),max(ys),label))
+        groups.sort()
+        cy=[(r[1]+r[3])/2 for r in groups];height=max(r[3]-r[1] for r in groups)
+        if max(cy)-min(cy)>height*.45:return None
+        x0=max(1,math.floor((min(r[0] for r in groups)-pad)/scale))
+        y0=max(1,math.floor((min(r[1] for r in groups)-pad)/scale))
+        x1=min(img.width-1,math.ceil((max(r[2] for r in groups)-pad)/scale))
+        y1=min(img.height-1,math.ceil((max(r[3] for r in groups)-pad)/scale))
+        return " ".join(r[4] for r in groups),(x0,y0,x1,y1)
+    def recognize(self,img,folder):
+        if not self.disabled:
+            try:
+                self.backend="ONNX local"
+                result=self._rapid(img)
+                if result:return result
+            except Exception:
+                self.disabled=True;self.engine=None;self.backend="ONNX no disponible"
+        if not self.win_disabled:
+            try:
+                self.backend="WinRT" if self.disabled else "ONNX + WinRT"
+                return self.win.recognize(img,folder)
+            except OSError:self.win_disabled=True
+        if self.disabled and self.win_disabled:
+            self.backend="OCR no disponible";raise OSError("OCR_UNAVAILABLE")
+        self.backend="ONNX local";return None
 
 def font_at(size):
     fonts=Path(os.environ.get("WINDIR",r"C:\Windows"))/"Fonts"
@@ -192,7 +244,9 @@ class UIImageWorker:
                     if self.stop.is_set():break
                     try:self.group(names,Path(tmp))
                     except OSError:
-                        self.error+=1;break
+                        self.error+=1
+                        if getattr(self.ocr,"backend","")=="OCR no disponible":
+                            self.processed+=len(names);break
                     except (ValueError,RuntimeError):self.error+=1
                     self.processed+=len(names)
         finally:

@@ -1,6 +1,7 @@
 param([string]$Image,[string]$Language="en-US",[switch]$Server)
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false)
+[Console]::InputEncoding=[System.Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $null=[Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime]
 $null=[Windows.Storage.FileAccessMode,Windows.Storage,ContentType=WindowsRuntime]
