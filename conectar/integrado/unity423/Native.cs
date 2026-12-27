@@ -54,11 +54,44 @@ public static class Native {
  static void Patch(MethodInfo m,string prefix=null,string postfix=null){if(m==null)return;try{harmony.Patch(m,prefix==null?null:new HarmonyMethod(typeof(Native).GetMethod(prefix)),postfix==null?null:new HarmonyMethod(typeof(Native).GetMethod(postfix)));hooks++;}catch(Exception e){errors++;Report("hook "+m.DeclaringType.Name+"."+m.Name+" "+e.GetType().Name);}}
  public static void Result(ref string __result){try{var s=__result;__result=Translate(s);if(s!=__result)returned++;}catch{errors++;}}
  public static void Prefix(ref string __0){try{__0=Translate(__0);}catch{errors++;}}
- static object Underlying(object instance){foreach(var name in new[]{"_text","Fukidasi","Text","InfomationText"}){var o=Get(instance,name);if(o!=null&&o.GetType().GetProperty("text",All)?.PropertyType==typeof(string))return o;}return null;}
+ // The typed game-font surface is also used by some menus. Refuse
+ // editable, user/account/leaderboard and unknown shared controls. Master
+ // catalogue returns and the concrete conversation hooks are independent.
+ static MethodInfo typeLookup,typeFrom;static object[] inputTypes;
+ static bool SafeFont(object label){
+  try{
+   if(label==null)return false;var t=Get(label,"transform");int depth=0;
+   if(inputTypes==null){
+    typeLookup=bridge.GetType().Assembly.GetType("UnityRA.Native.IlApi")?.GetMethod("Type",All,null,new[]{typeof(string)},null);
+    var nativeType=AppDomain.CurrentDomain.GetAssemblies().Select(a=>a.GetType("Il2CppInterop.Runtime.Il2CppType",false)).FirstOrDefault(x=>x!=null);
+    typeFrom=nativeType?.GetMethod("From",All,null,new[]{typeof(Type)},null);
+    if(typeLookup==null||typeFrom==null)return false;
+    var found=new List<object>();
+    foreach(var kind in new[]{"UnityEngine.UI.InputField","TMPro.TMP_InputField"}){
+     var type=typeLookup.Invoke(null,new object[]{kind}) as Type;if(type==null)continue;
+     var it=typeFrom.Invoke(null,new object[]{type});if(it==null)return false;found.Add(it);
+    }
+    inputTypes=found.ToArray();
+   }
+   while(t!=null&&depth++<64){
+    var name=(Get(t,"name") as string??"").ToLowerInvariant();
+    if(new[]{"input","password","account","username","nickname","playername","ranking","leaderboard","friend","profile","email","search","editfield","textbox"}.Any(name.Contains))return false;
+    foreach(var it in inputTypes){
+     var get=t.GetType().GetMethods(All).FirstOrDefault(m=>m.Name=="GetComponents"&&!m.IsGenericMethod&&m.GetParameters().Length==1&&m.GetParameters()[0].ParameterType.IsInstanceOfType(it));
+     if(get==null)return false;
+     var arr=get.Invoke(t,new[]{it});var length=Get(arr,"Length");if(length==null||Convert.ToInt32(length)!=0)return false;
+    }
+    t=Get(t,"parent");
+   }
+   return depth>0&&depth<64;
+  }catch{return false;}
+ }
+ public static void FontPrefix(object __instance,ref string __0){try{if(Valid(__0)&&!rendered.ContainsKey(__0)&&SafeFont(Underlying(__instance)))__0=Translate(__0);}catch{errors++;}}
+ static object Underlying(object instance){foreach(var name in new[]{"_text","Fukidasi","Text","InfomationText","InfomtionText"}){var o=Get(instance,name);if(o!=null&&o.GetType().GetProperty("text",All)?.PropertyType==typeof(string))return o;}return null;}
  // Register actual game-owned non-editable presentation labels. Never read arbitrary input fields or background pixels.
  static void Register(object label){if(label==null)return;try{var s=Get(label,"text") as string;if(!Valid(s)||rendered.ContainsKey(s))return;var id=GetId(label);if(id==0)return;for(int i=0;i<labels.Count;i++)if(GetId(labels[i].Label)==id){if(labels[i].Source!=s){labels[i].Source=s;labels[i].Changed=clock.ElapsedMilliseconds;}return;}if(labels.Count>=128)labels.RemoveAt(0);labels.Add(new Lease{Label=label,Source=s,Changed=clock.ElapsedMilliseconds});}catch{errors++;}}
  static int GetId(object label){try{return (int)label.GetType().GetMethod("GetInstanceID",All,null,Type.EmptyTypes,null).Invoke(label,null);}catch{return 0;}}
- public static void LabelPost(object __instance){try{if(active&&!writing&&Thread.CurrentThread.ManagedThreadId==mainThread)Register(Underlying(__instance));}catch{errors++;}}
+ public static void LabelPost(object __instance){try{if(active&&!writing&&Thread.CurrentThread.ManagedThreadId==mainThread){var label=Underlying(__instance);if(__instance.GetType().FullName!="GameFont"||SafeFont(label))Register(label);}}catch{errors++;}}
  public static void TalkPost(object __instance){try{var font=Get(__instance,"TalkText");if(font!=null)Register(Underlying(font));}catch{errors++;}}
  static bool CanRender(object label,string s){try{var font=Get(label,"font");if(font==null)return false;var has=font.GetType().GetMethod("HasCharacter",All,null,new[]{typeof(char)},null);if(has==null)return false;foreach(char c in s.Distinct())if(!char.IsWhiteSpace(c)&&!(bool)has.Invoke(font,new object[]{c}))return false;return true;}catch{return false;}}
  static int cursor;
@@ -75,7 +108,7 @@ public static class Native {
   Patch(Method(table,"GetText",typeof(string),id),null,"Result");
   Patch(Method(Find("Lib.Text.TextMasterScriptableObject"),"GetText",typeof(string),id),null,"Result");
   Patch(Method(talk,"SetScriptTextSprite",typeof(void),typeof(string),typeof(int),typeof(int),typeof(bool)),"Prefix","TalkPost");
-  Patch(Method(font,"SetText",typeof(void),typeof(string)),"Prefix","LabelPost");
+  Patch(Method(font,"SetText",typeof(void),typeof(string)),"FontPrefix","LabelPost");
   Patch(Method(font,"AddText",typeof(void),typeof(string),typeof(bool)),null,"LabelPost");
   Patch(Method(Find("SetInfomationText"),"SetText",typeof(void),typeof(string)),"Prefix","LabelPost");
   Patch(Method(Find("GamePlayer.TalkFukidasiManager"),"FukidasiStart",typeof(void),typeof(string)),"Prefix","LabelPost");
@@ -86,7 +119,7 @@ public static class Native {
  if(now-lastReport>=5000){lastReport=now;Report(Summary());}
  }catch(Exception e){if(++errors<=5)Report("Tick "+e.GetType().Name);}}
  public static string Summary(){return "R23 nativo | Tablas "+resources+" | Detectados "+queued.Count+" | Enviados "+prepared+" | Capturas "+seen+" | Aplicados "+applied+" | Refrescos "+late+" | Hooks "+hooks+" | Errores "+errors;}
- public static string Augment(string s){return active?s+"\n"+Summary():s;}
+ public static string Augment(string s){return active?s+"\nR23 | Tabla: "+resources+" | Cola: "+prepared+"/"+queued.Count+"\nNativo: "+seen+"/"+applied+" | Hooks: "+hooks+" | Errores: "+errors:s;}
  public static void Stats(object s){if(!active||s==null)return;try{foreach(var kv in new[]{("Observed",seen),("Applied",applied),("HookMethods",hooks),("HookEvents",seen),("CaptureErrors",errors)}){var f=s.GetType().GetField(kv.Item1,All);if(f!=null)f.SetValue(s,(int)f.GetValue(s)+kv.Item2);}}catch{}}
  static void Report(string s){try{if(string.IsNullOrEmpty(root))return;var d=Path.Combine(root,"IA Traductora");Directory.CreateDirectory(d);File.AppendAllText(Path.Combine(d,"unity-r23-diagnostic.log"),DateTime.UtcNow.ToString("o")+" "+s+Environment.NewLine);}catch{}}
  public static void Stop(){stopped=true;try{typeof(Harmony).GetMethod("UnpatchSelf")?.Invoke(harmony,null);}catch{}labels.Clear();}

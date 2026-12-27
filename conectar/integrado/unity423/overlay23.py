@@ -7,7 +7,7 @@ def apply23():
  shutil.copyfile(HERE/"compat423_test.go",Path("unity_ra")/"compat423_test.go")
  edit("unity_ra/experimental.go"," if pin22(p){return true}"," if pin23(p){return true}\n if pin22(p){return true}")
  edit("unity_ra/experimental.go","len(builds)>20","len(builds)>21")
- edit("unity_ra/experimental.go"," if next,ok:=preferred22(r,experimentalPins);ok{return next,nil}"," if next,ok:=preferred23(r,experimentalPins);ok{return next,nil}\n if next,ok:=preferred22(r,experimentalPins);ok{return next,nil}")
+ edit("unity_ra/experimental.go"," if next,ok:=preferred17(r,experimentalPins);ok{return next,nil}"," if next,ok:=preferred23(r,experimentalPins);ok{return next,nil}\n if next,ok:=preferred17(r,experimentalPins);ok{return next,nil}")
  edit("unity_ra/profiles.go"," if pin22(p){return match22(r,p)}"," if pin23(p){return match23(r,p)}\n if pin22(p){return match22(r,p)}")
  edit("cmd/servidor/main.go","raCount>20","raCount>21")
  edit("unity_ra/compat414.go"," if upgradePair22(old,next){return true}"," if upgradePair23(old,next){return true}\n if upgradePair22(old,next){return true}")
