@@ -7,7 +7,7 @@ from pathlib import Path
 from winlaunch import clean_environment,legacy_ansi,representable,LaunchPath
 LE_HASH='808ff584426d52cc775ad6406da00622f454be95bd4c8fbca42eef4b7235ad5c'
 LE_GUID='6a97aa5c-d8ae-42d3-8e20-b63d9f8a67ce'
-LE_FILES={'LEProc.exe','LECommonLibrary.dll','LoaderDll.dll','LocaleEmulator.dll'}
+LE_FILES={'LEProc.exe','LoaderDll.dll','LocaleEmulator.dll'}
 LE_CONFIG=f'''<?xml version="1.0" encoding="utf-8"?>
 <LEConfig><Profiles><Profile Name="IA Japanese" Guid="{LE_GUID}" MainMenu="false"><Parameter></Parameter><Location>ja-JP</Location><Timezone>Tokyo Standard Time</Timezone><RunAsAdmin>false</RunAsAdmin><RedirectRegistry>true</RedirectRegistry><IsAdvancedRedirection>false</IsAdvancedRedirection><RunWithSuspend>false</RunWithSuspend></Profile></Profiles></LEConfig>'''
 
@@ -33,6 +33,12 @@ class Locale:
                     matches=[q for q in z.infolist() if Path(q.filename).name==n and not q.is_dir()]
                     if len(matches)!=1 or matches[0].file_size>4<<20:raise ValueError('LOCALE_JP_COMPONENT')
                     (self.root/n).write_bytes(z.read(matches[0]))
+            # This release ships LECommonLibrary inside the installer resource,
+            # extracted without running its installer during the build.
+            common=src.with_name('LECommonLibrary.dll').read_bytes()
+            pin=src.with_name('locale-common.sha256').read_text('ascii').strip()
+            if len(common)>4<<20 or common[:2]!=b'MZ' or hashlib.sha256(common).hexdigest()!=pin:raise ValueError('LOCALE_COMMON_HASH')
+            (self.root/'LECommonLibrary.dll').write_bytes(common)
             (self.root/'LEConfig.xml').write_text(LE_CONFIG,encoding='utf-8')
         except Exception:self.close();raise
     def spawn(self,exe,flags=()):

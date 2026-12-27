@@ -48,8 +48,12 @@ jobs:
           $locale=Join-Path $env:RUNNER_TEMP 'Locale.Emulator.2.5.0.1.zip'
           Invoke-WebRequest -Uri 'https://github.com/xupefei/Locale-Emulator/releases/download/v2.5.0.1/Locale.Emulator.2.5.0.1.zip' -OutFile $locale
           if ((Get-FileHash -LiteralPath $locale -Algorithm SHA256).Hash.ToLowerInvariant() -ne '808ff584426d52cc775ad6406da00622f454be95bd4c8fbca42eef4b7235ad5c') {throw "LOCALE_RELEASE_PIN"}
+          powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File prepare_locale.ps1 -Archive $locale
+          if ($LASTEXITCODE -ne 0) {throw "LOCALE_RESOURCE_EXTRACT"}
           python test_locale_windows.py $ansi $locale
           "KIRIKIRI_LOCALE_ZIP=$locale" >> $env:GITHUB_ENV
+          "KIRIKIRI_LOCALE_DLL=$(Join-Path $env:RUNNER_TEMP 'LECommonLibrary.dll')" >> $env:GITHUB_ENV
+          "KIRIKIRI_LOCALE_PIN=$(Join-Path $env:RUNNER_TEMP 'locale-common.sha256')" >> $env:GITHUB_ENV
       - name: Verificar exactamente Servidor 24 KIRIKIRI V0.4
         env:
           GH_TOKEN: ${{ github.token }}
@@ -101,7 +105,7 @@ jobs:
           $dep=Join-Path $env:RUNNER_TEMP "kirikiri-launcher"
           $ocrPath=(Resolve-Path "ocr.ps1").Path
           $bridgePath=(Resolve-Path "bridge.tjs").Path
-          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name KiriKiriIA --paths ../unreal22 --add-data "$ocrPath;." --add-data "$bridgePath;." --add-data "$env:KIRIKIRI_LOCALE_ZIP;." --distpath "$dep/dist" --workpath "$dep/build" --specpath $dep launch.py
+          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name KiriKiriIA --paths ../unreal22 --add-data "$ocrPath;." --add-data "$bridgePath;." --add-data "$env:KIRIKIRI_LOCALE_ZIP;." --add-data "$env:KIRIKIRI_LOCALE_DLL;." --add-data "$env:KIRIKIRI_LOCALE_PIN;." --distpath "$dep/dist" --workpath "$dep/build" --specpath $dep launch.py
           $launcher=Join-Path $dep "dist/KiriKiriIA.exe"
           $smoke=Start-Process -FilePath $launcher -ArgumentList '--self-test' -Wait -PassThru
           if ($smoke.ExitCode -ne 0) {throw "KIRIKIRI24_LAUNCHER_SELF_TEST"}
