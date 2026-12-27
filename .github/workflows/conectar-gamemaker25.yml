@@ -77,10 +77,12 @@ jobs:
           cmd /c native\build.cmd
           python test_native.py
           python -m pip install pyinstaller==6.11.1
-          python -m PyInstaller --clean --noconfirm --onefile --noconsole --name GameMakerIA --distpath "$bin/dist" --workpath "$bin/work" --specpath "$bin" --paths ../unreal22 --paths ../kirikiri24 --add-binary "$bin/pgmm-scan.exe;." --add-binary "$bin/pgmm-launch.exe;." --add-binary "$bin/pgmm-native.dll;." --add-data "native/minhook/LICENSE.txt;licenses/minhook" --add-data "catalog/internal/twofish/LICENSE;licenses/twofish" --add-data "catalog/LICENSE-pgmm-decrypt.txt;licenses/pgmm" launch.py
+          $src=(Get-Location).Path
+          python -m PyInstaller --clean --noconfirm --onefile --noconsole --name GameMakerIA --distpath "$bin/dist" --workpath "$bin/work" --specpath "$bin" --paths ../unreal22 --paths ../kirikiri24 --add-binary "$bin/pgmm-scan.exe;." --add-binary "$bin/pgmm-launch.exe;." --add-binary "$bin/pgmm-native.dll;." --add-data "$src/native/minhook/LICENSE.txt;licenses/minhook" --add-data "$src/catalog/internal/twofish/LICENSE;licenses/twofish" --add-data "$src/catalog/LICENSE-pgmm-decrypt.txt;licenses/pgmm" launch.py
           $launcher=Join-Path $bin 'dist/GameMakerIA.exe'
           $test=Start-Process -FilePath $launcher -ArgumentList '--self-test' -Wait -PassThru
           if ($test.ExitCode -ne 0) { throw "GAME_MAKER_SELF_TEST" }
+          python -m pip install pefile==2024.8.26
           "PGMM_LAUNCHER=$launcher" >> $env:GITHUB_ENV
       - name: Compilar Servidor.exe con 25 motores
         working-directory: servidor_v2
