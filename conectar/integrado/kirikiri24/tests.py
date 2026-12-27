@@ -125,6 +125,20 @@ class Tests(unittest.TestCase):
             self.assertEqual([bounds(g)[0] for g in controls(lines,1280,720,known,msg)],['Quick Save','Load'])
         self.assertEqual(dialogue([('音',370,580,45,36),('ZIS.',120,604,60,26)],1280,720,known),[])
         self.assertEqual(dialogue(lines[:5],1280,720,known),[])
+    def test_toolbar_cannot_grow_into_empty_space(self):
+        from screen24 import toolbar,controls
+        from PIL import Image
+        words=[dict(text=s,x=x,y=580,w=w,h=16) for s,x,w in
+            [('|',1,75),('Q.',80,16),('SAVE',100,45),('SKIP',148,37),('MENU',190,45),('|',611,20)]]
+        rows=toolbar([dict(words=words)])
+        self.assertEqual([r['text'] for r in rows],['Q. SAVE','SKIP','MENU'])
+        items=region_lines(rows,1000,600)+[('MENU |',255,580,365,16)]
+        groups=controls(items,1000,600,lambda _:False)
+        self.assertEqual(len(groups),3)
+        _,n,_,rects=render(Image.new('RGB',(1000,600)),groups,lambda _:None)
+        self.assertEqual(n,3)
+        self.assertTrue(all(a[2]<=b[0] for a,b in zip(rects,rects[1:])))
+        self.assertLess(rects[-1][2],250)
     def test_stacked_menu_and_actual_choices(self):
         from screen24 import controls,stacked
         rows=[('QUICK',1040,536,80,18),('SAVE',1043,557,74,18),('LOAD',1140,542,60,18)]

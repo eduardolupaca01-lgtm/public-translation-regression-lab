@@ -15,7 +15,7 @@ UI_LABELS={
  'skip':'Saltar','auto':'Auto','title':'Inicio','exit':'Salir','quit':'Salir','back':'Volver',
  'return':'Volver','start':'Iniciar','new game':'Nueva partida','continue':'Continuar',
  'gallery':'Galería','voice':'Voz','log':'Historial','history':'Historial','menu':'Menú',
- 'qsave':'G. ráp.','qload':'C. ráp.','quicksave':'G. ráp.','quickload':'C. ráp.',
+ 'q. save':'G. ráp.','q. load':'C. ráp.','qsave':'G. ráp.','qload':'C. ráp.','quicksave':'G. ráp.','quickload':'C. ráp.',
  'quick save':'G. ráp.','quick load':'C. ráp.','q.save':'G. ráp.','q.load':'C. ráp.',
  'yes':'Sí','no':'No','next':'Siguiente','previous':'Anterior','close':'Cerrar',
  'cancel':'Cancelar','confirm':'Confirmar','ok':'Aceptar','help':'Ayuda','sound':'Sonido',
@@ -226,11 +226,11 @@ def render(img,groups,lookup,badge=None):
         for j,(_,ox,oy,ow,oh) in enumerate(rects):
             if j==i:continue
             if oy<b and oy+oh>t:
-                if ox>=x+w:r=min(r,ox)
-                elif ox+ow<=x:l=max(l,ox+ow)
+                if ox>=x+w:r=min(r,(x+w+ox)//2)
+                elif ox+ow<=x:l=max(l,(ox+ow+x)//2)
             if ox<r and ox+ow>l:
-                if oy>=y+h:b=min(b,oy)
-                elif oy+oh<=y:t=max(t,oy+oh)
+                if oy>=y+h:b=min(b,(y+h+oy)//2)
+                elif oy+oh<=y:t=max(t,(oy+oh+y)//2)
         if badge and l<badge[2] and r>badge[0] and t<badge[3] and b>badge[1]:continue
         if r<=l+2 or b<=t+2:continue
         # Median perimeter colour is stable on dark/light textured buttons.

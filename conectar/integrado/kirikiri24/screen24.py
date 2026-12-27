@@ -65,6 +65,7 @@ def controls(lines,w,h,known,block=()):
         if not (len(label_key(s))>=2 and bh<=min(105,.096*h) and bw<=.66*w and bw>=bh*.65):continue
         if block and intersects(a,bounds(block)):continue
         if not ui_label(s) and not known(s):continue
+        if bw>max(3,len(label_key(s))*1.85)*bh:continue
         if any(intersects(a,b) for b in accepted):continue
         accepted.append(a)
     result=[]
@@ -82,16 +83,40 @@ def controls(lines,w,h,known,block=()):
             if known(s) and y+bh<.72*h:result.append([a])
     return result[:32]
 
+def toolbar(rows):
+    # Accept intact runs of known UI labels even when a frame border becomes
+    # an extra OCR word at either end. Never return the unknown words.
+    from visual import combine_words
+    out=[]
+    for row in rows:
+        words=row.get('words') or []
+        run=[];i=0
+        while i<len(words):
+            a=words[i]
+            pair=combine_words(words[i:i+2]) if i+1<len(words) else None
+            if pair and label_key(a['text']) and label_key(words[i+1]['text']) and ui_label(pair['text']):
+                run.append(pair);i+=2;continue
+            if ui_label(a['text']):run.append(a)
+            else:
+                if len(run)>=2:out.extend(run)
+                run=[]
+            i+=1
+        if len(run)>=2:out.extend(run)
+    return out
+
 def read_crop(ocr,img,box,path,light=False):
     l,t,r,b=box
     pick=img.crop(box)
-    if light:
+    if light=='bar':
+        pick=pick.convert('L').point(lambda x:0 if x>=150 else 255).convert('RGB')
+    elif light:
         # High-luminance white and pale yellow glyphs with black outlines.
         pick=pick.convert('L').point(lambda x:0 if x>=195 else 255).convert('RGB')
-    scale=min(2.2,2400/max(pick.size))
+    scale=min(3 if light=='bar' else 2.2,2400/max(pick.size))
     if scale!=1:pick=pick.resize((round(pick.width*scale),round(pick.height*scale)),Image.Resampling.LANCZOS)
     pick.save(path,compress_level=1)
     rows=offset_rows(ocr.read(path)['lines'],l,t,pick.width/(r-l),pick.height/(b-t))
+    if light=='bar':rows=toolbar(rows)
     return region_lines(rows,img.width,img.height)
 
 def read_message(ocr,img,directory,known):
@@ -127,7 +152,7 @@ def read_controls(ocr,img,directory,known,block,cycle=0):
     boxes=[(0,0,w,h,False)] if not block else []
     boxes.append(((int(.77*w),int(.76*h),w,h,True),
                   (int(.94*w),int(.745*h),w,h,False),
-                  (0,int(.936*h),w,h,False))[cycle%3])
+                  (0,int(.94*h),w,h,'bar'))[cycle%3])
     lines=[]
     for i,(*box,light) in enumerate(boxes):
         found=read_crop(ocr,img,box,Path(directory)/('menu%d.png'%i),light)
