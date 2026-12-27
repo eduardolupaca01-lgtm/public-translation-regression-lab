@@ -1,0 +1,36 @@
+name: Publicar descarga directa TYRANO V8
+on:
+  push:
+    branches: [release/tyrano-v8-download]
+    paths: ['.github/workflows/publish-tyrano-v8-download.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: eduardolupaca01-lgtm/public-translation-regression-lab
+      RELEASE_TAG: servidor-27-tyrano-v8-20261227
+      FILE: Servidor-27-TYRANO-V8-x64.7z
+    steps:
+      - name: Download exact previously published artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download 52188631530 --name Servidor-27-TYRANO-V8-x64 --dir package
+          mv package/Servidor.7z "$FILE"
+          echo "a5b68ceed9446e5211dec6efb0f47b0bddc8432ada1b977a960b5aecbdb754c6  $FILE" | sha256sum --check
+      - name: Publish the existing verified package without rebuilding
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release already exists; refusing overwrite"
+            exit 1
+          fi
+          gh release create "$RELEASE_TAG" "$FILE" --target 139e45f31bb68109554fddbfdbbfe3332966f1d9 --title "Servidor 27 - TYRANO V8" --prerelease --notes "Exact encrypted 7z from verified build 52188631530. Same binary and password as previous artifact. SHA256: a5b68ceed9446e5211dec6efb0f47b0bddc8432ada1b977a960b5aecbdb754c6"
+          gh release view "$RELEASE_TAG" --json url,assets
