@@ -6,7 +6,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='ia-locale-test-') as d:
         root=Path(d);p=root/'ゲーム日本語.exe';shutil.copy2(sys.argv[1],p)
         raw=p.read_bytes();assert x86(raw)
-        assert needs_locale(p,raw,1252)
+        assert needs_locale(p,raw,1252,forced=True)
         original=hashlib.sha256(raw).hexdigest();helper=Locale(sys.argv[2])
         try:
             proc=helper.spawn(p,('-debugwin=no','-dbstyle=auto','-waitvsync=yes'))
