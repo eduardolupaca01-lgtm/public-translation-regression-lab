@@ -37,7 +37,7 @@ global.checkOnce=function() {
         var repeat=p.play("Welcome, friend.");
         global.kag.skipMode=1;
         var untouched=p.play("An unseen sentence.");
-        ["OK",first,repeat,untouched,global.bootCount].save(System.exePath+"result.txt");
+        ["OK",first,repeat,untouched,global.bootCount,global.IA11LastError].save(System.exePath+"result.txt");
     } catch(e) { ["FAIL",e.message].save(System.exePath+"result.txt"); }
     System.exit();
 };
@@ -66,6 +66,7 @@ def run(original,worker,locale=None):
             print('KIRI_PARSER_STAGES',diag,proc.poll(),[p.name for p in root.iterdir()],flush=True)
             assert result.exists(),'KIRI_STARTUP'
             lines=decode(result.read_bytes()).splitlines()
+            print('KIRI_NEUTRAL_DIAG',lines,flush=True)
             assert lines[0]=='OK' and lines[1]==lines[2] and lines[3]=='An unseen sentence.' and lines[4]=='1',lines
             assert lines[1]!='Welcome, friend.' and lines[1] and lines[1]==session.lookup('Welcome, friend.'),lines
             assert diag['handshake'] and diag['applied']==2 and diag['scene_cache_hits']==1 and diag['errors']==0

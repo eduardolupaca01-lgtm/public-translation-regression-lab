@@ -73,6 +73,7 @@ global.IA11Applied=0;
 global.IA11Choices=0;
 global.IA11Miss=0;
 global.IA11Errors=0;
+global.IA11LastError="";
 global.IA11Hits=0;
 global.IA11Wait=0;
 global.IA11Stats=function() {
@@ -163,7 +164,7 @@ global.IA11Next=function() {
     var st=this;
     var t=(st.old incontextof st.obj)();
     try { global.IA11Apply(st,t); }
-    catch(e) { st.run=void; global.IA11Errors++; global.IA11Stats(); }
+    catch(e) { global.IA11LastError=e.message; st.run=void; global.IA11Errors++; global.IA11Stats(); }
     return t;
 };
 global.IA11Bind=function(obj) {
