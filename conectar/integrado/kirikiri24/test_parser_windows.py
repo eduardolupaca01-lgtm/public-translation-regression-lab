@@ -35,7 +35,7 @@ global.checkOnce=function() {
         var p=global.kag.conductor;
         var first=p.play("Welcome, friend.");
         var repeat=p.play("Welcome, friend.");
-        var real="",opt="",tags="";
+        var actual="",opt="",tags="";
         try {
             Plugins.link("KAGParser.dll");
             global.parser=new KAGParser();
@@ -46,17 +46,17 @@ global.checkOnce=function() {
                 var obj=global.parser.getNextTag();
                 if(obj===void) break;
                 if(obj.tagname=="ch") {
-                    if(inside) opt+=obj.text; else real+=obj.text;
+                    if(inside) opt+=obj.text; else actual+=obj.text;
                 } else {
                     if(obj.tagname=="link") { inside=true; tags+=obj.target; }
                     if(obj.tagname=="endlink") inside=false;
                     tags+="/"+obj.tagname;
                 }
             }
-        } catch(err) { real="ERR "+err.message; }
+        } catch(err) { actual="ERR "+err.message; }
         global.kag.skipMode=1;
         var untouched=p.play("An unseen sentence.");
-        ["OK",first,repeat,untouched,global.bootCount,real,opt,tags,global.IA11LastError].save(System.exePath+"result.txt");
+        ["OK",first,repeat,untouched,global.bootCount,actual,opt,tags,global.IA11LastError].save(System.exePath+"result.txt");
     } catch(e) { ["FAIL",e.message].save(System.exePath+"result.txt"); }
     System.exit();
 };

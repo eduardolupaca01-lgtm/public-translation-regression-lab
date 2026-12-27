@@ -194,7 +194,10 @@ global.IA11Window=function(win) {
 global.IA11Attach=function() {
     try { global.IA11Window(global.kag); } catch(e) {}
     try { global.IA11Window(global.mainWindow); } catch(e) {}
-    try { global.IA11Window(System.mainWindow); } catch(e) {}
+    try { global.IA11Window(global.main); } catch(e) {}
+    try { global.IA11Window(global.kagWindow); } catch(e) {}
+    try { global.IA11Bind(global.mainConductor); } catch(e) {}
+    try { global.IA11Window(global.Window.mainWindow); } catch(e) {}
     try { global.IA11Window(global.conductor); } catch(e) {}
     try { global.IA11Bind(global.parser); } catch(e) {}
     try { global.IA11Bind(global.kagParser); } catch(e) {}
