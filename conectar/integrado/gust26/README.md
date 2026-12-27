@@ -1,4 +1,4 @@
-# Motor 26 — GUST ENGINE V0.1 (perfil FT)
+# Motor 26 — GUST ENGINE V0.2 (perfil FT)
 
 Nuevo botón en segunda columna de la última fila, junto a GAME MAKER. Conserva el paquete de 243 miembros y los ejecutables embebidos de los motores previos a partir del Servidor 25 V0.3 verificado.
 
@@ -22,3 +22,7 @@ En la copia aportada de FAIRY TAIL (2020) se inspeccionaron 588 entradas de arch
 ## Gust Tools
 
 CLI independiente `gust_enc` de VitaSmith, GPL-3.0-or-later, fijado a [35f655c42dff052f0a1b49331611fd5a71a15ae0](https://github.com/VitaSmith/gust_tools/tree/35f655c42dff052f0a1b49331611fd5a71a15ae0). El lanzador incorpora su ejecutable, configuración, licencia y archivo del código fuente correspondiente, compilado sin cambios. No distribuye recursos, texto, binarios ni claves del juego. El traductor no modifica sistemas de licencia ni proporciona emuladores. 
+
+## V0.2: traducción nativa en vivo
+
+Para el ejecutable FT x64 comprobado por SHA-256 y firmas de funciones, el lanzador inicia exclusivamente el juego seleccionado y conecta un puente de consulta de mensajes y establecimiento de texto nativo. Se conservan originales intactos. El mapa de textos completos se actualiza en segundo plano, los fallos de caché se priorizan y el puente nunca espera a OPUS. Una nueva traducción puede sustituir el texto en la siguiente consulta del juego; también intenta refrescar el mismo panel cuando el motor vuelve a medir el texto o actualiza el componente de diálogo, solo en el hilo nativo y si la cadena visible sigue siendo la misma. La prueba sintética comprueba ese comportamiento; no equivale a una sesión real de FAIRY TAIL. Si otro perfil no coincide con la ABI, la ruta de recursos permanece como respaldo. No se toca la lógica, licencias ni texturas.

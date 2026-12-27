@@ -1,8 +1,9 @@
-"""GUST ENGINE V0.1: verified, native ENG message resource snapshots."""
+"""GUST ENGINE V0.2: verified, native ENG message resource snapshots."""
 from pathlib import Path
 import ctypes,hashlib,json,os,stat,subprocess,sys,time
 import translate as opus
-import resources,codec,transaction as tx
+import resources,codec,transaction as tx,live
+import secrets,struct
 REV=tx.REV
 BUNDLE=Path(getattr(sys,'_MEIPASS',Path(__file__).resolve().parent))
 CODEC=BUNDLE/('gust_enc.exe' if os.name=='nt' else 'gust_enc')
@@ -58,24 +59,37 @@ def prep(root,side,r):
         for row in sorted(rows,key=resources.priority):
             if not resources.protected(row):
                 for f in resources.source_fragments(row):w.add(f,row.group)
-        last=None;last_count=None;last_at=0
+        live_mode=r['game_sha256']==live.PIN
+        last=None;last_count=None;last_at=0;request_offset=0;requested=set()
         w.start()
         while True:
+            if live_mode:
+                request_offset,ids=live.read_requests(side,request_offset)
+                for i in ids:
+                    if 1<=i<=len(rows) and i not in requested:
+                        requested.add(i)
+                        for f in resources.source_fragments(rows[i-1]):w.add(f,rows[i-1].group,high=True,urgent=True)
             n=w.count();mode=ascii_mode(side);key=(n['ready'],n['rejected'],mode)
             done=not n['pending'] or n['opus'].startswith('worker-error')
-            if key!=last_count and (time.monotonic()-last_at>=7 or done or last_count is None):
-                data,stats,groups=resources.rebuild(raw,labels,rows,w.lookup,mode)
-                sha=tx.digest(data)
-                meta={'original_sha256':pin,'ascii':mode,'labels':len(labels),'messages':len(rows),'translated':stats.get('translated',0),'resolved':stats.get('resolved',0),'preserved':stats.get('preserved',0),'pending_rows':stats.get('pending',0),'rejected_rows':stats.get('rejected',0),'groups':groups}
-                # Only validated, round-tripped data can reach the game.
-                if (sha,mode)!=last:
-                    if data!=raw:tx.publish(side,codec.encode(CODEC,data),meta)
-                    else:tx.publish(side,tx.original(side,pin),meta)
-                    last=(sha,mode)
+            if key!=last_count and (time.monotonic()-last_at>=(.65 if live_mode else 7) or done or last_count is None):
+                if live_mode:
+                    data,stats=live.map_bytes(rows,w.lookup,mode);groups={}
+                    sha=tx.digest(data)
+                    if (sha,mode)!=last:
+                        tx.atomic(side/live.MAP,data)
+                        last=(sha,mode)
+                else:
+                    data,stats,groups=resources.rebuild(raw,labels,rows,w.lookup,mode)
+                    sha=tx.digest(data)
+                    meta={'original_sha256':pin,'ascii':mode,'labels':len(labels),'messages':len(rows),'translated':stats.get('translated',0),'resolved':stats.get('resolved',0),'preserved':stats.get('preserved',0),'pending_rows':stats.get('pending',0),'rejected_rows':stats.get('rejected',0),'groups':groups}
+                    if (sha,mode)!=last:
+                        if data!=raw:tx.publish(side,codec.encode(CODEC,data),meta)
+                        else:tx.publish(side,tx.original(side,pin),meta)
+                        last=(sha,mode)
                 last_count=key;last_at=time.monotonic()
-            report(side,'diagnostico-prep.json',state='listo' if done and not n['pending'] else 'error-opus' if n['opus'].startswith('worker-error') else 'preparando',labels=len(labels),messages=len(rows),stats=stats if 'stats' in locals() else {},groups=groups if 'groups' in locals() else {},opus=n,ascii=mode)
+            report(side,'diagnostico-prep.json',state='listo' if done and not n['pending'] else 'error-opus' if n['opus'].startswith('worker-error') else 'preparando',labels=len(labels),messages=len(rows),native_profile=live_mode,priority_requests=len(requested),stats=stats if 'stats' in locals() else {},groups=groups if 'groups' in locals() else {},opus=n,ascii=mode)
             if done:return
-            time.sleep(.5)
+            time.sleep(.17 if live_mode else .5)
     except Exception as e:report(side,'diagnostico-prep.json',state='error',error=str(e)[:160])
     finally:
         if w:w.close()
@@ -85,61 +99,91 @@ def show_error(e):
 def current_prep(side):
     try:return tx.read_json(side/'diagnostico-prep.json')
     except (OSError,ValueError):return {}
+def native_status(side,token,pid):
+    try:
+        n=tx.read_json(side/('native-'+token+'.json'),65536)
+        if n.get('schema')=='ia-gust-native-v2' and n.get('pid')==pid:return n
+    except (OSError,ValueError,TypeError):pass
+    return {}
 def run_game(root,exe,side,r,only_restore=False,original_mode=False):
     from hud import HUD
     from winlaunch import game_running,clean_environment,reset_dll_directory,Tracker,processes
     h=acquire(root)
     if not h:return
-    pin=r['original_sha256'];proc=None;hud=None;m={};start_elapsed=0;applied=False;hud_error=''
+    pin=r['original_sha256'];proc=None;hud=None;m={};start_elapsed=0;applied=False;hud_error='';token='';child=0
     try:
-        if game_running(exe):raise ValueError('Cierra FAIRY TAIL antes de instalar o restaurar.')
+        if game_running(exe):raise ValueError('Cierra el juego antes de instalar o restaurar.')
         tx.restore(root,pin)
         if only_restore:
             ctypes.windll.user32.MessageBoxW(None,'Recurso original verificado y restaurado.','GUST ENGINE',0x40)
             return
         original_mode=original_mode or bool(ctypes.windll.user32.GetAsyncKeyState(0x10)&0x8000)
+        live_mode=not original_mode and r['game_sha256']==live.PIN
+        native={}
         if not original_mode:
             subprocess.Popen([sys.executable,'--prepare'],cwd=root,env=clean_environment(),creationflags=FLAG)
             until=time.monotonic()+8
-            snap=tx.snapshot(side,pin)
-            while (snap is None or snap[0].get('ascii')!=ascii_mode(side)) and time.monotonic()<until:
-                time.sleep(.15);snap=tx.snapshot(side,pin)
-            if snap and snap[0].get('ascii')==ascii_mode(side):
-                m,blob=snap
-                if m.get('translated',0)>0:
-                    if game_running(exe):raise ValueError('GUST_GAME_ALREADY_RUNNING')
-                    tx.apply(root,pin,m,blob);applied=True
-        # Launch only the selected original game executable. No loaders,
-        # emulators, license or Steam modifications.
+            if live_mode:
+                while not tx.regular(side/live.MAP) and time.monotonic()<until:time.sleep(.1)
+            else:
+                snap=tx.snapshot(side,pin)
+                while (snap is None or snap[0].get('ascii')!=ascii_mode(side)) and time.monotonic()<until:
+                    time.sleep(.15);snap=tx.snapshot(side,pin)
+                if snap and snap[0].get('ascii')==ascii_mode(side):
+                    m,blob=snap
+                    if m.get('translated',0)>0:
+                        if game_running(exe):raise ValueError('GUST_GAME_ALREADY_RUNNING')
+                        tx.apply(root,pin,m,blob);applied=True
         before=processes();reset_dll_directory();t=time.monotonic()
-        proc=subprocess.Popen([str(exe)],cwd=root,env=clean_environment())
+        if live_mode:
+            token=secrets.token_hex(16)
+            env=clean_environment();env.pop('IA_GUST_FIXTURE',None);env.update(IA_GUST_SIDE=str(side),IA_GUST_TOKEN=token)
+            proc=subprocess.Popen([str(BUNDLE/'gust-launch.exe'),str(exe),str(BUNDLE/'gust-native.dll')],cwd=root,env=env,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,creationflags=FLAG)
+            # Helper launches the selected original once and reports only its
+            # own child's PID. No retry or attach to unrelated processes.
+            import threading
+            response={}
+            def read():
+                try:response.update(json.loads(proc.stdout.readline(4096)))
+                except (ValueError,OSError):pass
+            threading.Thread(target=read,daemon=True).start()
+            while not response and proc.poll() is None and time.monotonic()-t<4:time.sleep(.04)
+            child=int(response.get('pid',0));attach=response.get('attach','waiting')
+        else:
+            proc=subprocess.Popen([str(exe)],cwd=root,env=clean_environment());attach='disabled'
         start_elapsed=round(time.monotonic()-t,2)
-        tracker=Tracker(exe,proc,preexisting=before)
+        tracker=Tracker(exe,proc,preexisting=before,helper=live_mode)
         try:hud=HUD()
         except Exception as e:hud_error=str(e)[:120]
         while tracker.tick():
             p=current_prep(side);o=p.get('opus',{});st=p.get('stats',{})
-            info=(f'GUST ENGINE V0.1 · OPUS {o.get("opus","preparando")}\n'
-                  f'Inicio original: {start_elapsed}s · x64 · tabla ENG\n'
-                  f'Aplicados al inicio: {m.get("translated",0) if applied else 0}/{m.get("messages",p.get("messages",0))}\n'
-                  f'Preparados: {st.get("translated",0)} · pendientes {o.get("pending",0)}\n'
-                  f'IDs {p.get("labels",0)} · nombres/creditos {st.get("preserved",0)}\n'
-                  f'Control XML verificado · sin cuadros externos\n'
-                  f'Fuente: {"compatible ASCII" if m.get("ascii") else "UTF-8 original"}\n'
-                  f'Lo nuevo se aplica al proximo inicio. Shift: original.')
+            if live_mode:
+                native=native_status(side,token,tracker.pid or child)
+                info=(f'GUST ENGINE V0.2 · OPUS {o.get("opus","preparando")}\n'
+                      f'Nativo: {native.get("hook","esperando")} · attach {attach}\n'
+                      f'Aplicados {native.get("applied",0)} · refrescos {native.get("refreshed",0)}\n'
+                      f'Consultas {native.get("seen",0)} · esperas {native.get("missing",0)}\n'
+                      f'Listos {st.get("translated",0)} · pendientes {o.get("pending",0)}\n'
+                      f'Prioridad en vivo {p.get("priority_requests",0)} · errores {native.get("errors",0)}\n'
+                      f'Texto nativo sin cuadros externos · Shift: original')
+            else:
+                info=(f'GUST ENGINE V0.2 · OPUS {o.get("opus","preparando")}\n'
+                      f'Perfil de recursos · Inicio: {start_elapsed}s\n'
+                      f'Aplicados al inicio: {m.get("translated",0) if applied else 0}\n'
+                      f'Preparados: {st.get("translated",0)} · pendientes {o.get("pending",0)}\n'
+                      f'Perfil sin ABI en vivo verificada · Shift: original')
             if hud:hud.tick(tracker.pid,info)
-            report(side,'diagnostico.json',state='jugando',pid=tracker.pid,applied=m.get('translated',0) if applied else 0,labels=m.get('labels',0),original_launch_s=start_elapsed,prep=p,applied_snapshot=m,hud=hud.diagnostics() if hud else {'error':hud_error})
-            time.sleep(.4)
+            report(side,'diagnostico.json',state='jugando',pid=tracker.pid,live_profile=live_mode,native=native,attach=attach,applied=native.get('applied',0) if live_mode else m.get('translated',0) if applied else 0,original_launch_s=start_elapsed,prep=p,applied_snapshot=m,hud=hud.diagnostics() if hud else {'error':hud_error})
+            time.sleep(.3)
         if proc.poll() is None:proc.wait()
     finally:
         if hud:
             try:hud.close()
             except Exception:pass
-        # Do not restore while the original game is still using resources.
         try:
             if not game_running(exe) and (proc is None or proc.poll() is not None):
                 tx.restore(root,pin)
-                report(side,'diagnostico.json',state='cerrado',restored=True,applied=m.get('translated',0) if applied else 0,original_launch_s=start_elapsed)
+                report(side,'diagnostico.json',state='cerrado',restored=True,applied=native.get('applied',0) if 'native' in locals() else 0,original_launch_s=start_elapsed,native=native if 'native' in locals() else {})
         finally:release(h)
 def selftest():
     raw=b'\xef\xbb\xbf<?xml version="1.0" encoding="UTF-8"?>\r\n<Root>\r\n  <elem NAME_LABEL="EXAMPLE" MESSAGE="Go &#x1B;C3now&#x1B;C1&#xA;Next" />\r\n</Root>\r\n'

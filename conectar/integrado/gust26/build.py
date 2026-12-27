@@ -22,7 +22,7 @@ import menu25,menu26
 from build_server22 import launcher_bytes
 from integrar import overlay,ui,run
 from overlay22 import apply
-BASE_SHA="0a6168a8dada26469469b4493d4345566cbd252a92467d22adafebc741fa47d2"
+BASE_SHA="d78ded4080d8d04580a00b72842877a59520e06cd6ec142402c1c3bed6c69297"
 def verify_catalog(base,head):
  raw=head.read_bytes();key=b'[{"Arch":"x86","ArchiveSHA256":'
  assert raw.count(key)==1
@@ -94,6 +94,8 @@ def build():
  prior_pg_sha="e219a47764c536d86a7052f5236d5cae30bfec491939aab68ed50a1cd406c432"
  (ui/"gamemaker_v01_pin_generated.go").write_text('package main\nconst pgV01SHA = "56a8fbc192ca6b95bb01925fde25a4086f8858d748bbfcf4b02b5a629029f033"\nconst pgV02SHA = "'+prior_pg_sha+'"\n',"utf8")
  pgmm=prior_pg
+ prior_gust=launcher_bytes(head,"main.gustLauncherBytes");assert prior_gust[:2]==b"MZ"
+ (ui/"gust_v01_pin_generated.go").write_text('package main\nconst gustV01SHA = "'+hashlib.sha256(prior_gust).hexdigest()+'"\n',"utf8")
  gust=Path(os.environ["GUST_LAUNCHER"]).read_bytes();assert gust[:2]==b"MZ"
  (ui/"gust26.bin").write_bytes(gust)
  (ui/"gamemaker25.bin").write_bytes(pgmm)

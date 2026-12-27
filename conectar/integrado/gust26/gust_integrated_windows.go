@@ -22,7 +22,7 @@ import (
 var gustLauncherBytes []byte
 const gustEntry="Gust Engine IA.exe"
 const gustReceipt=".ia-gust-install-v1"
-const gustRevision="gust-v0.1"
+const gustRevision="gust-v0.2"
 type gustInfo struct{Bytes int64}
 func gustMessage(root string)string{return filepath.Join(root,"MASTER","ENG","fixed_data","message","message.xml.e")}
 func gustPrefix(p string,n int)([]byte,error){
@@ -44,7 +44,7 @@ func gustProbe(game string)(gustInfo,error){
  if e!=nil||x!=nil||s.Size()<48||s.Size()>32<<20||s.Size()%16!=0||binary.LittleEndian.Uint32(b[:4])!=3||binary.LittleEndian.Uint32(b[4:8])==0||binary.LittleEndian.Uint32(b[4:8])>32<<20{return r,errors.New("IA_GUST_XML_E_FT_V3")}
  r.Bytes=s.Size();return r,nil
 }
-func gustSummary(r gustInfo)string{return fmt.Sprintf("GUST ENGINE V0.1 · perfil FT x64 · XML.E v3 · tabla ENG %.1f KiB. Diálogos, interfaz, misiones, objetos, batalla. OPUS local; preparación nativa y restauración.",float64(r.Bytes)/1024)}
+func gustSummary(r gustInfo)string{return fmt.Sprintf("GUST ENGINE V0.2 · perfil FT x64 · XML.E v3 · tabla ENG %.1f KiB. Consultas nativas en vivo para FT verificado. OPUS local; sin cuadros externos.",float64(r.Bytes)/1024)}
 func gustSide(root string,create bool)(string,error){
  for _,n:=range []string{"IA Traductora",".local","GUST"}{
   root=filepath.Join(root,n);if create{if e:=os.Mkdir(root,0700);e!=nil&&!os.IsExist(e){return "",e}}
@@ -60,30 +60,47 @@ func gustInstall(game string)(string,error){
  if _,e=gustProbe(game);e!=nil{return "",e};if e=kiriClosed(game);e!=nil{return "",errors.New("IA_GUST_JUEGO_ABIERTO")}
  if len(gustLauncherBytes)<1024||string(gustLauncherBytes[:2])!="MZ"{return "",errors.New("IA_GUST_BUILD")}
  pins,e:=chimePayloadPins();if e!=nil{return "",e}
+ prepName,_:=syscall.UTF16PtrFromString("Local\\IAGustPrepare-"+chimeSHA([]byte(strings.ToLower(root))))
+ ph,_,pe:=probeKernel32.NewProc("CreateMutexW").Call(0,1,uintptr(unsafe.Pointer(prepName)));if ph==0{return "",pe}
+ if pe==syscall.Errno(183){probeKernel32.NewProc("CloseHandle").Call(ph);return "",errors.New("IA_GUST_CIERRA_PREPARACION_ANTERIOR_Y_REINTENTA")}
+ defer func(){if ph!=0{probeKernel32.NewProc("ReleaseMutex").Call(ph);probeKernel32.NewProc("CloseHandle").Call(ph)}}()
  side,e:=gustSide(root,true);if e!=nil{return "",e};msg:=gustMessage(root)
  if _,x:=os.Lstat(filepath.Join(side,"active-resource-v1.json"));!os.IsNotExist(x){return "",errors.New("IA_GUST_RESTAURAR_PRIMERO")}
  original,e:=os.ReadFile(msg);if e!=nil||len(original)>32<<20{return "",errors.New("IA_GUST_XML_READ")}
  pin:=chimeSHA(original);gamePin:=chimeFileHash(game);if gamePin==""{return "",errors.New("IA_GUST_GAME_HASH")}
  rec:=map[string]any{"schema":"ia-gust-install-v1","motor":26,"revision":gustRevision,"game":filepath.Base(game),"launcher_sha256":chimeSHA(gustLauncherBytes),"game_sha256":gamePin,"original_sha256":pin,"opus":pins}
  expected,e:=json.Marshal(rec);if e!=nil{return "",e}
- pp:=filepath.Join(root,gustEntry);rp:=filepath.Join(root,gustReceipt);installed:=false
+ pp:=filepath.Join(root,gustEntry);rp:=filepath.Join(root,gustReceipt);installed,upgrade:=false,false
  if _,x:=os.Lstat(pp);x==nil{
-  if !chimeRegular(pp)||chimeFileHash(pp)!=rec["launcher_sha256"]{return "",errors.New("IA_GUST_ENTRADA_AJENA")};installed=true
+  if !chimeRegular(pp){return "",errors.New("IA_GUST_ENTRADA_AJENA")}
+  got:=chimeFileHash(pp);if got==rec["launcher_sha256"]{installed=true}else if got==gustV01SHA{upgrade=true}else{return "",errors.New("IA_GUST_ENTRADA_AJENA")}
  }else if !os.IsNotExist(x){return "",x}
+ oldRec:=map[string]any{};for k,v:=range rec{oldRec[k]=v};oldRec["revision"]="gust-v0.1";oldRec["launcher_sha256"]=gustV01SHA
+ previous,e:=json.Marshal(oldRec);if e!=nil{return "",e}
  if _,x:=os.Lstat(rp);x==nil{
-  if !installed||!chimeRegular(rp)||chimeFileHash(rp)!=chimeSHA(expected){return "",errors.New("IA_GUST_RECIBO_AJENO_O_RECURSO_CAMBIADO")}
- }else if !os.IsNotExist(x)||installed{return "",errors.New("IA_GUST_RECIBO_INCOMPLETO")}
+  if !chimeRegular(rp){return "",errors.New("IA_GUST_RECIBO_AJENO")}
+  got:=chimeFileHash(rp);if (installed&&got!=chimeSHA(expected))||(upgrade&&got!=chimeSHA(previous))||(!installed&&!upgrade){return "",errors.New("IA_GUST_RECIBO_AJENO_O_RECURSO_CAMBIADO")}
+ }else if !os.IsNotExist(x)||installed||upgrade{return "",errors.New("IA_GUST_RECIBO_INCOMPLETO")}
  backup:=filepath.Join(side,"original-message.xml.e")
  if _,x:=os.Lstat(backup);x==nil{
   if !chimeRegular(backup)||chimeFileHash(backup)!=pin{return "",errors.New("IA_GUST_RESPALDO_AJENO")}
- }else if !os.IsNotExist(x)||installed{return "",errors.New("IA_GUST_RESPALDO_INCOMPLETO")}else{if e=cnEscribe(backup,original);e!=nil{return "",e}}
+ }else if !os.IsNotExist(x)||installed||upgrade{return "",errors.New("IA_GUST_RESPALDO_INCOMPLETO")}else{if e=cnEscribe(backup,original);e!=nil{return "",e}}
  self,e:=os.Executable();if e!=nil{return "",e};pkg,e:=readPackage(self);if e!=nil{return "",e};defer pkg.Close()
  if e=chimeInstallEngine(side,pkg);e!=nil{return "",e}
  if !installed{
   if e=kiriClosed(game);e!=nil||chimeFileHash(msg)!=pin{return "",errors.New("IA_GUST_JUEGO_ABIERTO_O_CAMBIO")}
-  if e=cnEscribe(pp,gustLauncherBytes);e!=nil{return "",e}
-  if e=cnEscribe(rp,expected);e!=nil{if chimeFileHash(pp)==rec["launcher_sha256"]{os.Remove(pp)};return "",e}
+  if upgrade{
+   old,e:=os.ReadFile(pp);if e!=nil||chimeSHA(old)!=gustV01SHA||chimeFileHash(rp)!=chimeSHA(previous){return "",errors.New("IA_GUST_ANTERIOR_HASH")}
+   oldEntry:=filepath.Join(side,"GustEngine-"+gustV01SHA[:16]+".bak")
+   if _,x:=os.Lstat(oldEntry);x==nil{if !chimeRegular(oldEntry)||chimeFileHash(oldEntry)!=gustV01SHA{return "",errors.New("IA_GUST_RESPALDO_AJENO")}}else if os.IsNotExist(x){if e=cnEscribe(oldEntry,old);e!=nil{return "",e}}else{return "",x}
+   if e=chimeAtomic(pp,gustLauncherBytes);e!=nil{return "",errors.New("IA_GUST_CIERRA_PREPARACION_ANTERIOR_Y_REINTENTA")}
+   if e=chimeAtomic(rp,expected);e!=nil{_ = chimeAtomic(pp,old);return "",e}
+  }else{
+   if e=cnEscribe(pp,gustLauncherBytes);e!=nil{return "",e}
+   if e=cnEscribe(rp,expected);e!=nil{if chimeFileHash(pp)==rec["launcher_sha256"]{os.Remove(pp)};return "",e}
+  }
  }
+ probeKernel32.NewProc("ReleaseMutex").Call(ph);probeKernel32.NewProc("CloseHandle").Call(ph);ph=0
  cmd:=exec.Command(pp,"--prepare");cmd.Dir=root;cmd.SysProcAttr=&syscall.SysProcAttr{HideWindow:true,CreationFlags:0x08000000}
  if cmd.Start()==nil{_ = cmd.Process.Release()}
  return pp,nil
@@ -98,7 +115,7 @@ func gustReport(game string)string{
 }
 func gustStart(ui *iaUI){
  if !ui.nexasActive||ui.nexasFile==""||ui.busy{return}
- q:="Cierra el juego. Se instalará Gust Engine IA.exe y OPUS local. El perfil FT usa la tabla inglesa de mensajes; la preparación continúa en segundo plano. Al abrir el juego se aplica una copia validada de los mensajes listos; se restaura el archivo original al cerrar. Las nuevas traducciones se aplican al siguiente inicio. F10 muestra cobertura. Shift abre el original. Sin cuadros externos ni edición de imágenes. ¿Continuar?"
+ q:="Cierra el juego. Se instalará Gust Engine IA.exe y OPUS local. El perfil FT verificado usa las consultas nativas de mensajes y actualiza las traducciones durante la partida. Otros perfiles usan recursos preparados al iniciar. F10 muestra cobertura. Shift abre el original. Sin cuadros externos ni edición de imágenes. ¿Continuar?"
  yes,_,_:=iaUser32.NewProc("MessageBoxW").Call(ui.hwnd,uintptr(unsafe.Pointer(iaUTF16(q))),uintptr(unsafe.Pointer(iaUTF16("Servidor · GUST ENGINE"))),0x24|0x100);if yes!=6{return}
  game:=ui.nexasFile;ui.busy=true;ui.nexasOutput="";iaRefreshNEXAS(ui);iaSet(ui.nexasStatus,"Verificando perfil FT y OPUS local...")
  go func(){
