@@ -4,7 +4,7 @@ Only literal [button graphic=...] resources; never write original files.
 import io,hashlib,time,threading,re,collections
 from pathlib import Path,PurePosixPath
 from PIL import Image,ImageDraw,ImageFont,ImageStat,ImageOps
-from kag import candidate,valid_target,encode
+from kag import candidate,valid_target,encode,decode
 from resources import enumerate_files,inside_regular,write
 from xp3 import index,script
 
@@ -54,7 +54,9 @@ def paint_strip(im,rows,target):
 class GraphicWorker:
     def __init__(self,root,session,live):
         self.root=Path(root);self.session=session;self.live=live;self.path=session.path/'graphics';self.path.mkdir()
-        self.queue=collections.OrderedDict();self.lock=threading.Lock();self.stop=threading.Event();self.done=set();self.maps={};self.stats=collections.Counter();self.files=None
+        # Establish the storage before KiriKiri can cache a negative lookup.
+        write(session.path/'graphics.map',encode('@@none@@\r\n~'))
+        self.queue=collections.OrderedDict();self.lock=threading.Lock();self.stop=threading.Event();self.done=set();self.maps={};self.stats=collections.Counter();self.files=None;self.patch_verified=False
         self.thread=threading.Thread(target=self.loop,daemon=True);self.thread.start()
     def add(self,names,urgent=False):
         with self.lock:
@@ -74,12 +76,22 @@ class GraphicWorker:
                 except (ValueError,OSError,OverflowError):continue
                 if unknown:continue
                 for rec in rows:
+                    if p.name.casefold()=='data.xp3' and Path(rec[0].replace('\\','/')).name.casefold()=='initialize.tjs':
+                        try:
+                            t=decode(script(p,rec)) or ''
+                            self.patch_verified=all(v in t for v in ('useArchiveIfExists("patch.xp3")','Storages.addAutoPath','System.exePath + "patch"'))
+                        except (OSError,ValueError,OverflowError):pass
                     if not rec[1] and not rec[6] and rec[2]<=16<<20 and rec[0].lower().endswith('.png'):
                         out[Path(rec[0].replace('\\','/')).name.casefold()].append((p,rec))
         return out
     def original(self,name):
         rows=self.files.get(PurePosixPath(name).name.casefold(),[])
-        # Refuse ambiguous asset variants, except byte-identical duplicates.
+        # When the actual game's standard patch loader is proven, the
+        # root patch overrides data.xp3. Otherwise do not guess precedence.
+        if self.patch_verified and len(rows)>1 and all(rec and p.name.casefold() in ('data.xp3','patch.xp3') for p,rec in rows):
+            patched=[(p,rec) for p,rec in rows if p.name.casefold()=='patch.xp3']
+            if len(patched)==1:rows=patched;self.stats['graficos_patch_verificado']+=1
+        # Refuse other ambiguous variants, except byte-identical duplicates.
         raw=[]
         for p,rec in rows:
             if not inside_regular(p,self.root):continue
@@ -123,7 +135,11 @@ class GraphicWorker:
         if out is None:return False
         n=hashlib.sha256(k.encode('utf8')).hexdigest()+'.png';buf=io.BytesIO();out.save(buf,format='PNG')
         write(self.path/n,buf.getvalue());self.maps[k]=n
-        write(self.session.path/'graphics.map',encode('\r\n'.join(v for a,b in self.maps.items() for v in (a,b))))
+        payload=encode('\r\n'.join(v for a,b in self.maps.items() for v in (a,b)))
+        for attempt in range(5):
+            try:write(self.session.path/'graphics.map',payload);break
+            except PermissionError:
+                if self.stop.wait(.035) or attempt==4:raise
         self.stats['graficos_preparados']+=1;return True
     def loop(self):
         from visual import OCR

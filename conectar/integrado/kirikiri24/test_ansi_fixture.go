@@ -6,6 +6,7 @@ import (
     "os"
     "strconv"
     "time"
+    "runtime"
     "syscall"
     "unsafe"
 )
@@ -29,5 +30,16 @@ func main() {
     if err := os.WriteFile("ansi-args.txt", args, 0600); err != nil {os.Exit(7)}
     if err := os.WriteFile("ansi-started.txt", buf[:n], 0600); err != nil { os.Exit(4) }
     if err := os.WriteFile("ansi-pid.txt", []byte(strconv.Itoa(os.Getpid())), 0600); err != nil { os.Exit(8) }
+    runtime.LockOSThread()
+    u:=syscall.NewLazyDLL("user32.dll")
+    cls,_:=syscall.UTF16PtrFromString("STATIC")
+    title,_:=syscall.UTF16PtrFromString("Neutral Japanese locale window")
+    hwnd,_,_:=u.NewProc("CreateWindowExW").Call(0,uintptr(unsafe.Pointer(cls)),uintptr(unsafe.Pointer(title)),0x10cf0000,100,120,480,270,0,0,0,0)
+    if hwnd!=0 {
+        u.NewProc("ShowWindow").Call(hwnd,5)
+        _=os.WriteFile("ansi-hwnd.txt",[]byte(strconv.FormatUint(uint64(hwnd),10)),0600)
+    }
     time.Sleep(3*time.Second)
+    if hwnd!=0 {u.NewProc("DestroyWindow").Call(hwnd)}
+    runtime.UnlockOSThread()
 }

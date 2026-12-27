@@ -111,6 +111,23 @@ class Tests(unittest.TestCase):
             self.assertNotEqual(out.crop((state*300+70,19,state*300+230,40)).tobytes(),im.crop((state*300+70,19,state*300+230,40)).tobytes())
             self.assertEqual(out.getpixel((state*300+2,2)),im.getpixel((state*300+2,2)))
         self.assertIsNone(key('../asset.png'));self.assertIsNone(key('menu.ks'))
+    def test_standard_patch_button_precedence(self):
+        from graphic24 import GraphicWorker
+        from PIL import Image
+        from collections import Counter
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);a=root/'data.xp3';b=root/'patch.xp3'
+            def sprite(color):
+                f=io.BytesIO();Image.new('RGBA',(900,60),color).save(f,format='PNG');return f.getvalue()
+            init=b'useArchiveIfExists("patch.xp3"); Storages.addAutoPath(System.exePath + "patch" + i + ".xp3>");'
+            write_patch(a,[('Initialize.tjs',init),('neutral.png',sprite('red'))])
+            write_patch(b,[('neutral.png',sprite('blue'))])
+            old=(a.read_bytes(),b.read_bytes())
+            worker=GraphicWorker.__new__(GraphicWorker);worker.root=root;worker.patch_verified=False;worker.stats=Counter()
+            worker.files=worker.inventory();self.assertTrue(worker.patch_verified)
+            self.assertEqual(worker.original('neutral.png').getpixel((1,1)),(0,0,255,255))
+            worker.patch_verified=False;self.assertIsNone(worker.original('neutral.png'))
+            self.assertEqual(old,(a.read_bytes(),b.read_bytes()))
     def test_focused_choices_independent_and_mapped(self):
         from PIL import Image
         from visual import focus_crops,offset_rows,merge_regions,ui_label

@@ -2,7 +2,7 @@
 import ctypes,hashlib,shutil,sys,tempfile,time
 from pathlib import Path
 from locale_compat import Locale,needs_locale,x86
-from winlaunch import Tracker,processes
+from winlaunch import Tracker,processes,window_pid
 def main():
     with tempfile.TemporaryDirectory(prefix='ia-locale-test-') as d:
         root=Path(d);p=root/'ゲーム日本語.exe';shutil.copy2(sys.argv[1],p)
@@ -21,7 +21,7 @@ def main():
             cmd=(root/'ansi-args.txt').read_bytes().decode('cp932')
             assert all(v in cmd for v in ('-debugwin=no','-dbstyle=auto','-waitvsync=yes')),cmd
             assert hashlib.sha256(p.read_bytes()).hexdigest()==original
-            tracker=Tracker(p,proc,preexisting,p,helper=True)
+            tracker=Tracker(p,proc,preexisting,p,window_hint=lambda:int((root/'ansi-hwnd.txt').read_text()),helper=True)
             until=time.monotonic()+2
             while time.monotonic()<until and not (root/'ansi-pid.txt').exists():time.sleep(.05)
             child=int((root/'ansi-pid.txt').read_text())
@@ -30,7 +30,12 @@ def main():
                 tracker.tick()
                 if child in tracker.live:break
                 time.sleep(.05)
-            assert child in tracker.live and proc.pid not in tracker.live, (child,tracker.live)
+            while time.monotonic()<until and not (root/'ansi-hwnd.txt').exists():time.sleep(.05)
+            assert (root/'ansi-hwnd.txt').exists(),'LOCALE_CHILD_NO_WINDOW'
+            hwnd=int((root/'ansi-hwnd.txt').read_text())
+            assert window_pid(hwnd)==child
+            tracker.tick()
+            assert child in tracker.live and proc.pid not in tracker.live and tracker.pid==child,(child,tracker.live,tracker.pid)
             print('KIRIKIRI_LOCALE_CHILD_PID_VERIFIED',child,flush=True)
             assert proc.wait(timeout=10)==0
             print('KIRIKIRI_REAL_JAPANESE_CP932_ORIGINAL_ARGV_OK',round((time.monotonic()-started)*1000),flush=True)
