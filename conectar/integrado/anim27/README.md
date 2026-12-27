@@ -1,0 +1,10 @@
+# ANIM · motor 27 · V0.1 (experimental)
+- Standalone installer entry `Anim IA.exe`, native resource preparation with the existing local OPUS package. No screen/dialogue OCR or subtitle overlay. F10 is diagnostic only.
+- Resource profile: x86 EXE with E-mote and matching `*_sce.dat`, `*_define.dat`, `*_system.dat`; validation of encrypted 8-byte-header scenario, label offsets, CP932 NUL string table, and dominant D5/DF dialogue opcode. Only the selected scenario table is changed; the code and offsets are preserved. 0x48 literal human-language strings are candidate options, not proof of all options; no blanket replacement of arbitrary 0x43 integers, names, files or saves.
+- Local pretranslation starts at install; launch window waits for the queue by default (minimum 15 s), with an explicit option to enter early. A partial snapshot is not a live hook: further translations will apply at next launch. No blocking work in the game thread. First-time full translation can take considerable time.
+- CP932 resource output falls back to ASCII Spanish (letters retained, accents/punctuation simplified) instead of unknown encoding. Images may support wider glyphs with Windows fonts.
+- GAX was verified as encrypted PNG on selected supplied UI resources. Native UI image edits are limited to named menu resources and existing PNG/GAX.old pairs; local Windows OCR and exact menu/choice matching; only flat/transparent regions with text that fits are altered. Unrecognized/complex images are intentionally unchanged. No image/voice/movie files from games included.
+- Hash-bound backup, snapshots and journal; restore on process exit or next safe startup. `Anim IA.exe --restaurar` restores resources, Shift launches original. F10 reports prepared/applied counts and mode.
+- Builds isolated on branch; exact 26-motor GUST V0.3 base verified by SHA-256, preserves its 243-file package and prior launcher binaries. Synthetic format, encryption, transaction and image tests plus real Win32 menu test.
+- Windows gameplay and native visual rendering still require user validation.
+- ANIM codec based on MIT-licensed tamago; see LICENSE-tamago.txt.
