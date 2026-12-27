@@ -18,8 +18,12 @@ def argument(s):
     s.direct=collections.OrderedDict()
     s.direct_scan=collections.deque()
     s.direct_expired=0
-    write(s.path/'renderer13.tjs',encode(RENDERER))
-    write(s.path/'extended13.tjs',encode(EXTENDED))
+    s.direct_scenes=0
+    s.direct_lookahead={}
+    s.direct_prefetched=set()
+    (s.path/'lookahead').mkdir(exist_ok=True)
+    write(s.path/'renderer14.tjs',encode(RENDERER))
+    write(s.path/'extended14.tjs',encode(EXTENDED))
     write(s.path/'parser11.tjs',encode(PARSER.replace('__BASE__',s.relative)))
     # The game's default startup runs exactly once and its errors propagate.
     boot=BOOT.replace('__BASE__',s.relative)
@@ -66,6 +70,31 @@ def answer(p,value):
     finally:
         if os.path.exists(tmp):os.unlink(tmp)
 
+def prefetch(s,values):
+    for src in values:
+        if src in s.direct_prefetched or len(s.direct_prefetched)>=16000:continue
+        s.direct_prefetched.add(src)
+        if not valid_target(src,s.lookup(src)):
+            s.live.add(src,'kag-direct-lookahead',high=True,urgent=getattr(s.live,'work',True) is None)
+            s.prefetch_count+=1
+
+def read_lookahead(s):
+    from native import conservative_spans
+    for p in list((s.path/'lookahead').glob('l*.src'))[:4]:
+        if not re.fullmatch(r'l[1-9]\d{0,8}\.src',p.name) or not inside_regular(p,s.path):continue
+        try:
+            raw=s.read_input(p,1100000)
+            if not raw.rstrip('\r\n').endswith('\nEND'):continue
+            p.unlink()
+            body=raw.rstrip('\r\n').rsplit('\n',1)[0].rstrip('\r')
+            values=list(dict.fromkeys(span.text for span in conservative_spans(body)))[:2000]
+            if s.direct_scenes<128:
+                for i,src in enumerate(values):
+                    if len(s.direct_lookahead)<12000:s.direct_lookahead[src]=values[i+1:i+13]
+                s.direct_scenes+=1
+                prefetch(s,values[:24])
+        except (OSError,ValueError,UnicodeError):s.errors+=1
+
 def service(s):
     now=time.monotonic()
     for p in list((s.path/'text').glob('r*.rq'))[:64]:
@@ -74,12 +103,16 @@ def service(s):
             lines=s.read_input(p,8192).splitlines()
             if not lines or lines[-1]!='END':continue
             p.unlink()
-            if len(lines)!=3 or lines[0] not in ('0','1','2'):continue
+            if len(lines) not in (3,4) or lines[0] not in ('0','1','2') or len(lines)==4 and lines[2] not in ('0','1'):continue
+            urgent=len(lines)==3 or lines[2]=='1'
             src=lines[1];kind=lines[0];rich=kind=='2'
             parts=render_parts(src) if rich else ([(src,True)] if candidate(src,kind=='1') and not any(c in src for c in '[]\t') else None)
             if not parts or len(s.direct)>=8192:
                 answer(p,'~')
                 continue
+            if urgent:
+                for fragment,use in parts:
+                    if use:prefetch(s,s.direct_lookahead.get(fragment,()))
             value=translated(s,parts,rich)
             if value is not None:
                 answer(p,value);s.response_count+=1
@@ -90,9 +123,20 @@ def service(s):
                 if use:
                     s.known.setdefault(fragment,fragment)
                     if not valid_target(fragment,s.lookup(fragment)):
-                        s.live.add(fragment,'kag-direct-render' if rich else 'kag-direct',high=True,urgent=True)
+                        s.live.add(fragment,'kag-direct-render' if rich else 'kag-direct',high=True,urgent=urgent or getattr(s.live,'work',True) is None)
             s.direct[p]=(parts,now,rich);s.direct_scan.append(p)
         except (OSError,ValueError,UnicodeError):s.errors+=1
+    for p in list((s.path/'text').glob('r*.hi'))[:64]:
+        if not re.fullmatch(r'r[1-9]\d{0,8}\.hi',p.name) or not inside_regular(p,s.path):continue
+        try:
+            p.unlink()
+            record=s.direct.get(p.with_suffix('.rq'))
+            if record:
+                parts,_,rich=record
+                for src,use in parts:
+                    if use and not valid_target(src,s.lookup(src)):
+                        s.live.add(src,'kag-direct-active',high=True,urgent=True)
+        except (OSError,ValueError):s.errors+=1
     # Walk fairly through late responses, including old lookahead. Keep them
     # for repeated display instead of deleting them after a synchronous miss.
     for _ in range(min(512,len(s.direct_scan))):
@@ -105,6 +149,7 @@ def service(s):
         elif now-start>180:
             answer(p,'~');del s.direct[p];s.direct_expired+=1
         else:s.direct_scan.append(p)
+    read_lookahead(s)
 
 BOOT=r'''
 try {
@@ -123,7 +168,16 @@ global.IA11States=[];
 global.IA11Cache=%[];
 global.IA13Pending=%[];
 global.IA13Targets=%[];
-global.IA13LastWait=-1000;
+global.IA14LookaheadSerial=0;
+global.IA14LastEnd=-1000;
+global.IA14BurstWait=0;
+global.IA14ColdWait=true;
+global.IA14RenderMinArgs=999;
+global.IA14RenderMaxArgs=0;
+global.IA14RenderFailures=0;
+global.IA14VisibleHits=0;
+global.IA14VisibleRequests=0;
+global.IA14SkipRequests=0;
 global.IA13MaxWait=0;
 global.IA13TagCalls=0;
 global.IA13Chars=0;
@@ -145,7 +199,7 @@ global.IA11Stats=function() {
     if(now-global.IA13StatsTick<200 && global.IA13StatsTick!=0) return;
     global.IA13StatsTick=now;
     try { [0,global.IA11Serial,global.IA11Applied,global.IA11Choices,global.IA11Miss,global.IA11Errors,global.IA11Hits,global.IA11Wait].save(global.IA11Path+"state.txt"); } catch(e) {}
-    try { [global.IA13TagCalls,global.IA13Chars,global.IA13RenderBound,global.IA13RenderCalls,global.IA13RenderApplied,global.IA13RenderError,global.IA13Late,global.IA13MaxWait].save(global.IA11Path+"direct-stats.txt"); } catch(e) {}
+    try { [global.IA13TagCalls,global.IA13Chars,global.IA13RenderBound,global.IA13RenderCalls,global.IA13RenderApplied,global.IA13RenderError,global.IA13Late,global.IA13MaxWait,global.IA14RenderMinArgs==999?0:global.IA14RenderMinArgs,global.IA14RenderMaxArgs,global.IA14RenderFailures,global.IA14VisibleRequests,global.IA14VisibleHits,global.IA14SkipRequests].save(global.IA11Path+"direct-stats.txt"); } catch(e) {}
 };
 global.IA13Poll=function(key,kind,st) {
     // A failed storage lookup may be cached by some TVP releases. Vary only
@@ -157,7 +211,7 @@ global.IA13Poll=function(key,kind,st) {
     var a=[];
     if(!global.Storages.isExistentStorage(fn)) {
         var now=global.System.getTickCount();
-        if(st.probe<12 || now-st.lastRead<500) return "";
+        if(now-st.lastRead<32) return "";
         st.lastRead=now;
         try { a.load(fn); } catch(e) { return ""; }
     } else a.load(fn);
@@ -171,41 +225,64 @@ global.IA13Poll=function(key,kind,st) {
     if(st.missed) global.IA13Late++;
     return a[0];
 };
+global.IA14Finish=function(value,skip,waited) {
+    global.IA14LastEnd=global.System.getTickCount();
+    if(!skip) {
+        global.IA14BurstWait+=waited;
+        if(value!="") global.IA14VisibleHits++;
+    }
+    return value;
+};
 global.IA11Get=function(src,kind) {
+    var entry=global.System.getTickCount();
+    var skip=false;
+    try { if(global.kag.skipMode!==void && global.kag.skipMode!=0) skip=true; } catch(e) {}
+    if(entry-global.IA14LastEnd>=100) global.IA14BurstWait=0;
+    if(skip) global.IA14SkipRequests++; else global.IA14VisibleRequests++;
     var key=kind+":"+src;
-    if(global.IA13Targets[src]===true) return src;
+    if(global.IA13Targets[src]===true) return global.IA14Finish(src,skip,0);
     if(kind==2 && src.indexOf("%")==-1 && src.indexOf("\\")==-1 && src.indexOf("$")==-1 && src.indexOf("&")==-1 && src.indexOf("#")==-1) {
         var plain=global.IA11Cache["0:"+src];
         if(plain!==void && plain!="" && plain.indexOf("%")==-1 && plain.indexOf("$")==-1 && plain.indexOf("&")==-1 && plain.indexOf("#")==-1) {
             global.IA11Hits++;
-            return plain;
+            return global.IA14Finish(plain,skip,0);
         }
     }
     if(global.IA11Cache[key]!==void) {
         global.IA11Hits++;
-        return global.IA11Cache[key];
+        return global.IA14Finish(global.IA11Cache[key],skip,0);
     }
     var st=global.IA13Pending[key];
     if(st===void) {
-        if(global.IA11Serial>=30000) return "";
+        if(global.IA11Serial>=30000) return global.IA14Finish("",skip,0);
         var name="r"+(++global.IA11Serial);
-        st=%[name:name,probe:0,missed:false,rejected:false,lastPoll:-1000,lastRead:-1000];
+        st=%[name:name,probe:0,missed:false,rejected:false,lastPoll:-1000,lastRead:-1000,lastBoost:-1000];
         global.IA13Pending[key]=st;
-        [""+kind,src,"END"].save(global.IA11Path+"text/"+name+".rq");
+        // Flag interactive priority separately from lookahead/skip requests.
+        [""+kind,src,skip?"0":"1","END"].save(global.IA11Path+"text/"+name+".rq");
     }
     var begin=global.System.getTickCount();
     var result="";
     if(begin-st.lastPoll>=12) {
         st.lastPoll=begin;
         result=global.IA13Poll(key,kind,st);
-        if(result!="" || st.rejected) return result;
+        if(result!="" || st.rejected) return global.IA14Finish(result,skip,0);
     }
-    // A single wall-clock budget shared by all display calls. No per-line
-    // waits during skip or burst parsing. Warm hits return without waiting.
+    // A real first occurrence must have enough time for OPUS, not 85 ms.
+    // After a human-paced pause we renew the allowance. Bulk parser/renderer
+    // traversal shares the allowance and skip never blocks.
     var limit=0;
-    if(begin-global.IA13LastWait>=400) limit=kind==2?140:85;
-    try { if(global.kag.skipMode!==void && global.kag.skipMode!=0) limit=0; } catch(e) {}
-    if(limit>0) global.IA13LastWait=begin;
+    if(!skip) {
+        var allowance=global.IA14ColdWait?2500:900;
+        limit=allowance-global.IA14BurstWait;
+        if(limit<0) limit=0;
+        if(limit>0) global.IA14ColdWait=false;
+    }
+    // Promote an existing pending lookahead on first visible encounter.
+    if(!skip && st.missed && !st.rejected && begin-st.lastBoost>=500) {
+        st.lastBoost=begin;
+        try { ["1"].save(global.IA11Path+"text/"+st.name+".hi"); } catch(e) {}
+    }
     var nextPoll=begin+12;
     while(global.System.getTickCount()-begin<limit) {
         var now=global.System.getTickCount();
@@ -219,7 +296,7 @@ global.IA11Get=function(src,kind) {
     if(limit>0) global.IA11Wait+=waited;
     if(waited>global.IA13MaxWait) global.IA13MaxWait=waited;
     if(result=="") { st.missed=true;global.IA11Miss++; }
-    return result;
+    return global.IA14Finish(result,skip,limit>0?waited:0);
 };
 // Only the parser's current display token is changed. Keep its original cursor,
 // dispatch order, voice, labels, links and branch destinations unchanged.
@@ -280,6 +357,21 @@ global.IA11Next=function() {
     catch(e) { st.run=void; global.IA11Errors++; global.IA11Stats(); }
     return t;
 };
+global.IA14Scenario=function(args*) {
+    var st=this;
+    var result=(st.load incontextof st.obj)(args*);
+    // Only observe the return value of the engine's original callback.
+    // No storage reads, parser clones, evaluations or scene changes.
+    try {
+        if(args.count>0 && typeof args[0]=="String" && typeof result=="String" && result.length>1 && global.IA14LookaheadSerial<128) {
+            var name=args[0].toLowerCase();
+            if(name.substr(name.length-3)==".ks" || name.substr(name.length-4)==".txt") {
+                [result.substr(0,200000),"END"].save(global.IA11Path+"lookahead/l"+(++global.IA14LookaheadSerial)+".src");
+            }
+        }
+    } catch(e) {}
+    return result;
+};
 global.IA11Bind=function(obj) {
     try {
         if(obj===void || obj===null || obj.getNextTag===void) return;
@@ -289,6 +381,13 @@ global.IA11Bind=function(obj) {
         var st=%[obj:obj,old:obj.getNextTag,run:void,choice:false];
         obj.getNextTag=(global.IA11Next incontextof st);
         states.add(st);
+        try {
+            var load=obj.onScenarioLoad;
+            if(load!==void && typeof load=="Object") {
+                st.load=load;
+                obj.onScenarioLoad=(global.IA14Scenario incontextof st);
+            }
+        } catch(e) {}
         ["parser"].save(global.IA11Path+"bridge.ok");
     } catch(e) {}
 };
@@ -323,7 +422,7 @@ global.IA13TryRenderer=function() {
     if(cls===void || cls===global.IA13RendererClass || cls===global.IA13RealRenderer) return;
     try {
         global.IA13RealRenderer=cls;
-        global.Scripts.execStorage(global.IA11Path+"renderer13.tjs");
+        global.Scripts.execStorage(global.IA11Path+"renderer14.tjs");
         global.TextRenderBase=global.IA13RendererClass;
     } catch(e) { global.IA13RenderError++; }
 };
@@ -334,7 +433,7 @@ global.IA13InstallParser=function() {
         var cls=global.KAGParser;
         if(cls===void || cls===global.IA13ParserClass || cls===global.IA13RealParser) return;
         global.IA13RealParser=cls;
-        global.Scripts.execStorage(global.IA11Path+"extended13.tjs");
+        global.Scripts.execStorage(global.IA11Path+"extended14.tjs");
         global.KAGParser=global.IA13ParserClass;
     } catch(e) { global.IA13RenderError++; }
 };
@@ -375,22 +474,37 @@ global.IA13RenderValue=function(str) {
     return out;
 };
 class IA13TextRenderBase extends global.IA13RealRenderer {
-    function IA13TextRenderBase() {
-        super.TextRenderBase();
+    function IA13TextRenderBase(args*) {
+        super.TextRenderBase(args*);
         global.IA13RenderBound++;
         try { ["renderer"].save(global.IA11Path+"bridge.ok"); } catch(e) {}
     }
-    function render(str,autoIndent=0,diff=0,all=0,noResetDelay=false) {
+    function render(args*) {
         global.IA13RenderCalls++;
-        var value=str;
+        if(args.count<global.IA14RenderMinArgs) global.IA14RenderMinArgs=args.count;
+        if(args.count>global.IA14RenderMaxArgs) global.IA14RenderMaxArgs=args.count;
+        var changed=false;
+        // TextRender builds differ in arity. Never pad, drop or invent an
+        // argument. Preserve the native caller's count and every non-text
+        // object (including explicit voids) verbatim.
         try {
-            if(str!==void && typeof str=="String" && str.length>=2 && str.length<=1600) {
-                var dst=global.IA13RenderValue(str);
-                if(dst!="" && dst!=str) value=dst;
+            if(args.count>0 && typeof args[0]=="String" && args[0].length>=2 && args[0].length<=1600) {
+                var original=args[0];
+                var dst=global.IA13RenderValue(original);
+                if(dst!="" && dst!=original) { args[0]=dst; changed=true; }
             }
-        } catch(e) { global.IA13RenderError++; value=str; }
-        var result=super.render(value,autoIndent,diff,all,noResetDelay);
-        if(value!=str) { global.IA11Applied++; global.IA13RenderApplied++; }
+        } catch(e) { global.IA13RenderError++; }
+        var result;
+        try {
+            result=super.render(args*);
+        } catch(e) {
+            global.IA14RenderFailures++;
+            global.IA13StatsTick=0;global.IA11Stats();
+            // Never call the renderer a second time after a native failure:
+            // it may have changed layout state before throwing.
+            throw e;
+        }
+        if(changed) { global.IA11Applied++; global.IA13RenderApplied++; }
         global.IA11Stats();
         return result;
     }

@@ -256,9 +256,9 @@ class Session:
             path=self.path/'direct-stats.txt'
             if path.is_file():
                 try:
-                    v=self.read_input(path,256).splitlines()
-                    if len(v)==8 and all(x.isdigit() for x in v):
-                        self.direct_stats=dict(zip(('tag_calls','ch_tokens','renderer_bound','renderer_calls','renderer_applied','renderer_errors','late_hits','max_wait_ms'),map(int,v)))
+                    v=self.read_input(path,512).splitlines()
+                    if len(v) in (8,14) and all(x.isdigit() for x in v):
+                        self.direct_stats=dict(zip(('tag_calls','ch_tokens','renderer_bound','renderer_calls','renderer_applied','renderer_errors','late_hits','max_wait_ms','render_min_args','render_max_args','render_native_failures','visible_requests','visible_hits','skip_requests'),map(int,v)))
                 except (OSError,ValueError):pass
         # Scene requests are small scripts written by engine; inputs have a
         # separate ready marker so no partial read can become a scenario.
@@ -295,7 +295,7 @@ class Session:
             return int(value,0) if re.fullmatch(r'(?:[0-9]+|0[xX][0-9a-fA-F]+)',value) else 0
         except (OSError,ValueError):return 0
     def diagnostics(self):
-        return {'adapter':'parser' if hasattr(self,'direct') else 'kag','startup':(self.path/'start.ok').is_file(),'parser_loaded':(self.path/'parser.ok').is_file(),'handshake':(self.path/'bridge.ok').is_file(),'bridge_error':(self.path/'bridge.err').is_file(),'prepared':self.scene_count,'indexed':len(self.known),'responses':self.response_count,'memory_preloaded':len(self.preloaded),'prefetch':self.prefetch_count,'ipc_errors':self.errors,**self.stats,**getattr(self,'direct_stats',{}),**({'direct_pending':len(self.direct),'direct_expired':self.direct_expired} if hasattr(self,'direct') else {})}
+        return {'adapter':'parser' if hasattr(self,'direct') else 'kag','startup':(self.path/'start.ok').is_file(),'parser_loaded':(self.path/'parser.ok').is_file(),'handshake':(self.path/'bridge.ok').is_file(),'bridge_error':(self.path/'bridge.err').is_file(),'prepared':self.scene_count,'indexed':len(self.known),'responses':self.response_count,'memory_preloaded':len(self.preloaded),'prefetch':self.prefetch_count,'ipc_errors':self.errors,**self.stats,**getattr(self,'direct_stats',{}),**({'direct_pending':len(self.direct),'direct_expired':self.direct_expired,'direct_scenes':self.direct_scenes,'lookahead_sources':len(self.direct_lookahead)} if hasattr(self,'direct') else {})}
     def close(self):
         self.stop.set()
         if hasattr(self,'thread'):self.thread.join(2)

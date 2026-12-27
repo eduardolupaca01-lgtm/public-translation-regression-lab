@@ -2,8 +2,7 @@
 import os,sys,tempfile,json,zipfile,shutil,time
 from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parent.parent/'unreal22'))
-from launch import LiveWork,verify_worker
-from translate import Work
+from launch import LiveWork,InteractiveWork,verify_worker
 from winlaunch import reset_dll_directory
 from locale_compat import Locale
 from test_parser_windows import run
@@ -26,14 +25,12 @@ if __name__=='__main__':
         live=LiveWork()
         locale=Locale(Path(os.environ['KIRIKIRI_LOCALE_ZIP']))
         try:
-            live.attach(Work(side,worker))
-            for source in ('Explore','Welcome, friend.','A new passage.'):
-                live.add(source,'choice-prefetch',high=True,urgent=True)
-            for _ in range(250):
-                if all(live.lookup_native(source) for source in ('Explore','Welcome, friend.','A new passage.')):break
-                time.sleep(.05)
+            live.attach(InteractiveWork(side,worker))
+            assert not live.lookup_native('A quiet river.')
+            # No preloaded game dialogue. Native fixture's actual lookahead
+            # supplies only other lines; the first displayed line is cold.
             run(Path(os.environ['KIRIKIRI_TEST_EXE']),live,locale,archive=True)
-            assert live.count()['new']>=1
+            assert live.count()['new']>=3
             print('KIRI_NATIVE_OPUS_LOCALE_OK',live.count(),flush=True)
         finally:
             live.close()

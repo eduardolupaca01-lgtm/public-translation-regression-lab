@@ -1,11 +1,11 @@
-"""KIRIKIRI IA V0.13 — native KAG text and menu resources."""
+"""KIRIKIRI IA V0.14 — native KAG text and menu resources."""
 import os,sys,ctypes,time,json,hashlib,subprocess,threading
 from pathlib import Path
 import resources as res
 from kag import candidate
 import translate as opus
 from option_catalog import option_key
-REV='kirikiri-v0.13'
+REV='kirikiri-v0.14'
 RECEIPT='.ia-kirikiri-install-v1'
 
 def verify(self,root,side):
@@ -42,6 +42,26 @@ def lock(root):
 
 def show_error(s):
     ctypes.windll.user32.MessageBoxW(None,str(s),'IA Traductora | KIRIKIRI',0x10)
+
+class InteractiveStop(threading.Event):
+    """Wake only the worker's documented idle poll, not its cancel state."""
+    def __init__(self):
+        super().__init__();self.activity=threading.Event()
+    def set(self):
+        super().set();self.activity.set()
+    def wait(self,timeout=None):
+        if timeout==.15:
+            self.activity.wait(timeout);self.activity.clear()
+            return self.is_set()
+        return super().wait(timeout)
+
+class InteractiveWork(opus.Work):
+    """Motor 24 only: avoid waiting up to 150 ms for an idle OPUS worker."""
+    def __init__(self,side,worker):
+        super().__init__(side,worker);self.stop=InteractiveStop()
+    def add(self,text,origin,high=False,urgent=False):
+        super().add(text,origin,high,urgent)
+        self.stop.activity.set()
 
 class LiveWork:
     """Interactive requests always take priority over the offline catalogue."""
@@ -167,7 +187,7 @@ def main():
                 except Exception as e:report(graphics_init_error=type(e).__name__)
         def prepare():
             try:
-                worker=verify_worker(side,pins);w=opus.Work(side,worker)
+                worker=verify_worker(side,pins);w=InteractiveWork(side,worker)
                 if live.stop.is_set():return
                 if not live.attach(w):return
                 catalog_info['estado']='indexando'
@@ -211,7 +231,7 @@ def main():
                     stage="conectado" if nd.get("handshake") else (
                         "inicio sin puente" if safe_mode else "error de inicio" if nd.get("bridge_error") or session is None
                         else "buscando analizador" if nd.get("parser_loaded") else "sin conexión")
-                    info=(f'KIRIKIRI V0.13 · OPUS {c["opus"]}\n'
+                    info=(f'KIRIKIRI V0.14 · OPUS {c["opus"]}\n'
                           f'Inicio {elapsed/1000:.1f}s · {"JP 932" if use_locale or acp==932 else "CP "+str(acp)}\n'
                           f'Nativo · {route} · {stage}\n'
                           f'Reemplazos {nd.get("applied",0)} · opciones {nd.get("choices",0)}\n'
