@@ -55,7 +55,7 @@ def profile(root):
 def conservative_spans(text):
     # Do not publish text from lines containing embedded scripts, macros or
     # ambiguous unterminated tags. Entire protected blocks remain unchanged.
-    spans,_=parse(text)
+    spans,_=parse(text,linked_ch=True)
     excluded=[];block=None;offset=0
     pattern=re.compile(r'^\s*(?:@|\[)\s*(iscript|macro|ignore)\b',re.I)
     ends={'iscript':'endscript','macro':'endmacro','ignore':'endignore'}
@@ -88,7 +88,12 @@ def transformed(text,display_only=False):
     for sp in spans:
         k=hashlib.sha256(sp.text.encode('utf8')).hexdigest()
         raw=sp.text.encode('utf-16be').hex()
-        edits.append((sp.start,sp.end,'[ia24wait key='+k+'][emb exp="global.IA24Text(\''+k+'\','+str(int(sp.choice))+',\''+raw+'\')"]'))
+        if sp.linked_ch:
+            # KAG evaluates the attribute to plain display data. Only hashes
+            # and hex are inserted into the expression, never model output.
+            edits.append((sp.start,sp.end,f"&global.IA24Text('{k}',1,'{raw}')"))
+        else:
+            edits.append((sp.start,sp.end,'[ia24wait key='+k+'][emb exp="global.IA24Text(\''+k+'\','+str(int(sp.choice))+',\''+raw+'\')"]'))
         mapping[k]=sp.text;choices+=sp.choice
     for start,end,labels in display_spans(text):
         edits.append((start,end,'global.IA24Display('+text[start:end]+')'))

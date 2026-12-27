@@ -1,13 +1,13 @@
 """Private, bounded replacement of standard KAG three-state PNG button strips.
 Only literal [button graphic=...] resources; never write original files.
 """
-import io,hashlib,time,threading,re,collections
+import io,hashlib,time,threading,re,collections,tempfile
 from pathlib import Path,PurePosixPath
 from PIL import Image,ImageDraw,ImageFont,ImageStat,ImageOps
 from kag import candidate,valid_target,encode,decode
 from resources import enumerate_files,inside_regular,write
 from xp3 import index,script
-from verified24 import PROFILES,identify,paint_verified
+from verified24 import PROFILES,EXTRA,identify,paint_verified,extra_image
 
 def key(name):
     n=name.replace('\\','/')
@@ -100,13 +100,13 @@ class GraphicWorker:
             elif p.stat().st_size<=16<<20:raw.append(p.read_bytes())
         if not raw or any(v!=raw[0] for v in raw[1:]):return None
         with Image.open(io.BytesIO(raw[0])) as source:
-            if source.format!='PNG' or not strip_size(source):return None
+            if source.format!='PNG' or not strip_size(source) and not any(source.size==rule[0] for rule in EXTRA.get(name.casefold(),())):return None
             return source.convert('RGBA')
     def detect(self,im,ocr):
         from visual import ui_label,label_key
         w=strip_size(im);h=im.height;found=[]
         if not w:return None
-        f=self.path/'ocr-temp.png'
+        # Windows OCR may still hold the previous file open after a response.
         for state in range(3):
             crop=im.crop((state*w,0,(state+1)*w,h))
             background=Image.new('RGBA',crop.size,(26,26,26,255));background.alpha_composite(crop)
@@ -115,8 +115,11 @@ class GraphicWorker:
             for variant in (raw,ImageOps.autocontrast(ImageOps.grayscale(raw)).convert('RGB')):
                 factor=2 if h<100 else 1
                 if factor>1:variant=variant.resize((w*factor,h*factor),Image.Resampling.LANCZOS)
-                variant.save(f)
-                obj=ocr.read(f);lines=[v for v in obj['lines'] if candidate(v.get('text',''),True)]
+                with tempfile.TemporaryDirectory(prefix="ia-kiri-state-",ignore_cleanup_errors=True) as scratch:
+                    f=Path(scratch)/'button.png'
+                    variant.save(f)
+                    obj=ocr.read(f)
+                lines=[v for v in obj['lines'] if candidate(v.get('text',''),True)]
                 if len(lines)!=1:continue
                 row=lines[0];s=row['text'].strip()
                 xy=tuple(round(int(row[z])/factor) for z in ('x','y','w','h'))
@@ -132,9 +135,13 @@ class GraphicWorker:
         if not target and canonical[label_key(src)]<2:return None
         return src,[q for _,q in found],target
     def publish(self,k,name,im,target,rows):
-        out=paint_verified(im,target) if rows is None else paint_strip(im,rows,target)
+        kind=EXTRA[k][0][3] if rows is None and k in EXTRA else None
+        if kind:out=extra_image(im,target,kind)
+        elif rows is None:out=paint_verified(im,target)
+        else:out=paint_strip(im,rows,target)
         if out is None:self.stats['graficos_sin_espacio']+=1;return False
-        n=hashlib.sha256(k.encode('utf8')).hexdigest()+'.png';buf=io.BytesIO();out.save(buf,format='PNG')
+        rectangular=kind=='title' or kind=='dialog' and im.height<50
+        n=('rect-' if rectangular else '')+hashlib.sha256(k.encode('utf8')).hexdigest()+'.png';buf=io.BytesIO();out.save(buf,format='PNG')
         write(self.path/n,buf.getvalue());updated={**self.maps,k:n}
         payload=encode('\r\n'.join(v for a,b in updated.items() for v in (a,b)))
         for attempt in range(5):
@@ -150,13 +157,13 @@ class GraphicWorker:
         label=identify(k,im)
         if not label:return False
         if self.publish(k,k,im,label,None):
-            self.stats['graficos_perfil']+=1
+            self.stats['graficos_perfil' if k in PROFILES else 'graficos_menu']+=1
             return True
         return False
     def warmup(self):
         # Only exact pixel matches. This pass runs before any potentially
         # slow OCR request and does not block the original game process.
-        for k in PROFILES:
+        for k in list(PROFILES)+list(EXTRA):
             if self.stop.is_set():return
             if k not in self.files:continue
             try:

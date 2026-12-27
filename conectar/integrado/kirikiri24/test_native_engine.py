@@ -33,7 +33,10 @@ def main():
         (session.path/'graphics').mkdir()
         pic='a'*64+'.png'
         Image.new('RGBA',(900,60),(30,40,60,255)).save(session.path/'graphics'/pic)
-        (session.path/'graphics.map').write_bytes(encode('neutral.png\r\n'+pic))
+        tools='b'*64+'.png'
+        Image.new('RGBA',(106,37),(40,60,80,255)).save(session.path/'graphics'/tools)
+        names=['neutral.png','yesnodialog_yesbutton.png','yesnodialog_nobutton.png']+[f'botan02_0{i}.png' for i in range(1,8)]
+        (session.path/'graphics.map').write_bytes(encode('\r\n'.join(v for name in names for v in (name,tools if name.startswith('botan') else pic))))
         k=hashlib.sha256(b'Welcome, friend.').hexdigest()
         c=hashlib.sha256(b'Explore').hexdigest()
         cold=hashlib.sha256(b'A new passage.').hexdigest()
@@ -98,6 +101,20 @@ try {
  global.IA24RefreshLayer(global.kag.current);
  global.IA24RefreshLayer(global.kag.current);
  if(realButton.imageWidth!=900 || realButton.imageHeight!=60 || realButton.hitThreshold!=64 || global.kag.current.links[0].target!="*route" || global.IA24GraphicApplied!=2) throw new Exception("native pixels "+realButton.imageWidth+" "+global.IA24GraphicErrors);
+ global.f=%[sysbtnimgs:[]];
+ var row=[];
+ for(var i=0;i<7;i++) {
+     global.f.sysbtnimgs.add("botan02_0"+(i+1)+".png");
+     var item=new Layer(win,mainLayer);
+     item.setImageSize(106,37);
+     row.add(item);
+ }
+ global.systembutton_object=%[foreButtons:row,backButtons:[]];
+ var confirm=%[yesbutton:new Layer(win,mainLayer),nobutton:new Layer(win,mainLayer)];
+ global.ImageDialogLayerPlugin_obj=%[forelayer:confirm,backlayer:void];
+ global.IA24Menus();
+ global.IA24Menus();
+ if(global.IA24GraphicApplied!=11 || confirm.yesbutton.imageWidth!=900 || confirm.nobutton.imageWidth!=900) throw new Exception("tool or confirm "+global.IA24GraphicApplied);
  global.IA24Stats(true);
  ["NATIVE_OK",a,b,cold,later,elapsed].save(System.exePath+"neutral-result.txt");
 } catch(e) {
@@ -127,11 +144,11 @@ System.exit();
             assert session.diagnostics()['scene_cache_hits']==40
             assert session.diagnostics()['fallback']==1
             assert session.diagnostics()['applied']==4
-            assert session.diagnostics()['graphics_applied']==2
+            assert session.diagnostics()['graphics_applied']==11
             assert session.diagnostics()['graphics_errors']==0
             assert session.diagnostics()['hud_ticks']>=2
             assert session.diagnostics()['hud_errors']==0
-            print('KIRIKIRI_REAL_LAYER_F10_EXPAND_HIDE_AND_PNG_OK',flush=True)
+            print('KIRIKIRI_REAL_LAYER_F10_EXPAND_HIDE_AND_PNG_OK KIRIKIRI_TOOLBAR_AND_CONFIRM_9_OK',flush=True)
             assert (data/'neutral.ks').read_bytes()==encode(text)
             print('KIRIKIRI_REAL_TJS_CACHE_FAST_SKIP_FALLBACK_OK',session.diagnostics(),flush=True)
         finally:

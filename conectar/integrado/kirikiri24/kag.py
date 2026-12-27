@@ -15,6 +15,7 @@ class Span:
     end:int
     text:str
     choice:bool
+    linked_ch:bool=False
 
 def decode(data):
     if data.startswith(b'\xfe\xfe\x01\xff\xfe') and len(data)%2==1:
@@ -63,7 +64,9 @@ def tokens(line):
         yield ('tag',pos,j+1,line[pos+1:j]);pos=j+1;plain=pos
     if plain<len(line):yield ('text',plain,len(line),line[plain:])
 
-def parse(text):
+LINK_TEXT=re.compile(r'\s*ch\s+text\s*=\s*"([^"\[\]\\\r\n\t]{1,180})"\s*',re.I)
+
+def parse(text,linked_ch=False):
     spans=[];graphics=set();block=None;choice=False;at=0
     def tag(raw):
         nonlocal block,choice
@@ -90,7 +93,14 @@ def parse(text):
             tag(s[1:]);at+=len(raw);continue
         # Preserve arbitrary inline scripts across lines; recognize tags only.
         for k,a,b,v in tokens(line):
-            if k=='tag':tag(v)
+            if k=='tag':
+                # Only literal display values in an active link. No dynamic
+                # expressions, quoted escapes, callback arguments or macro data.
+                if linked_ch and choice and not block:
+                    m=LINK_TEXT.fullmatch(v)
+                    if m and candidate(m[1],True) and not any(c in m[1] for c in '&%'):
+                        spans.append(Span(at+a+1+m.start(1),at+a+1+m.end(1),m[1],True,True))
+                tag(v)
             elif k=='text' and not block:
                 value=v.strip()
                 if candidate(value,choice):

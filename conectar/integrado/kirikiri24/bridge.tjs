@@ -214,40 +214,76 @@ global.IA24UpdateHud=function() {
     }
 };
 global.IA24Painted=[];
+global.IA24ApplyImage=function(object,name,key) {
+    if(object===void || object===null || name===void || name===null) return;
+    var replacement=global.IA24GraphicMap[name.toLowerCase()];
+    if(replacement===void || replacement=="~") return;
+    for(var j=0;j<global.IA24Painted.count;j++) if(global.IA24Painted[j]===object) return;
+    if(replacement.indexOf("rect-")==0 && object.hitThreshold!==0) return;
+    var four=false;
+    try { four=object.Butt_showFocusImage; } catch(ignore) {}
+    if(four) return;
+    global.IA24GraphicMatched++;
+    var path=global.IA24Base+"graphics/"+replacement;
+    if(!Storages.isExistentStorage(path)) return;
+    // Change only pixels on the live button. Keep original records, action
+    // IDs, targets, pointer handling, resource references and save data.
+    object.loadImages(path,key);
+    if(global.IA24Painted.count>=256) global.IA24Painted.erase(0);
+    global.IA24Painted.add(object);
+    global.IA24GraphicApplied++;
+};
 global.IA24RefreshLayer=function(layer) {
     try {
         if(layer===void || layer.numLinks===void || layer.links===void) return;
         for(var i=0;i<layer.numLinks && i<128;i++) {
             try {
-            var entry=layer.links[i];
-            if(entry===void || entry.graphic===void || entry.object===void) continue;
-            var replacement=global.IA24GraphicMap[entry.graphic.toLowerCase()];
-            if(replacement===void) continue;
-            var object=entry.object;
-            var seen=false;
-            for(var j=0;j<global.IA24Painted.count;j++) if(global.IA24Painted[j]===object) {seen=true;break;}
-            if(seen) continue;
-            global.IA24GraphicMatched++;
-            var path=global.IA24Base+"graphics/"+replacement;
-            if(!Storages.isExistentStorage(path)) continue;
-            // Reload exclusively the image on the already created layer.
-            // The original link record, graphic, target and save data remain
-            // original, so an old save never depends on an ephemeral image.
-            var four=false;
-            try { four=object.Butt_showFocusImage; } catch(ignore) {}
-            if(four) continue;
-            object.loadImages(path,entry.graphickey);
-            if(global.IA24Painted.count>=256) global.IA24Painted.erase(0);
-            global.IA24Painted.add(object);
-            global.IA24GraphicApplied++;
+                var entry=layer.links[i];
+                if(entry===void || entry.graphic===void || entry.object===void) continue;
+                global.IA24ApplyImage(entry.object,entry.graphic,entry.graphickey);
             } catch(e) { global.IA24GraphicErrors++; }
         }
     } catch(e) { global.IA24GraphicErrors++; }
+};
+global.IA24ToolRow=function(row,names) {
+    if(row===void || names===void || row.count!=7 || names.count!=7) return;
+    for(var i=0;i<7;i++) {
+        if(names[i]!="botan02_0"+(i+1)+".png") return;
+        var obj=row[i];
+        if(obj===void || !isvalid(obj)) continue;
+        if((obj.imageWidth==106 && obj.imageHeight==37) || (obj.imageWidth==133 && obj.imageHeight==46))
+            global.IA24ApplyImage(obj,names[i],void);
+    }
+};
+global.IA24Confirm=function(d) {
+    if(d===void || d===null || !isvalid(d)) return;
+    if(typeof d.yesbutton!="undefined" && typeof d.nobutton!="undefined") {
+        global.IA24ApplyImage(d.yesbutton,"yesnodialog_yesbutton.png",void);
+        global.IA24ApplyImage(d.nobutton,"yesnodialog_nobutton.png",void);
+    }
+    if(typeof d.okbutton!="undefined") global.IA24ApplyImage(d.okbutton,"okdialog_okbutton.png",void);
+};
+global.IA24Menus=function() {
+    if(global.IA24GraphicMap["botan02_01.png"]!==void) try {
+        var plugin=global.systembutton_object;
+        if(plugin!==void && isvalid(plugin)) {
+            global.IA24ToolRow(plugin.foreButtons,global.f.sysbtnimgs);
+            global.IA24ToolRow(plugin.backButtons,global.f.sysbtnimgs);
+        }
+    } catch(e) {}
+    if(global.IA24GraphicMap["yesnodialog_yesbutton.png"]!==void) try {
+        var dialog=global.ImageDialogLayerPlugin_obj;
+        if(dialog!==void && isvalid(dialog)) {
+            global.IA24Confirm(dialog.forelayer);
+            global.IA24Confirm(dialog.backlayer);
+        }
+    } catch(e) {}
 };
 global.IA24Refresh = function() {
     global.IA24UpdateHud();
     try {
         global.IA24GraphicReload();
+        global.IA24Menus();
         global.IA24RefreshLayer(global.kag.current);
         if(global.kag.currentWithBack) global.IA24RefreshLayer(global.kag.current.comp);
         global.IA24Stats();

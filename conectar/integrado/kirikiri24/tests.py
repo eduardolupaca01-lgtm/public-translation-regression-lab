@@ -167,6 +167,43 @@ class Tests(unittest.TestCase):
                     im.putpixel((0,0),(0,0,0,0))
                     self.assertIsNone(identify('test.png',im))
                 finally:worker.close()
+    def test_ch_inside_links_only(self):
+        from native import transformed
+        text='[link storage=s.ks target=*path]\n[locate x=5 y=7][ch text="Explore"]\n[endlink]\n[ch text="Unrelated"]\n[link][ch text="&f.action"][endlink]\n;[link][ch text="Comment"][endlink]\n[macro name=x]\n[link][ch text="Unsafe"][endlink]\n[endmacro]'
+        result,mp,count=transformed(text)
+        self.assertEqual(list(mp.values()),['Explore'])
+        self.assertEqual(count,1)
+        key=hashlib.sha256(b'Explore').hexdigest()
+        expected="&global.IA24Text('"+key+"',1,'"+'Explore'.encode('utf-16be').hex()+"')"
+        self.assertEqual(result,text.replace('Explore',expected))
+        with tempfile.TemporaryDirectory() as d:
+            f=Path(d)/'gallery.ks';f.write_bytes(encode(text))
+            cat=Catalog(Path(d),True)
+            self.assertEqual(cat.stats['rotulos_enlaces'],1)
+            self.assertIn("Explore",cat.option_labels)
+            self.assertEqual(f.read_bytes(),encode(text))
+    def test_graphic_worker_distinct_frames(self):
+        from graphic24 import GraphicWorker
+        from PIL import Image
+        class Probe:
+            def __init__(self):self.paths=set()
+            def read(self,p):
+                self.paths.add(p)
+                with Image.open(p) as im:im.load()
+                return {'lines':[]}
+        w=GraphicWorker.__new__(GraphicWorker)
+        probe=Probe()
+        self.assertIsNone(w.detect(Image.new('RGBA',(900,60),'white'),probe))
+        self.assertEqual(len(probe.paths),6)
+        self.assertTrue(all(not p.exists() for p in probe.paths))
+    def test_toolbar_padding_and_gallery_alpha(self):
+        from verified24 import extra_image
+        from PIL import Image
+        for size,mode in [((106,37),'tool'),((769,193),'page'),((903,73),'menu'),((375,63),'dialog')]:
+            im=Image.new('RGBA',size,(21,21,31,198))
+            out=extra_image(im,'Salir',mode)
+            self.assertEqual(im.size,out.size)
+            self.assertEqual(out.getchannel('A').tobytes(),im.getchannel('A').tobytes())
     def test_standard_patch_button_precedence(self):
         from graphic24 import GraphicWorker
         from PIL import Image

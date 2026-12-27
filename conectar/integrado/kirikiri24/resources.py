@@ -87,7 +87,7 @@ class Catalog:
                 if n>MAX_SCRIPT or used+n>MAX_TOTAL:self.stats['limite']+=1;continue
                 data=p.read_bytes();used+=len(data);text=decode(data)
                 if text is None:self.stats['guion_no_legible']+=1;continue
-                spans,g=parse(text);self.graphics.update(g)
+                spans,g=parse(text,linked_ch=self.prefetch_only);self.graphics.update(g)
                 if spans:loose.append(Scene(p.relative_to(self.root).as_posix(),text,spans,g,True))
             if suffix=='.tjs' and p.name.casefold()=='initialize.tjs' and p.stat().st_size<=MAX_SCRIPT:
                 t=decode(p.read_bytes()) or ''
@@ -133,7 +133,7 @@ class Catalog:
                     self.stats['xp3_integridad']+=1;archive.pop(key,None);continue
                 t=decode(data)
                 if t is None:self.stats['guion_no_legible']+=1;archive.pop(key,None);continue
-                spans,g=parse(t);self.graphics.update(g)
+                spans,g=parse(t,linked_ch=self.prefetch_only);self.graphics.update(g)
                 if spans:archive[key]=Scene(basename,t,spans,g,False)
                 else:archive.pop(key,None)
         # Only flat patch when a standard loader is evidenced and no ambiguous
@@ -159,6 +159,10 @@ class Catalog:
         self.stats['fragmentos']=sum(len(s.spans) for s in self.scenes)
         self.stats['opciones']=sum(x.choice for s in self.scenes for x in s.spans)
         self.stats['graficos_candidatos']=len(self.graphics)
+        if self.prefetch_only:
+            linked={sp.text for s in self.scenes for sp in s.spans if sp.linked_ch}
+            self.stats['rotulos_enlaces']=len(linked)
+            self.option_labels.update(linked)
 
     def enqueue(self,work):
         # Preserve scene order: opening candidates first, choices within scene.
