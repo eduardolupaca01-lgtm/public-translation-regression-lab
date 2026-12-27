@@ -111,6 +111,61 @@ class Tests(unittest.TestCase):
             self.assertNotEqual(out.crop((state*300+70,19,state*300+230,40)).tobytes(),im.crop((state*300+70,19,state*300+230,40)).tobytes())
             self.assertEqual(out.getpixel((state*300+2,2)),im.getpixel((state*300+2,2)))
         self.assertIsNone(key('../asset.png'));self.assertIsNone(key('menu.ks'))
+    def test_message_is_not_a_menu(self):
+        from screen24 import controls,dialogue
+        known=lambda _:False
+        lines=[('Voice',180,120,66,25),('文',300,280,150,135),('ZIS.',100,350,80,50),
+               ('???',130,531,70,24),('Rina',125,530,75,22),
+               ('The garden is open and the path is clear',140,570,580,26),
+               ('until sunset.',118,610,163,25),('Quick Save',1070,575,109,21),
+               ('Load',1080,620,76,21),('IA Traductora | KIRIKIRI',910,9,280,23)]
+        block=dialogue(lines,1280,720,known)
+        self.assertEqual(bounds(block)[0],'The garden is open and the path is clear until sunset.')
+        for msg in (block,[]):
+            self.assertEqual([bounds(g)[0] for g in controls(lines,1280,720,known,msg)],['Quick Save','Load'])
+        self.assertEqual(dialogue([('音',370,580,45,36),('ZIS.',120,604,60,26)],1280,720,known),[])
+        self.assertEqual(dialogue(lines[:5],1280,720,known),[])
+    def test_stacked_menu_and_actual_choices(self):
+        from screen24 import controls,stacked
+        rows=[('QUICK',1040,536,80,18),('SAVE',1043,557,74,18),('LOAD',1140,542,60,18)]
+        self.assertEqual([bounds(a)[0] for a in controls(stacked(rows),1280,720,lambda _:False)],['QUICK SAVE','LOAD'])
+        choice=[('Explore the park',335,205,260,34),('Visit the tower',335,302,225,30)]
+        self.assertEqual(len(controls(choice,1280,720,lambda _:True)),2)
+        self.assertFalse(controls(choice,1280,720,lambda _:False))
+    def test_badge_not_recognized(self):
+        from screen24 import mask_badge
+        from types import SimpleNamespace
+        from PIL import Image
+        img=Image.new('RGB',(1024,576),'white')
+        hud=SimpleNamespace(shown=True,geometry={'badge':[810,50,260,30]})
+        self.assertEqual(mask_badge(img,hud,(50,40,1074,616),0),(760,10,1020,40))
+        self.assertEqual(img.getpixel((775,16)),(20,16,30))
+        self.assertEqual(img.getpixel((775,50)),(255,255,255))
+    def test_live_separation_and_frozen_results(self):
+        from visual import Visual
+        from unittest.mock import Mock
+        from PIL import Image,ImageDraw
+        import queue
+        v=Visual.__new__(Visual)
+        v.work=Mock();v.work.lookup.return_value='El jardín está abierto.'
+        v.current=[];v.epoch=4;v.response=queue.Queue();v.render_key=None;v.badge=None
+        v.max_visible=v.dialogue_total=v.ui_total=v.total=v.focus_lines=v.focus_passes=v.scans=0
+        v.layer=Mock();v.fg=lambda:True;v.nextscan=0
+        img=Image.new('RGB',(800,480),'#0f1122')
+        box=(10,20,810,500);group=[('The garden is open.',65,383,300,25)]
+        ImageDraw.Draw(img).text((67,385),group[0][0],fill='white')
+        sig=signature(img,group[0])
+        def response(epoch):
+            v.response.put((epoch,box,'dialogue',[('dialogue',group,[sig])],None,1,True))
+        v.native=True;response(4);v.process(img,box,1.)
+        v.work.add.assert_not_called();v.layer.paint.assert_not_called()
+        v.native=False;response(3);v.process(img,box,2.)
+        v.work.add.assert_not_called()
+        response(4);v.process(img,box,3.);v.process(img,box,4.)
+        self.assertEqual((v.total,v.dialogue_total,v.ui_total),(1,1,0))
+        v.layer.paint.assert_called_once();v.work.add.assert_called_once()
+        v.native=True;v.process(img,box,5.)
+        self.assertEqual((v.applied,v.dialogue_visible),(0,0))
     def test_engine_hud_focus_heartbeat_and_f10(self):
         from native import Session,sync_hud
         from types import SimpleNamespace
@@ -134,7 +189,12 @@ class Tests(unittest.TestCase):
             sync_hud(h,sess,False,6.)
             self.assertEqual(decode(out.read_bytes()),'off')
             sync_hud(h,sess,True,7.)
-            self.assertIn("KIRIKIRI | F10",decode(out.read_bytes()))
+            self.assertEqual(decode(out.read_bytes()),'off')
+            self.assertEqual(h.native_until,0)
+            h.geometry['client']=h.geometry['monitor']
+            h.foreground_pid=99
+            sync_hud(h,sess,True,8.)
+            self.assertEqual(decode(out.read_bytes()),'off')
     def test_verified_graphic_no_ocr(self):
         from unittest.mock import patch
         from types import SimpleNamespace

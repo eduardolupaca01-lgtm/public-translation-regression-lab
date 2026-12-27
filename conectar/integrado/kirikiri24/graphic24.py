@@ -78,13 +78,15 @@ class GraphicWorker:
         self.root=Path(root);self.session=session;self.live=live;self.path=session.path/'graphics';self.path.mkdir()
         # Establish the storage before KiriKiri can cache a negative lookup.
         write(session.path/'graphics.map',encode('@@none@@\r\n~'))
-        self.queue=collections.OrderedDict();self.lock=threading.Lock();self.stop=threading.Event();self.done=set();self.maps={};self.stats=collections.Counter();self.files=None;self.patch_verified=False
+        self.queue=collections.OrderedDict();self.lock=threading.Lock();self.stop=threading.Event();self.done=set();self.confirmed=set();self.maps={};self.stats=collections.Counter();self.files=None;self.patch_verified=False
         self.thread=threading.Thread(target=self.loop,daemon=True);self.thread.start()
-    def add(self,names,urgent=False):
+    def add(self,names,urgent=False,inventory_only=False):
         with self.lock:
             for name in sorted(names):
                 k=key(name)
-                if not k or k in self.done or k in self.maps:continue
+                if not k:continue
+                if not inventory_only:self.confirmed.add(k)
+                if k in self.done or k in self.maps:continue
                 if len(self.queue)>=500:
                     if not urgent:continue
                     self.queue.popitem(last=True)
@@ -222,7 +224,7 @@ class GraphicWorker:
             # from live scenes always move ahead of this background queue.
             candidates=[k for k in self.files if UI_NAME.search(k[:-4]) and k not in self.done and key(k)][:96]
             self.stats['graficos_candidatos']=len(candidates)
-            self.add(candidates)
+            self.add(candidates,inventory_only=True)
             while not self.stop.is_set():
                 with self.lock:
                     item=self.queue.popitem(last=False) if self.queue else None
@@ -247,6 +249,12 @@ class GraphicWorker:
                                 src,rows,target=result
                                 if target:self.publish(k,name,im,target,rows)
                                 else:
+                                    # Filename guesses only allow dictionary UI. Free
+                                    # text needs a real KAG button plus two matching states.
+                                    with self.lock:
+                                        if k not in self.confirmed:
+                                            self.done.discard(k)
+                                            continue
                                     self.live.add(src,'choice-graphic',high=True,urgent=True)
                                     if len(waiting)<32:waiting[k]=(name,src,rows,time.monotonic())
                     except Exception as e:self.failure(stage,e)

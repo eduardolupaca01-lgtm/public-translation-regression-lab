@@ -1,8 +1,8 @@
-# KIRIKIRI V0.8 de prueba
+# KIRIKIRI V0.9 de prueba
 
 ## Instalación y arranque
 
-Cierra el juego, abre Servidor.exe y selecciona KIRIKIRI. Elige el ejecutable original, también para actualizar una instalación verificada de V0.7. Abre el juego con KiriKiri IA.exe. Se mantienen la memoria por juego y las partidas.
+Cierra el juego, abre Servidor.exe y selecciona KIRIKIRI. Elige el ejecutable original, también para actualizar una instalación verificada de V0.8. Abre el juego con KiriKiri IA.exe. Se mantienen la memoria por juego y las partidas.
 
 - Antes de abrir, se comprueba si el juego ya está en ejecución. Se reconocen también copias en otra carpeta si coinciden el nombre y contenido del ejecutable y los nombres y tamaños de los XP3. Si se detecta una partida abierta, se avisa en español sin cerrar su proceso.
 - El lanzador examina el ejecutable, los archivos XP3 y los guiones de inicio legibles. Puede solicitar CP932 para juegos antiguos de 32 bits con nombres latinos e interfaces ANSI o mixtas. Se conserva el inicio normal en perfiles modernos y no se modifica el idioma de Windows.
@@ -18,3 +18,10 @@ El motor consulta los nombres finales de los botones de KAG y prepara en segundo
 Los recursos firmados, protegidos, ambiguos o incompatibles pueden requerir reconocimiento en pantalla. F9 activa o desactiva el OCR de pantalla. F8 alterna inglés y japonés según los idiomas de OCR disponibles en Windows. La cobertura depende de la legibilidad, el tipo de control y el soporte del juego para el puente.
 
 El contador Gráficos informa de aplicaciones en el juego. Preparados cuenta imágenes disponibles y OCR identifica las detectadas por reconocimiento en los recursos. Las pruebas públicas usan material neutro.
+
+## Cambios de V0.9
+
+- En modo ventana, Windows mantiene el panel F10 también al iniciar con CP932. Se conserva el panel interno en pantalla completa cuando responde el juego.
+- Con el puente conectado, los diálogos se dejan al motor. El lector de pantalla admite controles de menús y opciones verificados. Una coincidencia de nombre de archivo por sí sola no autoriza enviar texto libre al traductor.
+- Si falta el puente, se lee primero la franja inferior de diálogo y se agrupan hasta cuatro líneas. Esta vía superpone la traducción en la posición del mensaje y depende del reconocimiento de Windows. Puede omitir mensajes muy breves, de poco contraste o fuera de esa zona. Los nombres de los hablantes, las barras de botones y F10 se filtran por separado.
+- F10 muestra el modo de diálogo y los bloques que se han dibujado. F9 pausa la lectura en pantalla, incluido el respaldo de diálogo. F8 cambia el idioma del lector. Las capturas de trabajo son temporales. No se procesa audio.

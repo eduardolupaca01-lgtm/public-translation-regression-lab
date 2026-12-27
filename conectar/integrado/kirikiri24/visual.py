@@ -5,7 +5,7 @@ from kag import candidate,valid_target
 from winlaunch import clean_environment
 
 UI_LABELS={
- 'return to title':'Volver al inicio','back to title':'Volver al inicio','character image':'Personajes',
+ 'end':'Salir','voice-r':'Repetir voz','voicer':'Repetir voz','back log':'Historial','backlog':'Historial','load game':'Cargar partida','save game':'Guardar partida','game end':'Salir','newgame':'Nueva partida','return to title':'Volver al inicio','back to title':'Volver al inicio','character image':'Personajes',
  'cg':'Galería','cg gallery':'Galería','memory':'Recuerdos','memories':'Recuerdos','credits':'Créditos',
  'site':'Sitio web','website':'Sitio web','start game':'Iniciar','end game':'Terminar',
  'セーブ':'Guardar','ロード':'Cargar','戻る':'Volver','タイトルに戻る':'Volver al inicio','設定':'Ajustes',
@@ -122,26 +122,6 @@ def merge_regions(primary,focused):
                 out=[b for b in out if b not in hits];out.append(a)
         else:out.append(a)
     return sorted(out,key=lambda a:(a[2],a[1]))[:180]
-
-def scan_frame(ocr,img,directory,cycle=0,first=None):
-    from PIL import Image
-    p=Path(directory)/'frame.png'
-    scale=min(2.0,2360/max(img.size))
-    enlarged=img.resize((round(img.width*scale),round(img.height*scale)),Image.Resampling.LANCZOS) if scale>1 else img
-    enlarged.save(p)
-    result=ocr.read(p)
-    rows=scale_rows(result['lines'],enlarged.width/img.width,enlarged.height/img.height)
-    lines=region_lines(rows,img.width,img.height)
-    if first:first(group_lines(lines))
-    focused_count=0;focus_passes=0
-    for i,(c,box,sx,sy) in enumerate(focus_crops(img,cycle)):
-        try:
-            focus=Path(directory)/f'focus-{i}.png'
-            c.save(focus);a=ocr.read(focus);focus_passes+=1
-            found=region_lines(offset_rows(a['lines'],box[0],box[1],sx,sy),img.width,img.height)
-            focused_count+=len(found);lines=merge_regions(lines,found)
-        except Exception:continue # normal OCR result remains usable
-    return group_lines(lines),focus_passes,focused_count
 
 def ocr_command(language):
     src=Path(getattr(sys,'_MEIPASS',Path(__file__).parent))/'ocr.ps1'
@@ -275,38 +255,126 @@ def render(img,groups,lookup,badge=None):
     return out,n,nofit,positions
 
 class Visual:
-    def __init__(self,tracker,work,hud,enabled=True,language='en-US'):
+    def __init__(self,tracker,work,hud,enabled=True,language='en-US',session=None):
         from layered import Layer
+        self.session=session;self.native=False;self.mode='iniciando';self.started=time.monotonic()
+        self.dialogue_total=0;self.dialogue_visible=0;self.ui_total=0;self.badge=None
+        self.echoes=0;self.probes=queue.Queue();self.probing=False;self.last_clean=0;self.samples=[]
         self.tracker=tracker;self.work=work;self.hud=hud;self.enabled=enabled;self.lang=language;self.layer=Layer();self.ocr=OCR(language)
         self.U=ctypes.WinDLL('user32',use_last_error=True);self.U.GetAsyncKeyState.restype=ctypes.c_short
         self.holding=False;self.lang_held=False;self.last=0;self.nextscan=0;self.epoch=0;self.active=None;self.pending=False;self.response=queue.Queue()
-        self.input_held=False;self.current=[];self.status='OCR preparando';self.scans=0;self.recognized=0;self.applied=0;self.fails=0;self.total=0;self.max_visible=0;self.no_fit=0;self.focus_lost=0;self.foreground_before=0;self.last_failure=0;self.render_key=None;self.focus_passes=0;self.focus_lines=0;self.pending_labels=0;self.reused_frames=0
+        self.input_held=False;self.current=[];self.status='OCR preparando';self.scans=0;self.recognized=0;self.applied=0;self.fails=0;self.total=0;self.max_visible=0;self.no_fit=0;self.focus_lost=0;self.foreground_before=0;self.last_failure=0;self.render_key=None;self.focus_passes=0;self.focus_lines=0;self.pending_labels=0
     def fg(self):
         from winlaunch import fg_pid,fg_is_dialog
         return fg_pid() in self.tracker.live and not fg_is_dialog()
     def hide(self):
-        self.layer.hide();self.applied=0;self.render_key=None
+        self.layer.hide();self.applied=0;self.render_key=None;self.samples=[];self.dialogue_visible=0
     def change(self):
-        self.epoch+=1;self.current=[];self.hide();self.nextscan=time.monotonic()+.12
+        self.epoch+=1;self.current=[];self.pending_labels=0;self.recognized=0;self.hide();self.nextscan=time.monotonic()+.12
     def capture(self,b):
         from PIL import ImageGrab
+        from screen24 import mask_badge
         if not self.fg():return
         img=ImageGrab.grab(bbox=tuple(b),all_screens=True,include_layered_windows=False)
-        rect=getattr(self.hud,'native_rect',None)
-        if rect and time.monotonic()<getattr(self.hud,'native_until',0):
-            img.paste((20,16,30),rect)
-        return img if self.fg() else None
+        if not self.fg():return
+        now=time.monotonic()
+        if self.samples and any(same(thumb(img.crop(rect)),key,2) for rect,key in self.samples):
+            # Some compositors include layered windows even without CAPTUREBLT.
+            # Never translate our own output. Request the game client alone,
+            # off the UI thread, with a single outstanding request.
+            self.echoes+=1
+            handle=self.hud.window
+            if not self.probing:
+                self.probing=True
+                token=(handle,b,self.epoch)
+                def probe():
+                    from layered import client_pixels
+                    try:clean=client_pixels(handle,b)
+                    except Exception:clean=None
+                    self.probes.put((token,time.monotonic(),clean))
+                threading.Thread(target=probe,daemon=True).start()
+            try:token,stamp,img=self.probes.get(timeout=.065)
+            except queue.Empty:return
+            self.probing=False
+            if token!=(self.hud.window,b,self.epoch) or time.monotonic()-stamp>.35 or img is None or not self.fg():return
+        self.last_clean=now
+        self.badge=mask_badge(img,self.hud,b,now)
+        return img
     def scan(self,img,box,epoch):
-        language=self.lang;ocr=self.ocr
+        from screen24 import read_message,read_controls
+        ocr=self.ocr;native=self.native;cycle=self.scans
+        known=self.work.known_choice
         def task():
             try:
                 with tempfile.TemporaryDirectory(prefix='ia-kiri-ocr-',ignore_cleanup_errors=True) as d:
-                    def deliver(groups,done,passes=0,focused=0):
-                        self.response.put((epoch,box,[(g,[signature(img,line) for line in g]) for g in groups],None,passes,focused,done))
-                    groups,passes,focused=scan_frame(ocr,img,d,self.scans,lambda groups:deliver(groups,False))
-                deliver(groups,True,passes,focused)
-            except Exception as e:self.response.put((epoch,box,[],type(e).__name__,0,0,True))
+                    def deliver(role,groups,done,passes):
+                        records=[(role,g,[signature(img,line) for line in g]) for g in groups]
+                        self.response.put((epoch,box,role,records,None,passes,done))
+                    block=[]
+                    if not native:
+                        block,passes=read_message(ocr,img,d,known)
+                        deliver('dialogue',[block] if block else [],False,passes)
+                    groups=read_controls(ocr,img,d,known,block,cycle)
+                    deliver('menu',groups,True,1 if block else 2)
+            except Exception as e:self.response.put((epoch,box,'error',[],type(e).__name__,0,True))
         self.pending=True;threading.Thread(target=task,daemon=True).start()
+    def process(self,img,box,now):
+        from screen24 import intersects
+        def valid(rec):
+            role,group,sigs=rec
+            if self.native and role=='dialogue':return False
+            return all(same(signature(img,l),sig,8) for l,sig in zip(group,sigs))
+        stable=[r for r in self.current if valid(r)]
+        if len(stable)!=len(self.current):self.nextscan=min(self.nextscan,now+.05)
+        self.current=stable
+        while True:
+            try:epoch,xy,role,groups,err,passes,done=self.response.get_nowait()
+            except queue.Empty:break
+            if done:self.pending=False
+            # A change of method, geometry or language invalidates every result.
+            if box!=xy or epoch!=self.epoch:continue
+            if err:self.fails+=1;self.status='OCR sin respuesta/idioma';self.last_failure=now;continue
+            verified=[rec for rec in groups if valid(rec)]
+            self.scans+=int(done);self.focus_passes+=passes;self.focus_lines+=len(groups)
+            if groups and not verified:self.nextscan=now
+            # Retain still-identical UI controls between alternate edge scans.
+            if role=='dialogue' and verified:
+                self.current=[r for r in self.current if r[0]!='dialogue' and not intersects(bounds(r[1]),bounds(verified[0][1]))]
+            for rec in verified:
+                region=bounds(rec[1])
+                if any(intersects(region,bounds(r[1])) for r in self.current):continue
+                self.current.append(rec)
+                src=region[0]
+                if not ui_label(src):self.work.add(src,'ocr-'+role,high=True,urgent=True)
+        self.current.sort(key=lambda r:r[0])
+        self.recognized=sum(len(r[1]) for r in self.current)
+        groups=[r[1] for r in self.current]
+        ready=tuple((role,bounds(g),ui_label(bounds(g)[0]) or self.work.lookup(bounds(g)[0])) for role,g,_ in self.current)
+        self.pending_labels=sum(1 for _,_,t in ready if not t)
+        key=(box,ready,self.badge)
+        if key==self.render_key:return
+        if not groups:
+            self.hide();self.render_key=key;self.status='sin controles' if self.native else 'buscando diálogo'
+            return
+        out,n,nofit,rects=render(img,groups,self.work.lookup,self.badge)
+        self.no_fit=nofit
+        if n and self.fg() and self.layer.paint(out,box):
+            self.samples=[(rect,thumb(out.crop(rect).convert('RGB'))) for rect in rects]
+            self.applied=n;self.max_visible=max(self.max_visible,n)
+            previous=self.render_key[1] if self.render_key else ()
+            self.dialogue_visible=0
+            for role,region,target in ready:
+                if not valid_target(region[0],target):continue
+                if not any(l<=region[1]<r and t<=region[2]<b for l,t,r,b in rects):continue
+                if role=='dialogue':self.dialogue_visible=1
+                if (role,region,target) in previous:continue
+                self.total+=1
+                if role=='dialogue':self.dialogue_total+=1
+                else:self.ui_total+=1
+            self.status='diálogo visible' if self.dialogue_visible else 'menú / opciones'
+        else:
+            self.hide();self.status='espera traducción' if self.pending_labels else 'sin ajuste'
+        self.render_key=key
     def tick(self):
         self.layer.pump()
         pressed=bool(self.U.GetAsyncKeyState(0x78)&0x8000);language=bool(self.U.GetAsyncKeyState(0x77)&0x8000);fg=self.fg()
@@ -315,9 +383,12 @@ class Visual:
             self.lang='ja-JP' if self.lang=='en-US' else 'en-US';self.ocr.close();self.ocr=OCR(self.lang);self.change()
         self.holding=pressed;self.lang_held=language
         now=time.monotonic()
+        native=bool(self.session and (self.session.path/'bridge.ok').is_file())
+        if native!=self.native:self.native=native;self.change()
+        self.mode='nativo' if native else ('franja OCR' if self.enabled else 'pausado')
         if not self.enabled or not fg:
             if self.foreground_before and not fg:self.focus_lost+=1
-            if self.current or self.applied:self.change()
+            if (self.foreground_before and not fg) or self.current or self.applied:self.change()
             self.foreground_before=fg;self.status='OCR pausado' if not self.enabled else 'OCR espera ventana';return
         self.foreground_before=fg
         pressed_input=any(self.U.GetAsyncKeyState(v)&0x8000 for v in (1,2,13,32,27,37,38,39,40))
@@ -328,51 +399,24 @@ class Visual:
         self.input_held=pressed_input
         g=self.hud.geometry
         box=tuple(g['client']) if g and self.hud.window and self.hud.foreground_pid==self.tracker.pid else None
-        if not box or not 200<=box[2]-box[0]<=4000 or not 120<=box[3]-box[1]<=2400:self.hide();return
+        if not box or not 200<=box[2]-box[0]<=4000 or not 120<=box[3]-box[1]<=2400:
+            if self.active:self.active=None;self.change()
+            return
         if box!=self.active:self.active=box;self.change()
-        if now-self.last<.18:return
+        if now-self.last<.105:return
+        if not self.native and self.session and now-self.started<1.4:return
         self.last=now
         try:
             img=self.capture(box)
-            if img is None:self.hide();return
-            stable=[(group,sigs) for group,sigs in self.current if all(same(signature(img,l),s,8) for l,s in zip(group,sigs))]
-            changed=len(stable)!=len(self.current);self.current=stable
-            while True:
-                try:epoch,xy,groups,err,passes,focus_count,done=self.response.get_nowait()
-                except queue.Empty:break
-                if done:self.pending=False
-                if box!=xy:continue
-                if err:self.fails+=1;self.status='OCR sin respuesta/idioma';self.last_failure=now;continue
-                # A click or hover during OCR need not discard a still-present
-                # choice. Never draw an old result until its pixels are checked.
-                verified=[(group,sigs) for group,sigs in groups if all(same(signature(img,l),s,8) for l,s in zip(group,sigs))]
-                self.scans+=int(done);self.focus_passes+=passes;self.focus_lines+=focus_count
-                if epoch!=self.epoch:
-                    self.reused_frames+=len(verified)
-                    if not verified:continue
-                self.recognized=sum(len(x[0]) for x in verified)
-                if verified or not stable:self.current=verified
-                stable=self.current
-                # Put short visible choices ahead of the entire catalog,
-                # independently rather than concatenate adjacent buttons.
-                for group,_ in sorted(verified,key=lambda g:len(bounds(g[0])[0]),reverse=True):
-                    source=bounds(group)[0]
-                    if not ui_label(source):self.work.add(source,'ocr-activo',high=True,urgent=True)
-            groups=[x[0] for x in stable];ready=tuple((bounds(x)[0],ui_label(bounds(x)[0]) or self.work.lookup(bounds(x)[0]),bounds(x)[1:]) for x in groups)
-            self.pending_labels=sum(1 for _,t,_ in ready if not t)
-            badge=None
-            if self.hud.shown and g.get('badge'):
-                bx,by,bw,bh=g['badge'];badge=(bx-box[0],by-box[1],bx-box[0]+bw,by-box[1]+bh)
-            key=(box,ready,badge)
-            if key!=self.render_key:
-                out,n,nofit,_=render(img,groups,self.work.lookup,badge);self.no_fit=nofit
-                if n and self.fg() and self.layer.paint(out,box):
-                    self.applied=n;self.total+=n;self.max_visible=max(self.max_visible,n);self.render_key=key;self.status='OCR activo'
-                else:self.hide();self.render_key=key;self.status='OCR espera traduccion'
-            if not self.pending and now>=self.nextscan and now-self.last_failure>3:
-                self.nextscan=now+(1.8 if self.current and not changed else .45);self.scan(img,box,self.epoch)
+            if img is None:
+                if now-self.last_clean>.55 or not self.fg():self.hide()
+                return
+            self.process(img,box,now)
+            if not self.pending and now>=self.nextscan and now-self.last_failure>2:
+                self.nextscan=now+(1.0 if self.native or self.dialogue_visible else .32)
+                self.scan(img,box,self.epoch)
         except Exception as e:self.hide();self.fails+=1;self.last_failure=now;self.status='OCR captura: '+type(e).__name__
     def diagnostics(self):
-        return {'escaneos':self.scans,'enfoques':self.focus_passes,'lineas_enfoque':self.focus_lines,'pendientes_visuales':self.pending_labels,'reusadas':self.reused_frames,'lineas':self.recognized,'visibles':self.applied,'total_mostrados':self.total,'max_visibles':self.max_visible,'no_caben':self.no_fit,'perdidas_foco':self.focus_lost,'fallos':self.fails,'estado':self.status,'idioma':self.lang}
+        return {'dialogo':self.mode,'dialogos_mostrados':self.dialogue_total,'dialogo_visible':self.dialogue_visible,'controles_mostrados':self.ui_total,'ecos_evitados':self.echoes,'escaneos':self.scans,'enfoques':self.focus_passes,'lineas_enfoque':self.focus_lines,'pendientes_visuales':self.pending_labels,'lineas':self.recognized,'visibles':self.applied,'total_mostrados':self.total,'max_visibles':self.max_visible,'no_caben':self.no_fit,'perdidas_foco':self.focus_lost,'fallos':self.fails,'estado':self.status,'idioma':self.lang}
     def close(self):
         self.ocr.close();self.layer.close()

@@ -51,3 +51,42 @@ class Layer:
         if not self.hidden:self.show(self.hwnd,0);self.hidden=True
     def close(self):
         self.hide();self.destroy(self.hwnd);self.unregister(self.cls,self.instance)
+
+def client_pixels(hwnd,box):
+    """Read only the foreground client's own surface when desktop capture
+    includes a layered translation. Called off the UI thread, once at a time.
+    """
+    from PIL import Image
+    from hud import U,api,foreground,ancestor
+    G=C.WinDLL("gdi32",use_last_error=True)
+    if ancestor(foreground(),2)!=hwnd:return None
+    H=w.HANDLE;D=w.DWORD;P=C.c_void_p
+    rect=w.RECT();origin=w.POINT()
+    get=api(U,'GetClientRect',w.BOOL,[w.HWND,C.POINTER(w.RECT)])
+    screen=api(U,'ClientToScreen',w.BOOL,[w.HWND,C.POINTER(w.POINT)])
+    if not get(hwnd,C.byref(rect)) or not screen(hwnd,C.byref(origin)):return None
+    width,height=rect.right,rect.bottom
+    if not 200<=width<=4096 or not 120<=height<=2560:return None
+    crop=(box[0]-origin.x,box[1]-origin.y,box[2]-origin.x,box[3]-origin.y)
+    if min(crop)<0 or crop[2]>width or crop[3]>height:return None
+    make=api(G,'CreateCompatibleDC',H,[H])
+    release=api(G,'DeleteDC',w.BOOL,[H])
+    dib=api(G,'CreateDIBSection',H,[H,P,w.UINT,C.POINTER(P),H,D])
+    select=api(G,'SelectObject',H,[H,H]);delete=api(G,'DeleteObject',w.BOOL,[H])
+    read=api(U,'PrintWindow',w.BOOL,[w.HWND,H,w.UINT])
+    import struct
+    info=C.create_string_buffer(struct.pack('<IiiHH6I',40,width,-height,1,32,0,0,0,0,0,0))
+    mem=make(None);bits=P();bitmap=old=None
+    try:
+        if not mem:return None
+        bitmap=dib(mem,info,0,C.byref(bits),None,0)
+        if not bitmap or not bits:return None
+        old=select(mem,bitmap)
+        if not old or not read(hwnd,mem,3) or ancestor(foreground(),2)!=hwnd:return None
+        source=Image.frombytes('RGB',(width,height),C.string_at(bits,width*height*4),'raw','BGRX').crop(crop)
+        lo,hi=source.convert('L').getextrema()
+        return source if hi-lo>10 else None
+    finally:
+        if old:select(mem,old)
+        if bitmap:delete(bitmap)
+        if mem:release(mem)

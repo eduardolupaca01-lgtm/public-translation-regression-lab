@@ -117,11 +117,11 @@ def transformed(text,display_only=False):
 
 def sync_hud(hud,session,locale,now):
     # A borderless monitor-sized client may hide layered Win32 windows.
-    # The Japanese compatibility path also uses the in-engine layer.
+    # CP932 selects text encoding, never the HUD owner in a window.
     g=hud.geometry or {}
     client=g.get('client',[]);monitor=g.get('monitor',[])
     full=len(client)==len(monitor)==4 and all(abs(x-y)<8 for x,y in zip(client,monitor))
-    active=bool((locale or full) and hud.window)
+    active=bool(full and hud.window and getattr(hud,"display_mode","monitor-sized")=="monitor-sized" and getattr(hud,"foreground_pid",hud.request[0])==hud.request[0])
     session.set_hud(active,hud.expanded,hud.request[1])
     st=session.stats
     ticks=st.get('hud_ticks',0)
