@@ -89,18 +89,18 @@ global.IA11Get=function(src,choice) {
     var path=global.IA11Path+"text/";
     var name="r"+(++global.IA11Serial);
     global.IA11Trace="0"; [choice?"1":"0",src,"END"].save(path+name+".rq");
-    global.IA11Trace="1"; var begin=System.getTickCount();
+    global.IA11Trace="1"; var begin=global.System.getTickCount();
     var nextPoll=begin;
     global.IA11Trace="2"; var limit=900;
     if(global.IA11Serial==1) limit=3000;
     try { if(global.kag.skipMode!==void && global.kag.skipMode!=0) limit=0; } catch(e) {}
     global.IA11Trace="3"; var result="";
-    global.IA11Trace="4"; while(System.getTickCount()-begin<limit) {
-        var now=System.getTickCount();
+    global.IA11Trace="4"; while(global.System.getTickCount()-begin<limit) {
+        var now=global.System.getTickCount();
         if(now<nextPoll) continue;
         nextPoll=now+18;
         global.IA11Trace="5"; var fn=path+name+".txt";
-        if(Storages.isExistentStorage(fn)) {
+        if(global.Storages.isExistentStorage(fn)) {
             global.IA11Trace="6"; var a=[];
             a.load(fn);
             global.IA11Trace="7"; if(a.count==1 && a[0]!="~" && a[0].length>0 && a[0].indexOf("[")==-1 && a[0].indexOf("]")==-1) result=a[0];
@@ -109,7 +109,7 @@ global.IA11Get=function(src,choice) {
         }
         path+="./";
     }
-    global.IA11Trace="9"; global.IA11Wait+=System.getTickCount()-begin;
+    global.IA11Trace="9"; global.IA11Wait+=global.System.getTickCount()-begin;
     global.IA11Trace="10"; if(result=="") { global.IA11Miss++; global.IA11Stats(); }
     global.IA11Trace="11"; return result;
 };
@@ -152,8 +152,8 @@ global.IA11Apply=function(st,t) {
     }
     global.IA11Trace="15"; var run=st.run;
     if(c.length==1) {
-        global.IA11Trace="16"; var a=Math.floor(i*run.dst.length/src.length);
-        var b=Math.floor((i+1)*run.dst.length/src.length);
+        global.IA11Trace="16"; var a=global.Math.floor(i*run.dst.length/src.length);
+        var b=global.Math.floor((i+1)*run.dst.length/src.length);
         global.IA11Trace="17"; t.text=run.dst.substr(a,b-a);
         run.next=p+1;
         if(i+1<src.length) return;

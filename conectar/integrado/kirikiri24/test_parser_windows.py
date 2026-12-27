@@ -35,9 +35,28 @@ global.checkOnce=function() {
         var p=global.kag.conductor;
         var first=p.play("Welcome, friend.");
         var repeat=p.play("Welcome, friend.");
+        var real="",opt="",tags="";
+        try {
+            Plugins.link("KAGParser.dll");
+            global.parser=new KAGParser();
+            global.IA11Attach();
+            global.parser.loadScenario("sample.ks");
+            var inside=false;
+            for(var j=0;j<120;j++) {
+                var obj=global.parser.getNextTag();
+                if(obj===void) break;
+                if(obj.tagname=="ch") {
+                    if(inside) opt+=obj.text; else real+=obj.text;
+                } else {
+                    if(obj.tagname=="link") { inside=true; tags+=obj.target; }
+                    if(obj.tagname=="endlink") inside=false;
+                    tags+="/"+obj.tagname;
+                }
+            }
+        } catch(err) { real="ERR "+err.message; }
         global.kag.skipMode=1;
         var untouched=p.play("An unseen sentence.");
-        ["OK",first,repeat,untouched,global.bootCount,global.IA11LastError].save(System.exePath+"result.txt");
+        ["OK",first,repeat,untouched,global.bootCount,real,opt,tags,global.IA11LastError].save(System.exePath+"result.txt");
     } catch(e) { ["FAIL",e.message].save(System.exePath+"result.txt"); }
     System.exit();
 };
@@ -49,9 +68,11 @@ global.checkTimer.enabled=true;
 def run(original,worker,locale=None):
     with tempfile.TemporaryDirectory(prefix='kiri-parser-') as d:
         root=Path(d)/'Parser test';root.mkdir()
-        print('PARSER_PLUGINS',[p.name for p in original.parent.rglob('*') if 'kag' in p.name.lower()],flush=True)
+        library=next(original.parent.rglob("KAGParser.dll"))
+        shutil.copy2(library,root/'KAGParser.dll')
         exe=root/'demo.exe';shutil.copy2(original,exe)
         data=root/'data';data.mkdir()
+        (data/'sample.ks').write_bytes(encode('Welcome, friend.[p]\r\n[link target=*next]Explore[endlink]\r\n*next\r\n'))
         source=data/'startup.tjs';source.write_bytes(encode(SOURCE))
         side=root/'IA Traductora'/'.local'/'KIRIKIRI';side.mkdir(parents=True)
         session=Session(side,worker)
@@ -70,7 +91,7 @@ def run(original,worker,locale=None):
             print('KIRI_NEUTRAL_DIAG',lines,flush=True)
             assert lines[0]=='OK' and lines[1]==lines[2] and lines[3]=='An unseen sentence.' and lines[4]=='1',lines
             assert lines[1]!='Welcome, friend.' and lines[1] and lines[1]==session.lookup('Welcome, friend.'),lines
-            assert diag['handshake'] and diag['applied']==2 and diag['scene_cache_hits']==1 and diag['errors']==0
+            assert diag['handshake'] and diag['applied']>=2 and diag['scene_cache_hits']>=1 and diag['errors']==0
             assert source.read_bytes()==encode(SOURCE)
             print('KIRI_STARTUP_DIRECT_CH_OK',lines,flush=True)
         finally:
