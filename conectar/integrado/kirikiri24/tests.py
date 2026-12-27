@@ -168,6 +168,42 @@ class Tests(unittest.TestCase):
                 session.step();self.assertFalse((folder/'r352.txt').exists())
             finally:session.close()
 
+    def test_direct_complete_page_and_bulk_ready(self):
+        from native import Session
+        from parser11 import page_groups
+        class Work:
+            def __init__(self):self.targets={  };self.calls=[]
+            def lookup(self,src):return self.targets.get(src)
+            def add(self,src,*args,**kwargs):self.calls.append(src)
+        scene='First neutral line.[r]Second neutral line.[r]Third neutral line.[p]\r\nAnother page begins.[p]\r\n[iscript]\r\nInternal code text.\r\n[endscript]'
+        groups=[[v.text for v in g] for g in page_groups(scene)]
+        self.assertEqual(groups,[['First neutral line.','Second neutral line.','Third neutral line.'],['Another page begins.']])
+        with tempfile.TemporaryDirectory() as d:
+            w=Work();s=Session(Path(d),w)
+            try:
+                s.startup_arg()
+                (s.path/'lookahead/l1.src').write_bytes(encode('IA15:0\r\n'+scene+'\r\nEND'))
+                s.step()
+                self.assertEqual(s.direct_storage_scenes,1)
+                self.assertEqual(set(w.calls),set(sum(groups,[])))
+                p=s.path/'text/r1.rq';p.write_bytes(encode('0\r\nFirst neutral line.\r\n1\r\nEND'))
+                w.targets['First neutral line.']='Primera linea neutral.'
+                s.step()
+                self.assertFalse(p.with_suffix('.txt').exists())
+                w.targets['Second neutral line.']='Segunda linea neutral.'
+                s.step()
+                self.assertFalse(p.with_suffix('.txt').exists())
+                w.targets['Third neutral line.']='Tercera linea neutral.'
+                s.direct_map_tick=0
+                s.step()
+                reply=decode(p.with_suffix('.txt').read_bytes()).splitlines()
+                self.assertEqual(reply[:2],['Primera linea neutral.','PAGE15'])
+                self.assertEqual(dict(zip(reply[2::2],reply[3::2])),w.targets)
+                self.assertEqual(s.direct_published,set(w.targets))
+                self.assertTrue((s.path/'ready/c1.txt').exists())
+                self.assertEqual(s.direct_page_replies,1)
+            finally:s.close()
+
     def test_engine_hud_focus_heartbeat_and_f10(self):
         from native import Session,sync_hud
         from types import SimpleNamespace

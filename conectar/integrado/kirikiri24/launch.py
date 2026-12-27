@@ -1,11 +1,11 @@
-"""KIRIKIRI IA V0.14 — native KAG text and menu resources."""
+"""KIRIKIRI IA V0.15 — native KAG text and menu resources."""
 import os,sys,ctypes,time,json,hashlib,subprocess,threading
 from pathlib import Path
 import resources as res
 from kag import candidate
 import translate as opus
 from option_catalog import option_key
-REV='kirikiri-v0.14'
+REV='kirikiri-v0.15'
 RECEIPT='.ia-kirikiri-install-v1'
 
 def verify(self,root,side):
@@ -231,7 +231,7 @@ def main():
                     stage="conectado" if nd.get("handshake") else (
                         "inicio sin puente" if safe_mode else "error de inicio" if nd.get("bridge_error") or session is None
                         else "buscando analizador" if nd.get("parser_loaded") else "sin conexión")
-                    info=(f'KIRIKIRI V0.14 · OPUS {c["opus"]}\n'
+                    info=(f'KIRIKIRI V0.15 · OPUS {c["opus"]}\n'
                           f'Inicio {elapsed/1000:.1f}s · {"JP 932" if use_locale or acp==932 else "CP "+str(acp)}\n'
                           f'Nativo · {route} · {stage}\n'
                           f'Reemplazos {nd.get("applied",0)} · opciones {nd.get("choices",0)}\n'
@@ -240,6 +240,7 @@ def main():
                           f'Gráficos nativos {nd.get("graphics_applied",0)}\n'
                           f'Parser {nd.get("ch_tokens",0)} · render {nd.get("renderer_calls",0)}/{nd.get("renderer_applied",0)}\n'
                           f'Espera máx. {nd.get("max_wait_ms",0)} ms · tardías {nd.get("late_hits",0)}\n'
+                          f'Escenas anticipadas {nd.get("storage_scenes",0)} · caché rápida {nd.get("bulk_hits",0)} / {nd.get("bulk_loaded",0)}\n'
                           f'Panel {"KAG" if d.get("native") else "Windows"} · PID {tracker.pid}')
                     hud.tick(tracker.pid,info)
                 report(state='jugando',opus=c,**dict(catalog_info),native=nd,hud=hud.diagnostics() if hud else {},tracked=len(tracker.live),window_found=tracker.ever,game_pid=tracker.pid,window_hint_pid=tracker.hinted,graphics=dict(graphics.stats) if graphics else {})
