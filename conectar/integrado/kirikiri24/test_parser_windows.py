@@ -96,7 +96,7 @@ def run(original,worker,locale=None,archive=False):
             print('KIRI_PARSER_STAGES',diag,proc.poll(),[p.name for p in root.iterdir()],flush=True)
             assert result.exists(),'KIRI_STARTUP'
             lines=decode(result.read_bytes()).splitlines()
-            print('KIRI_NEUTRAL_DIAG',lines,flush=True)
+            print('KIRI_NEUTRAL_DIAG',ascii(lines),flush=True)
             assert lines[0]=='OK' and lines[1]==lines[2] and lines[3]=='An unseen sentence.' and lines[4]=='1',lines
             assert lines[1]!='Welcome, friend.' and lines[1] and lines[1]==session.lookup('Welcome, friend.'),lines
             assert lines[5]==lines[1] and lines[6]==session.lookup('Explore') and lines[6]!='Explore',lines
@@ -107,7 +107,7 @@ def run(original,worker,locale=None,archive=False):
             assert diag['choices']==1 and diag['fallback']==1
             assert hashlib.sha256(source.read_bytes()).hexdigest()==before
             if archive:print('KIRIKIRI_ORIGINAL_XP3_STARTUP_UNCHANGED',flush=True)
-            print('KIRI_STARTUP_DIRECT_CH_OK',lines,flush=True)
+            print('KIRI_STARTUP_DIRECT_CH_OK',ascii(lines),flush=True)
         finally:
             if proc.poll() is None:proc.terminate()
             proc.wait(timeout=10);session.close()
