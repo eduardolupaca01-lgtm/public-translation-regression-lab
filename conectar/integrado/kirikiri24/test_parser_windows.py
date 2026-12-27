@@ -56,11 +56,12 @@ global.checkOnce=function() {
         } catch(err) { actual="ERR "+err.message; }
         global.kag.skipMode=1;
         var untouched=p.play("An unseen sentence.");
-        ["OK",first,repeat,untouched,global.bootCount,actual,opt,tags,global.IA11LastError].save(System.exePath+"result.txt");
+        ["OK",first,repeat,untouched,global.bootCount,actual,opt,tags].save(System.exePath+"result.txt");
     } catch(e) { ["FAIL",e.message].save(System.exePath+"result.txt"); }
     System.exit();
 };
-global.bootCount=1;
+if(global.bootCount===void) global.bootCount=0;
+global.bootCount++;
 global.checkTimer=new Timer(global.checkOnce,"");
 global.checkTimer.interval=500;
 global.checkTimer.enabled=true;
@@ -91,7 +92,10 @@ def run(original,worker,locale=None):
             print('KIRI_NEUTRAL_DIAG',lines,flush=True)
             assert lines[0]=='OK' and lines[1]==lines[2] and lines[3]=='An unseen sentence.' and lines[4]=='1',lines
             assert lines[1]!='Welcome, friend.' and lines[1] and lines[1]==session.lookup('Welcome, friend.'),lines
-            assert diag['handshake'] and diag['applied']>=2 and diag['scene_cache_hits']>=1 and diag['errors']==0
+            assert lines[5]==lines[1] and lines[6]==session.lookup('Explore') and lines[6]!='Explore',lines
+            assert lines[7]=='/p*next/link/endlink/r',lines
+            assert diag['handshake'] and diag['applied']==4 and diag['scene_cache_hits']==2 and diag['errors']==0
+            assert diag['choices']==1 and diag['fallback']==1
             assert source.read_bytes()==encode(SOURCE)
             print('KIRI_STARTUP_DIRECT_CH_OK',lines,flush=True)
         finally:

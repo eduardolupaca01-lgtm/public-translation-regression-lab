@@ -4,7 +4,7 @@ from pathlib import Path
 from kag import parse,apply,encode,decode,valid_target
 from xp3 import index,script,write_patch
 from resources import Catalog
-from visual import region_lines,group_lines,bounds,render,signature,same
+from visual import region_lines
 from winlaunch import clean_environment
 
 class Worker:
@@ -55,17 +55,6 @@ class Tests(unittest.TestCase):
     def test_ocr_regions(self):
         rows=[{'text':'Go home','x':45,'y':100,'w':100,'h':20},{'text':'https://invalid','x':1,'y':1,'w':30,'h':12},{'text':'Explore','x':500,'y':100,'w':200,'h':20}]
         self.assertEqual(region_lines(rows,600,400),[('Go home',45,100,100,20)])
-    def test_live_dialogue_multiline(self):
-        from PIL import Image,ImageDraw
-        lines=[('Welcome to the',30,80,200,22),('garden, friend.',31,107,210,21),('Leave',300,200,90,26)]
-        groups=group_lines(lines);self.assertEqual(len(groups),2)
-        self.assertEqual(bounds(groups[0])[0],'Welcome to the garden, friend.')
-        img=Image.new('RGB',(600,300),'#202020')
-        out,n,fail,_=render(img,groups,lambda s:'Bienvenido al jardin, amigo.' if s.startswith('Welcome') else 'Salir')
-        self.assertEqual(n,2);self.assertEqual(fail,0);self.assertEqual(out.getpixel((0,0)),(0,0,0,0))
-        original=signature(img,lines[0]);ImageDraw.Draw(img).rectangle((30,80,230,101),fill='white')
-        # A change in one zone does not invalidate the other lines.
-        self.assertTrue(same(signature(img,lines[-1]),signature(Image.new('RGB',(600,300),'#202020'),lines[-1])))
     def test_graphic_menu_word_boxes(self):
         from visual import ui_label,scale_rows
         from PIL import Image
@@ -73,10 +62,6 @@ class Tests(unittest.TestCase):
         row={'text':'SAVE LOAD CONFIG SKIP','x':10,'y':20,'w':151,'h':12,'words':words}
         lines=region_lines([row],200,80)
         self.assertEqual([x[0] for x in lines],['SAVE','LOAD','CONFIG','SKIP'])
-        groups=group_lines(lines);self.assertEqual(len(groups),4)
-        out,n,no,rects=render(Image.new('RGB',(200,80),'#202020'),groups,lambda s:None)
-        self.assertEqual((n,no),(4,0))
-        self.assertTrue(all(rects[i][2]<=rects[i+1][0] for i in range(3)))
         self.assertEqual(scale_rows([row],2,2)[0]['words'][0]['x'],5)
     def test_option_display_catalog_readonly(self):
         from option_catalog import labels_from_display_tables,option_key
@@ -111,133 +96,31 @@ class Tests(unittest.TestCase):
             self.assertNotEqual(out.crop((state*300+70,19,state*300+230,40)).tobytes(),im.crop((state*300+70,19,state*300+230,40)).tobytes())
             self.assertEqual(out.getpixel((state*300+2,2)),im.getpixel((state*300+2,2)))
         self.assertIsNone(key('../asset.png'));self.assertIsNone(key('menu.ks'))
-    def test_message_is_not_a_menu(self):
-        from screen24 import controls,dialogue
-        known=lambda _:False
-        lines=[('Voice',180,120,66,25),('文',300,280,150,135),('ZIS.',100,350,80,50),
-               ('???',130,531,70,24),('Rina',125,530,75,22),
-               ('The garden is open and the path is clear',140,570,580,26),
-               ('until sunset.',118,610,163,25),('Quick Save',1070,575,109,21),
-               ('Load',1080,620,76,21),('IA Traductora | KIRIKIRI',910,9,280,23)]
-        block=dialogue(lines,1280,720,known)
-        self.assertEqual(bounds(block)[0],'The garden is open and the path is clear until sunset.')
-        for msg in (block,[]):
-            self.assertEqual([bounds(g)[0] for g in controls(lines,1280,720,known,msg)],['Quick Save','Load'])
-        self.assertEqual(dialogue([('音',370,580,45,36),('ZIS.',120,604,60,26)],1280,720,known),[])
-        self.assertEqual(dialogue(lines[:5],1280,720,known),[])
-    def test_toolbar_cannot_grow_into_empty_space(self):
-        from screen24 import toolbar,controls
-        from PIL import Image
-        words=[dict(text=s,x=x,y=580,w=w,h=16) for s,x,w in
-            [('|',1,75),('Q.',80,16),('SAVE',100,45),('SKIP',148,37),('MENU',190,45),('|',611,20)]]
-        rows=toolbar([dict(words=words)])
-        self.assertEqual([r['text'] for r in rows],['Q. SAVE','SKIP','MENU'])
-        items=region_lines(rows,1000,600)+[('MENU |',255,580,365,16)]
-        groups=controls(items,1000,600,lambda _:False)
-        self.assertEqual(len(groups),3)
-        _,n,_,rects=render(Image.new('RGB',(1000,600)),groups,lambda _:None)
-        self.assertEqual(n,3)
-        self.assertTrue(all(a[2]<=b[0] for a,b in zip(rects,rects[1:])))
-        self.assertLess(rects[-1][2],250)
-    def test_stacked_menu_and_actual_choices(self):
-        from screen24 import controls,stacked
-        rows=[('QUICK',1040,536,80,18),('SAVE',1043,557,74,18),('LOAD',1140,542,60,18)]
-        self.assertEqual([bounds(a)[0] for a in controls(stacked(rows),1280,720,lambda _:False)],['QUICK SAVE','LOAD'])
-        choice=[('Explore the park',335,205,260,34),('Visit the tower',335,302,225,30)]
-        self.assertEqual(len(controls(choice,1280,720,lambda _:True)),2)
-        self.assertFalse(controls(choice,1280,720,lambda _:False))
-    def test_badge_not_recognized(self):
-        from screen24 import mask_badge
-        from types import SimpleNamespace
-        from PIL import Image
-        img=Image.new('RGB',(1024,576),'white')
-        hud=SimpleNamespace(shown=True,geometry={'badge':[810,50,260,30]})
-        self.assertEqual(mask_badge(img,hud,(50,40,1074,616),0),(760,10,1020,40))
-        self.assertEqual(img.getpixel((775,16)),(20,16,30))
-        self.assertEqual(img.getpixel((775,50)),(255,255,255))
-    def test_verified_pixels_check_the_letters_not_just_background(self):
-        from visual import pixel_check
-        from PIL import Image,ImageDraw
-        gray=Image.new('L',(760,65),32)
-        expected=gray.copy()
-        ImageDraw.Draw(expected).text((8,8),'A short line of text.',fill=247)
-        self.assertFalse(pixel_check(gray.convert('RGB'),expected))
-        self.assertTrue(pixel_check(expected.convert('RGB'),expected))
-        self.assertFalse(pixel_check(gray,gray))
-    def test_visible_retry_and_confirmation(self):
-        from visual import Visual
-        from unittest.mock import Mock,patch
-        from PIL import Image,ImageDraw
-        v=Visual.__new__(Visual);v.layer=Mock();v.fg=lambda:True
-        v.dialogue_visible=1;v.proof_good=False;v.confirmed=v.proof_at=v.misses=0
-        v.force_pixel=False;v.miss_streak=v.rescues=0;v.render_key=('old',)
-        gray=Image.new('L',(256,36),45);expected=gray.copy()
-        ImageDraw.Draw(expected).text((8,8),'Probar los caracteres.',fill=247)
-        v.proof=((70,234,326,270),expected)
-        with patch('PIL.ImageGrab.grab',side_effect=[gray,gray,expected,expected]) as grab:
-            for t in (1.,2.):v.verify_pixels((150,40,550,340),t)
-            self.assertEqual(v.confirmed,0)
-            self.assertTrue(v.force_pixel and v.render_key is None)
-            self.assertEqual(grab.call_args.kwargs['bbox'],(220,274,476,310))
-            for t in (3.,4.):v.verify_pixels((150,40,550,340),t)
-            self.assertEqual((v.confirmed,v.rescues),(1,1))
-    def test_signed_ui_not_prose(self):
-        from screen24 import dialogue,clean_text
-        self.assertFalse(dialogue([('QUICK LOAD CONTINUE CONFIG I GAME END REPLAY',41,621,648,30)],1024,768,lambda _:False))
-        self.assertFalse(dialogue([('the CONFIG I GAME END',50,621,412,30)],1024,768,lambda _:False))
-        self.assertEqual(clean_text('“An open door. ”'),'\"An open door.\"')
-        self.assertTrue(dialogue([('A new day has arrived.',75,645,315,27)],1024,768,lambda _:False))
-    def test_animated_background_does_not_clear_dialogue(self):
-        from visual import still_text,glyph_sample
-        from PIL import Image,ImageDraw
-        line=('A new day',10,34,285,22)
-        def frame(bg,words):
-            a=Image.new('RGB',(360,100),bg)
-            if words:ImageDraw.Draw(a).text((13,37),words,fill='white')
-            return a
-        source=frame('#080808','A new day has arrived, and we can go.')
-        ref=(signature(source,line),glyph_sample(source,line))
-        self.assertTrue(still_text(frame('#383838','A new day has arrived, and we can go.'),line,ref))
-        self.assertFalse(still_text(frame('#131313',''),line,ref))
-    def test_fade_preserves_shape_but_not_shortened_text(self):
-        from PIL import Image,ImageDraw
-        from visual import still_text,glyph_sample
-        line=('Neutral message.',0,0,180,30)
-        def strokes(n,thick):
-            im=Image.new('L',(180,30),0)
-            dr=ImageDraw.Draw(im)
-            for x in range(3,n,10):
-                dr.rectangle((x,5,x+thick,24),fill=255)
-            return im
-        orig=strokes(175,1)
-        ref=(signature(orig,line),glyph_sample(orig,line))
-        self.assertTrue(still_text(strokes(175,2),line,ref))
-        self.assertFalse(still_text(strokes(110,1),line,ref))
-    def test_live_separation_and_frozen_results(self):
-        from visual import Visual
-        from unittest.mock import Mock
-        from PIL import Image,ImageDraw
-        import queue
-        v=Visual.__new__(Visual)
-        v.work=Mock();v.work.lookup.return_value='El jardín está abierto.'
-        v.current=[];v.epoch=4;v.response=queue.Queue();v.render_key=None;v.badge=None
-        v.max_visible=v.dialogue_total=v.ui_total=v.total=v.focus_lines=v.focus_passes=v.scans=0
-        v.layer=Mock();v.fg=lambda:True;v.nextscan=0
-        img=Image.new('RGB',(800,480),'#0f1122')
-        box=(10,20,810,500);group=[('The garden is open.',65,383,300,25)]
-        ImageDraw.Draw(img).text((67,385),group[0][0],fill='white')
-        sig=signature(img,group[0])
-        def response(epoch):
-            v.response.put((epoch,box,'dialogue',[('dialogue',group,[sig])],None,1,True))
-        v.native=True;response(4);v.process(img,box,1.)
-        v.work.add.assert_not_called();v.layer.paint.assert_not_called()
-        v.native=False;response(3);v.process(img,box,2.)
-        v.work.add.assert_not_called()
-        response(4);v.process(img,box,3.);v.process(img,box,4.)
-        self.assertEqual((v.total,v.dialogue_total,v.ui_total),(1,1,0))
-        v.layer.paint.assert_called_once();v.work.add.assert_called_once()
-        v.native=True;v.process(img,box,5.)
-        self.assertEqual((v.applied,v.dialogue_visible),(0,0))
+    def test_parser_profile_strict(self):
+        from parser11 import supports_startup
+        raw='-startup'.encode('utf-16le')+b'"name":"startup","value":"startup.tjs"'
+        p=dict(signed=True,has_xp3=True)
+        self.assertTrue(supports_startup(p,raw))
+        for k in ('signed','has_xp3'):self.assertFalse(supports_startup({**p,k:False},raw))
+        self.assertFalse(supports_startup({**p,'native_verified':True},raw))
+        self.assertFalse(supports_startup(p,raw[:-5]))
+    def test_parser_ipc_display_only(self):
+        from native import Session
+        with tempfile.TemporaryDirectory() as d:
+            s=Session(Path(d),Worker())
+            try:
+                self.assertTrue(s.startup_arg().startswith('-startup='))
+                folder=s.path/'text'
+                cases=[('0','Welcome, friend.','Bienvenido, amigo.'),('1','Explore','Explorar'),('0','Explore','~'),('0','@voice file=hello','~'),('0','[jump target=*x]','~')]
+                for i,(choice,txt,want) in enumerate(cases,1):
+                    req=folder/('r%d.rq'%i)
+                    req.write_bytes(encode(choice+'\r\n'+txt+'\r\nEND'))
+                    s.step()
+                    self.assertEqual(decode(req.with_suffix('.txt').read_bytes()),want)
+                self.assertEqual(s.response_count,2)
+                self.assertFalse(s.diagnostics()['handshake'])
+                self.assertFalse(s.diagnostics().get('applied',0))
+            finally:s.close()
     def test_engine_hud_focus_heartbeat_and_f10(self):
         from native import Session,sync_hud
         from types import SimpleNamespace
@@ -353,19 +236,6 @@ class Tests(unittest.TestCase):
             self.assertEqual(worker.original('neutral.png').getpixel((1,1)),(0,0,255,255))
             worker.patch_verified=False;self.assertIsNone(worker.original('neutral.png'))
             self.assertEqual(old,(a.read_bytes(),b.read_bytes()))
-    def test_focused_choices_independent_and_mapped(self):
-        from PIL import Image
-        from visual import focus_crops,offset_rows,merge_regions,ui_label
-        img=Image.new('RGB',(1600,900),'#263244')
-        crops=list(focus_crops(img,0));self.assertEqual(len(crops),2)
-        c,(x,y,r,b),sx,sy=crops[0]
-        row={'text':'Keep going','x':100,'y':140,'w':200,'h':40}
-        projected=offset_rows([row],x,y,sx,sy)[0]
-        self.assertGreater(projected['x'],x)
-        self.assertGreater(projected['y'],y)
-        self.assertEqual(ui_label("Let’s keep going..."),'Sigamos')
-        self.assertEqual(len(group_lines([('Explore the forest',25,30,220,20),('Return home',25,55,150,20)])),2)
-        self.assertEqual(len(merge_regions([('Keep',100,100,50,22)],[('Keep going',100,100,120,22)])),1)
     def test_numbered_choice_links_keep_control_flow(self):
         from native import transformed
         text='[macro name=link2]\n[link target=%target]Hidden[endlink]\n[endmacro]\n[select]\n[link2 target=*one]Explore[endlink2]\n[link_10 target=*two]Return[endlink_10][endselect]\nAlice'

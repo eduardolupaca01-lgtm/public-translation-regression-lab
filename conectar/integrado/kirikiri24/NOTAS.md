@@ -1,35 +1,21 @@
-# KIRIKIRI V0.10 de prueba
+# KIRIKIRI V0.11 de prueba
 
-## Instalación y arranque
+## Instalar o actualizar
 
-Cierra el juego, abre Servidor.exe y selecciona KIRIKIRI. Elige el ejecutable original, también para actualizar una instalación verificada de V0.9. Abre el juego con KiriKiri IA.exe. Se mantienen la memoria por juego y las partidas.
+Cierra el juego y abre Servidor.exe. Selecciona KIRIKIRI y el ejecutable original del juego. Una instalación reconocida de la V0.10 se actualiza en su misma carpeta. El instalador comprueba el recibo y guarda una copia del lanzador anterior. Se conservan la memoria local y las partidas.
 
-- Antes de abrir, se comprueba si el juego ya está en ejecución. Se reconocen también copias en otra carpeta si coinciden el nombre y contenido del ejecutable y los nombres y tamaños de los XP3. Si se detecta una partida abierta, se avisa en español sin cerrar su proceso.
-- El lanzador examina el ejecutable, los archivos XP3 y los guiones de inicio legibles. Puede solicitar CP932 para juegos antiguos de 32 bits con nombres latinos e interfaces ANSI o mixtas. Se conserva el inicio normal en perfiles modernos y no se modifica el idioma de Windows.
-- F10 indica JP 932 cuando se ha solicitado japonés o ya es el idioma del sistema. El diagnóstico registra el motivo en locale_reason. Mantén Ctrl al abrir para utilizar la configuración de Windows o Mayús para iniciar sin el puente de guiones.
-- La selección automática es una estimación. Un error de sintaxis también puede proceder del guion o de un archivo dañado. Si una ruta resulta incompatible y Windows no facilita un nombre corto equivalente, conviene usar una ruta sencilla sin tildes.
+Inicia con KiriKiri IA.exe. El lanzador inicia el original sin esperar a que se traduzca el catálogo. Cuando corresponde, solicita japonés para ese proceso. Para usar la configuración de Windows, mantén Ctrl al abrir. Para iniciar sin el puente, mantén Mayús al abrir.
 
-## Opciones y gráficos
+## Diálogos
 
-Se reconocen enlaces numerados y se da prioridad al texto visible de las decisiones. Se mantienen las etiquetas, los destinos y el código del juego. También se conservan el manejo de drawText y los perfiles de botones verificados de V0.7.
+- El juego conserva su cuadro de diálogo. El traductor entrega texto a KAG antes de que lo muestre.
+- Se mantiene el procesamiento de escenas en los juegos compatibles con el puente KAG. En perfiles con firmas, XP3 y la opción de inicio compatible con startup.tjs se prueba una segunda vía que cambia el contenido de los mensajes de texto del analizador. Los comandos y destinos de las elecciones quedan en el juego.
+- El traductor conserva la frase original si falta la conexión o la respuesta. El avance rápido puede dejar pasar frases nuevas. La primera consulta normal admite hasta 3 segundos de espera y las siguientes hasta 900 ms por fragmento sin caché.
+- Se retiraron la lectura del escritorio y los cuadros de traducción externos de la V0.10. F8 y F9 ya no controlan el lector de pantalla. El reconocimiento de letras se reserva para recursos gráficos de menús y opciones que el puente de escenas puede sustituir.
+- Los juegos con interfaces privadas, motores modificados o restricciones de inicio pueden conservar el inglés. No se cambia el ejecutable, las firmas ni los archivos XP3.
 
-El motor consulta los nombres finales de los botones de KAG y prepara en segundo plano imágenes PNG de tres estados. Admite botones altos, rótulos centrados de dos líneas y títulos transparentes en zonas rectangulares. Los colores y el texto se aplican en la capa activa. Las imágenes originales no se sobrescriben.
+## Comprobar con F10
 
-Los recursos firmados, protegidos, ambiguos o incompatibles pueden requerir reconocimiento en pantalla. F9 activa o desactiva el OCR de pantalla. F8 alterna inglés y japonés según los idiomas de OCR disponibles en Windows. La cobertura depende de la legibilidad, el tipo de control y el soporte del juego para el puente.
+F10 muestra la conexión, los reemplazos, las opciones y los errores. Una conexión por sí sola no confirma una traducción. Al avanzar una frase comprueba el contador Reemplazos y el texto del propio juego. El contador incluye las opciones de texto. No se repite el diálogo en el panel.
 
-El contador Gráficos informa de aplicaciones en el juego. Preparados cuenta imágenes disponibles y OCR identifica las detectadas por reconocimiento en los recursos. Las pruebas públicas usan material neutro.
-
-## Cambios de V0.9
-
-- En modo ventana, Windows mantiene el panel F10 también al iniciar con CP932. Se conserva el panel interno en pantalla completa cuando responde el juego.
-- Con el puente conectado, los diálogos se dejan al motor. El lector de pantalla admite controles de menús y opciones verificados. Una coincidencia de nombre de archivo por sí sola no autoriza enviar texto libre al traductor.
-- Si falta el puente, se lee primero la franja inferior de diálogo y se agrupan hasta cuatro líneas. Esta vía superpone la traducción en la posición del mensaje y depende del reconocimiento de Windows. Puede omitir mensajes muy breves, de poco contraste o fuera de esa zona. Los nombres de los hablantes, las barras de botones y F10 se filtran por separado.
-- F10 muestra el modo de diálogo y los bloques que se han dibujado. F9 pausa la lectura en pantalla, incluido el respaldo de diálogo. F8 cambia el idioma del lector. Las capturas de trabajo son temporales. No se procesa audio.
-
-## Cambios de V0.10
-
-Sin conexión al guion, el mensaje se presenta en una ventana de Windows ajustada a su ubicación original. Esta superficie deja pasar los clics. El lanzador compara los píxeles de las letras con el resultado esperado en el escritorio y reintenta la presentación cuando no coinciden. La composición por píxel queda como segunda vía. Las capturas de verificación se usan en memoria.
-
-Al pulsar F10 se muestran los bloques leídos, los enviados para dibujo y los verificados en pantalla. El panel incluye una vista previa de la última traducción recibida del diálogo. Los contadores no garantizan que cada línea sea correcta. La pantalla completa exclusiva y algunos sistemas de captura pueden impedir la comprobación, por lo que conviene probar también en ventana.
-
-Se conserva la traducción interna de los juegos conectados. La actividad del fondo se filtra por la forma de las letras y una pulsación que termina la animación del texto ya no cancela por sí sola una lectura válida. Se descartan más barras de menú mezcladas con frases.
+Si un juego sigue en inglés, el archivo IA Traductora/.local/KIRIKIRI/diagnostico.json distingue el inicio del módulo, la conexión con el analizador y la entrega de texto. Para informar del resultado basta ese archivo con una captura de F10. Guarda una copia antes de volver a abrir el mismo juego.

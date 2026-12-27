@@ -43,3 +43,114 @@ jobs:
           python test_native_engine.py $engine.FullName
           python test_parser_windows.py $engine.FullName
           "KIRIKIRI_TEST_EXE=$($engine.FullName)" >> $env:GITHUB_ENV
+          $ansi=Join-Path $nativeDir 'ansi-fixture.exe'
+          $env:GOARCH='386'
+          go build -ldflags "-H=windowsgui" -o $ansi test_ansi_fixture.go
+          Remove-Item Env:GOARCH
+          python test_ansi_windows.py $ansi
+          $locale=Join-Path $env:RUNNER_TEMP 'Locale.Emulator.2.5.0.1.zip'
+          Invoke-WebRequest -Uri 'https://github.com/xupefei/Locale-Emulator/releases/download/v2.5.0.1/Locale.Emulator.2.5.0.1.zip' -OutFile $locale
+          if ((Get-FileHash -LiteralPath $locale -Algorithm SHA256).Hash.ToLowerInvariant() -ne '808ff584426d52cc775ad6406da00622f454be95bd4c8fbca42eef4b7235ad5c') {throw "LOCALE_RELEASE_PIN"}
+          powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File prepare_locale.ps1 -Archive $locale
+          if ($LASTEXITCODE -ne 0) {throw "LOCALE_RESOURCE_EXTRACT"}
+          python test_locale_windows.py $ansi $locale
+          "KIRIKIRI_LOCALE_ZIP=$locale" >> $env:GITHUB_ENV
+          "KIRIKIRI_LOCALE_DLL=$(Join-Path $env:RUNNER_TEMP 'LECommonLibrary.dll')" >> $env:GITHUB_ENV
+          "KIRIKIRI_LOCALE_PIN=$(Join-Path $env:RUNNER_TEMP 'locale-common.sha256')" >> $env:GITHUB_ENV
+      - name: Verificar exactamente Servidor 24 KIRIKIRI V0.10
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD)) { throw "locked" }
+          $location=Join-Path $env:RUNNER_TEMP "base22-r22"
+          New-Item -ItemType Directory -Path $location | Out-Null
+          gh run download 52052225744 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name Servidor-24-KIRIKIRI-V0.10-x64 --dir $location
+          if ($LASTEXITCODE -ne 0) { throw "LATEST_UNITY21A_ARTIFACT_UNAVAILABLE" }
+          $archive=Join-Path $location "Servidor.7z"
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'f01aa898a4ee7a5dd64c8a8734f02b406e0fdd7f9ae750cfd90479502a503792') { throw "UNITY21A_ARCHIVE_HASH" }
+          & "C:\Program Files\7-Zip\7z.exe" e "-p$env:IA_PASSWORD" "-o$location" -y $archive Servidor.exe | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "UNITY21A_DECRYPT" }
+          $exe=Join-Path $location "Servidor.exe"
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne "59e1455b66a21d72ae2805b2445e5c20e27147f8d9b95d84403da29b9b466444") {throw "UNITY21A_EXE_HASH"}
+          "CN_SERVER=$exe" >> $env:GITHUB_ENV
+          Write-Output "VERIFIED_EXACT22_UNITY21A_ARTIFACT"
+      - name: Preparar la base para integrar Chime y Unreal y verificar los 22 motores
+        working-directory: servidor_v2
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install fonttools==4.58.5 cryptography==46.0.5 pefile==2024.8.26 pywin32==311
+          python tools/apply_flash_ra16.py
+          foreach($name in @("visual_novel","bgi","softpal","catsystem2","qlie","mages","reallive","nexas")){
+            python "tools/apply_${name}_worker.py"
+            python "tools/apply_${name}_pack.py"
+          }
+          python tools/apply_engine_compatibility.py
+          python ../conectar/integrado/apply_unity_413.py
+          python ../conectar/integrado/apply_unity_414.py
+          python ../conectar/integrado/apply_unity_417.py
+          python tools/flash_ra_glyph_build.py
+      - name: KIRIKIRI — pruebas sintéticas y compilación del lanzador
+        working-directory: conectar/integrado/kirikiri24
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install pyinstaller==6.11.1 pyinstaller-hooks-contrib==2024.10 pillow==11.3.0
+          python tests.py
+          python test_windows_ocr.py
+          python prepare_hud.py
+          python test_live_windows.py
+          python test_opus_windows.py
+          $dep=Join-Path $env:RUNNER_TEMP "kirikiri-launcher"
+          $ocrPath=(Resolve-Path "ocr.ps1").Path
+          $bridgePath=(Resolve-Path "bridge.tjs").Path
+          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name KiriKiriIA --paths ../unreal22 --add-data "$ocrPath;." --add-data "$bridgePath;." --add-data "$env:KIRIKIRI_LOCALE_ZIP;." --add-data "$env:KIRIKIRI_LOCALE_DLL;." --add-data "$env:KIRIKIRI_LOCALE_PIN;." --distpath "$dep/dist" --workpath "$dep/build" --specpath $dep launch.py
+          $launcher=Join-Path $dep "dist/KiriKiriIA.exe"
+          $smoke=Start-Process -FilePath $launcher -ArgumentList '--self-test' -Wait -PassThru
+          if ($smoke.ExitCode -ne 0) {throw "KIRIKIRI24_LAUNCHER_SELF_TEST"}
+          $fixture=Join-Path $dep "neutral-game.exe"
+          go build -ldflags "-H=windowsgui" -o $fixture test_game_fixture.go
+          python test_launch_windows.py $launcher $fixture
+          "KIRIKIRI_LAUNCHER=$launcher" >> $env:GITHUB_ENV
+      - name: Compilar Servidor.exe con 24 motores
+        working-directory: servidor_v2
+        run: python ../conectar/integrado/kirikiri24/build.py
+      - name: Ventana real con los 24 botones y tres columnas
+        run: python conectar/integrado/kirikiri24/test_server_window.py
+      - name: Regresión de instalación y conservación de los motores anteriores
+        working-directory: servidor_v2
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          # The final executable was already audited against all 20 real
+          # Unity profiles. Neutral RA07 fixtures intentionally have none.
+          python -c "import pathlib, subprocess; pathlib.Path('unity_ra/experimental_profiles.json').write_bytes(subprocess.check_output(['git','show','HEAD:servidor_v2/unity_ra/experimental_profiles.json']))"
+          go test ./cmd/servidor -run '^TestGodotFix5[13]' -v -count=1
+          go test ./cmd/servidor -run '^Test(RenpyDetectAndInstallRestore|RenpyClassicZipAndFlatRestore|RenpyPreservePriorMemory|RenpyRefusesForeignHookAndSession|RenpyUpgradeAfterSameClientEngineRebuild|GodotR1Detection|GodotR1RecoverPreservesOriginal|GodotR8LegacyProfileAndActivation|NewInstallerWorksOnClosedCopyAndVerifiesNewPaths|MZDetectionAndInstallation|MVSolDataDetectionInstallRestore|MZCompressedNativeDetectionAndInstallation|R51HybridInstallRestore|RPGXPOrdinaryInstallerActivationAndExactRestore|VXAceCloneOriginalPreparedAndInstalled|VXAceClonePlanPreservesSaveAndExcludesOnlyKnownFiles|RecoverGameOriginalRegistryAndPreservePlayerSaves|RA07PackageAudit|RA07PackageAuditRejects|EXEFilterNeverPanicsAndEndsWithDoubleNUL)$' -count=1 -v
+          go test ./cmd/servidor -run '^Test(BGIInstallCreatesDedicatedLauncherWithoutChangingGame|BGIRestoreRefusesModifiedOwnedLauncher|BGIInstallRefusesForeignLauncher|CatSystem2KIFHeader|RA07FlashRA02PackageSet|MAGESMPKHeader|NEXASPACHeader|NEXASRejectUnknown|QLIEFooter|REALLIVESeen|SiglusLiveInstallVerifyAndRestoreKeepsGameOriginal|SiglusLiveInstallRejectsForeignLauncher|SoftpalQuickInstallDoesNotTranslateBeforePlay|TYRANOArchiveExtractionAndOriginal|TYRANORejectTraversalDuplicatesNative|VisualNovelInjectLoaderPreservesOriginalAndAddsOneBridge|VisualNovelWriteExclusiveNeverOverwrites|WebClonePlanOnlyIncludesFrontend)$' -count=1 -v
+          go test ./srpg_ra -count=1 -v
+          go test ./unity_ra -run '^Test(Unity413|Unity414|Unity417|Unity418|Unity419|Unity420|Unity421|Unity422|Fix11)' -v -count=1
+      - name: Proteger la compilación integrada de prueba
+        env:
+          IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD)) { throw "locked" }
+          & "C:\Program Files\7-Zip\7z.exe" a -t7z -mx=1 -mhe=on "-p$env:IA_PASSWORD" Servidor.7z "$env:RUNNER_TEMP/Servidor.exe" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "UNITY_R22_PACK" }
+          & "C:\Program Files\7-Zip\7z.exe" t "-p$env:IA_PASSWORD" Servidor.7z | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "UNITY_R22_VERIFY" }
+          Get-FileHash Servidor.7z
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Servidor-24-KIRIKIRI-V0.11-x64
+          path: Servidor.7z
+          if-no-files-found: error
+          retention-days: 21
+          compression-level: 0

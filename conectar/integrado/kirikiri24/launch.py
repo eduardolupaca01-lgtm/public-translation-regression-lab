@@ -1,11 +1,11 @@
-"""KIRIKIRI IA V0.10 — original game + prioritized live OCR."""
+"""KIRIKIRI IA V0.11 — native KAG text and menu resources."""
 import os,sys,ctypes,time,json,hashlib,subprocess,threading
 from pathlib import Path
 import resources as res
 from kag import candidate
 import translate as opus
 from option_catalog import option_key
-REV='kirikiri-v0.10'
+REV='kirikiri-v0.11'
 RECEIPT='.ia-kirikiri-install-v1'
 
 def verify(self,root,side):
@@ -44,7 +44,7 @@ def show_error(s):
     ctypes.windll.user32.MessageBoxW(None,str(s),'IA Traductora | KIRIKIRI',0x10)
 
 class LiveWork:
-    """Live screen requests always take priority over the offline catalogue."""
+    """Interactive requests always take priority over the offline catalogue."""
     def __init__(self):
         self.guard=threading.RLock();self.work=None;self.buffer={};self.urgent={};self.targets=set();self.cached={};self.option_hints={};self.status='starting';self.stop=threading.Event()
     def attach(self,work):
@@ -52,7 +52,7 @@ class LiveWork:
             if self.stop.is_set():return False
             self.work=work
             self.targets={t for t in work.mem.values() if isinstance(t,str)}
-            for s in reversed(list(self.buffer)):work.add(s,'ocr-activo',high=True,urgent=True)
+            for s in reversed(list(self.buffer)):work.add(s,'kag-activo',high=True,urgent=True)
             self.buffer.clear();work.start();return True
     def register_options(self,labels):
         with self.guard:
@@ -71,7 +71,6 @@ class LiveWork:
     def add(self,s,origin,high=False,urgent=False,force=False):
         with self.guard:
             if self.stop.is_set():return
-            if origin.startswith("ocr-"):s=self.choice_source(s)
             if urgent:
                 if s in self.targets and not origin.startswith(("kag-","choice-")) and s not in self.option_hints.values():return
                 now=time.monotonic()
@@ -106,18 +105,17 @@ class LiveWork:
 def main():
     start=time.monotonic()
     from hud import HUD
-    from visual import Visual
+    from parser11 import supports_startup
     from native import Session,profile,sync_hud
     from graphic24 import GraphicWorker
     from winlaunch import reset_dll_directory,spawn_game,Tracker,game_running,processes,compatible_path
     from locale_compat import Locale,locale_reason
-    from PIL import Image,ImageDraw,ImageFont,ImageGrab,ImageFilter
     try:ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
     except Exception:pass
     self=Path(sys.executable).absolute();root=self.parent;side=root/'IA Traductora'/'.local'/'KIRIKIRI'
     if not all(res.safe(d) and d.is_dir() for d in (root,root/'IA Traductora',side.parent,side)):raise ValueError('DIRECTORIO_NO_VERIFICADO')
-    mutex=lock(root);live=LiveWork();hud=None;vis=None;proc=None;catalog_info={};worker_thread=None;session=None;prof={};profiles={};launchpath=None;tracker=None;locale=None;graphics=None
-    state={'schema':'ia-kirikiri-live-v7','motor':24,'revision':REV,'copia':False,'native':{'fragmentos':0,'opciones':0},'modo':'kag-native-ipc+ocr-respaldo'}
+    mutex=lock(root);live=LiveWork();hud=None;proc=None;catalog_info={};worker_thread=None;session=None;prof={};profiles={};launchpath=None;tracker=None;locale=None;graphics=None
+    state={'schema':'ia-kirikiri-live-v8','motor':24,'revision':REV,'copia':False,'native':{'fragmentos':0,'opciones':0},'modo':'native-only'}
     def report(**kwargs):
         state.update(kwargs)
         try:res.jwrite(side/'diagnostico.json',state)
@@ -146,7 +144,9 @@ def main():
         acp=int(ctypes.windll.kernel32.GetACP())
         if 'has_xp3' not in prof:prof['has_xp3']=any(p.suffix.casefold()=='.xp3' and res.inside_regular(p,root) for p in root.iterdir())
         disabled=bool(ctypes.windll.user32.GetAsyncKeyState(0x11)&0x8000) or '--system-locale' in sys.argv
-        reason=locale_reason(exe,exe.read_bytes(),acp,prof,'--japanese-locale' in sys.argv,disabled)
+        raw=exe.read_bytes()
+        direct=supports_startup(prof,raw)
+        reason=locale_reason(exe,raw,acp,prof,'--japanese-locale' in sys.argv,disabled)
         use_locale=bool(reason)
         report(state='preparando',system_acp=acp,locale_reason=reason or ('sistema-manual' if disabled else 'sistema'),profile=prof)
         if use_locale:
@@ -154,9 +154,17 @@ def main():
             locale=Locale()
         if not safe_mode:
             try:
-                session=Session(side,live,wait_enabled=bool(prof.get('native_verified')));session.start();flags.append(session.argument(compact=use_locale))
-                graphics=GraphicWorker(root,session,live);session.graphics=graphics
-            except Exception as e:report(native_init_error=type(e).__name__);session=None
+                session=Session(side,live,wait_enabled=bool(prof.get('native_verified')))
+                arg=session.startup_arg() if direct else session.argument(compact=use_locale)
+                session.start()
+                flags.append(arg)
+            except Exception as e:
+                report(native_init_error=type(e).__name__)
+                if session:session.close()
+                session=None
+            if session and not direct:
+                try:graphics=GraphicWorker(root,session,live);session.graphics=graphics
+                except Exception as e:report(graphics_init_error=type(e).__name__)
         def prepare():
             try:
                 worker=verify_worker(side,pins);w=opus.Work(side,worker)
@@ -187,13 +195,10 @@ def main():
         else:
             launchpath=compatible_path(exe);proc=spawn_game(exe,flags,launchpath.actual)
         elapsed=round((time.monotonic()-start)*1000)
-        report(state='original_iniciado',startup_ms=elapsed,limite_ms=15000,limite_superado=elapsed>15000,original=True,path_mode=launchpath.mode,system_acp=acp,locale_ja=bool(locale),profile=prof,safe_mode=safe_mode,launch_flags=[v for v in flags if not v.startswith('-ovr=')])
+        report(state='original_iniciado',startup_ms=elapsed,limite_ms=15000,limite_superado=elapsed>15000,original=True,path_mode=launchpath.mode,system_acp=acp,locale_ja=bool(locale),profile=prof,safe_mode=safe_mode,launch_flags=[v for v in flags if not v.startswith(('-ovr=','-startup='))])
         tracker=Tracker(exe,proc,preexisting,launchpath.actual,session.window_hint if session else None,helper=bool(locale))
         try:hud=HUD()
         except Exception as e:report(hud_error=type(e).__name__)
-        if hud:
-            try:vis=Visual(tracker,live,hud,True,'en-US',session)
-            except Exception as e:report(ocr_error=type(e).__name__)
         last=0;c=live.count()
         while tracker.tick():
             now=time.monotonic()
@@ -202,35 +207,30 @@ def main():
                 nd=session.diagnostics() if session else {}
                 if hud:
                     d=hud.diagnostics()
-                    info=f'KIRIKIRI V0.10 · OPUS {c["opus"]}\nInicio original: {elapsed/1000:.1f}s · {"JP 932" if use_locale or acp==932 else "CP "+str(acp)}\nListos {c["ready"]}/{c["indexed"]} · Pend. {c["pending"]}\nNativo: {"conectado" if nd.get("handshake") else "sin conexion"} · escenas {nd.get("prepared",0)} · caché {nd.get("scene_cache_hits",0)}\nTexto nativo {nd.get("applied",0)} · opciones {nd.get("choices",0)}\nGráficos {nd.get("graphics_applied",0)} · preparados {graphics.stats.get("graficos_preparados",0) if graphics else 0} · OCR {graphics.stats.get("graficos_ocr",0) if graphics else 0}\nPanel {"KAG" if d.get("native") else "Windows"} · PID {tracker.pid}\nF9: {vis.status if vis else "no disponible"}\nF8 idioma: {vis.lang if vis else "-"}\nEscaneos {vis.scans if vis else 0} · visibles {vis.applied if vis else 0}\nMostrados {vis.total if vis else 0} · no caben {vis.no_fit if vis else 0}\nDiálogo {vis.mode if vis else "-"} · bloques {vis.dialogue_total if vis else 0}\nPend. pantalla {vis.pending_labels if vis else 0} · rótulos {catalog_info.get("choice_labels",0)}'
-                    if vis and not nd.get('handshake'):
-                        # Keep recent text off disk. The expanded diagnostic
-                        # panel also works when a fullscreen layer is obscured.
-                        lines=info.splitlines()[:9]
-                        lines.extend((f'Diálogo · {vis.mode} · {vis.last_method}',
-                                      f'Leídos {vis.read_blocks} · enviados {vis.dialogue_total}',
-                                      f'Verificados {vis.confirmed} · reintentos {vis.rescues}'))
-                        if hud.expanded and vis.last_target:
-                            import textwrap
-                            part=textwrap.wrap('Último ES · '+vis.last_target,42,max_lines=4,placeholder='…')
-                            lines.extend(part)
-                        info='\n'.join(lines)
+                    route="Analizador" if direct else "KAG"
+                    stage="conectado" if nd.get("handshake") else (
+                        "inicio sin puente" if safe_mode else "error de inicio" if nd.get("bridge_error") or session is None
+                        else "buscando analizador" if nd.get("parser_loaded") else "sin conexión")
+                    info=(f'KIRIKIRI V0.11 · OPUS {c["opus"]}\n'
+                          f'Inicio {elapsed/1000:.1f}s · {"JP 932" if use_locale or acp==932 else "CP "+str(acp)}\n'
+                          f'Nativo · {route} · {stage}\n'
+                          f'Reemplazos {nd.get("applied",0)} · opciones {nd.get("choices",0)}\n'
+                          f'Originales {nd.get("fallback",0)} · errores {nd.get("errors",0)+nd.get("ipc_errors",0)}\n'
+                          f'En memoria {c["ready"]}/{c["indexed"]} · pendientes {c["pending"]}\n'
+                          f'Gráficos nativos {nd.get("graphics_applied",0)}\n'
+                          f'Panel {"KAG" if d.get("native") else "Windows"} · PID {tracker.pid}')
                     hud.tick(tracker.pid,info)
-                report(state='jugando',opus=c,**dict(catalog_info),ocr=vis.diagnostics() if vis else {},native=nd,hud=hud.diagnostics() if hud else {},tracked=len(tracker.live),window_found=tracker.ever,game_pid=tracker.pid,window_hint_pid=tracker.hinted,graphics=dict(graphics.stats) if graphics else {})
+                report(state='jugando',opus=c,**dict(catalog_info),native=nd,hud=hud.diagnostics() if hud else {},tracked=len(tracker.live),window_found=tracker.ever,game_pid=tracker.pid,window_hint_pid=tracker.hinted,graphics=dict(graphics.stats) if graphics else {})
                 last=now
             if hud:hud.tick(tracker.pid,hud.request[1])
             if hud and session:sync_hud(hud,session,use_locale,now)
-            if vis:vis.tick()
             time.sleep(.07)
-        report(state='cerrado',opus=live.count(),exit_code=proc.poll(),native=session.diagnostics() if session else {},ocr=vis.diagnostics() if vis else {},hud=hud.diagnostics() if hud else {})
+        report(state='cerrado',opus=live.count(),exit_code=proc.poll(),native=session.diagnostics() if session else {},hud=hud.diagnostics() if hud else {})
     except Exception as e:
         report(state='error',reason=type(e).__name__+': '+str(e)[:160])
         # Never terminate the game if translation initialization fails.
         if proc is None:raise
     finally:
-        if vis:
-            try:vis.close()
-            except Exception:pass
         if hud:hud.close()
         if graphics:graphics.close()
         if session:session.close()
