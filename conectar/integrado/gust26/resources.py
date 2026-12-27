@@ -85,11 +85,16 @@ def protected(row):
 # battle controls, then remaining story and gameplay. No hardcoded game text.
 FIRST=re.compile(r'^SCENARIO_(?:00|01)_|^CS0[01]_|^TALK_MESS_ST00[01]_')
 def priority(row):
-    if FIRST.search(row.label):return 0
-    if row.group in {'TITLE','MAINMENU','OPTIONS','SYSTEM','SETTING','SAVELOAD','KEY','BATTLE','BTTLE','MAGIC','MAIN','TUTORIAL','RESULT','SCREEN','SMES','MESS','MES','FIELD','SHOP','DIFFICULTY','EQUIP'}:return 1
-    if row.group in {'HELP','STATUS','CHAPTER','QUEST','REQUEST','TASK','SKILL','ITEM','NPC','STAGE','GUILD','TELOP','BOSS'}:return 2
-    if row.group in {'SCENARIO','TALK','CHARA','FRIEND','DUEL','COSTUME','GALLERY','TWEET','INVESTMENT','UPGRADE','CHARACTER','STUDY'}:return 3
-    return 4
+    # Title menus/first instructions and opening story before the thousands
+    # of later messages. Live cache misses outrank all background groups.
+    if row.group in {'TITLE','TUTORIAL','OPTIONS','SETTING','SAVELOAD'}:return 0
+    if re.search(r'^SCENARIO_00_|^CS00_',row.label):return 1
+    if re.search(r'^SCENARIO_01_|^CS01_|^TALK_MESS_ST000_|^TALK_MESS_CH01_',row.label):return 2
+    if row.group in {'MAINMENU','SYSTEM','KEY','BATTLE','BTTLE','MAGIC','MAIN','RESULT','SCREEN','SMES','MESS','MES','FIELD','SHOP','DIFFICULTY','EQUIP'}:return 3
+    if FIRST.search(row.label):return 4
+    if row.group in {'HELP','STATUS','CHAPTER','QUEST','REQUEST','TASK','SKILL','ITEM','NPC','STAGE','GUILD','TELOP','BOSS'}:return 5
+    if row.group in {'SCENARIO','TALK','CHARA','FRIEND','DUEL','COSTUME','GALLERY','TWEET','INVESTMENT','UPGRADE','CHARACTER','STUDY'}:return 6
+    return 7
 
 def translate_row(row,lookup,ascii_mode=False):
     import unicodedata

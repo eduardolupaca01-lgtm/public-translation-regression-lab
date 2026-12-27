@@ -122,13 +122,14 @@ def run_game(root,exe,side,r,only_restore=False,original_mode=False):
         native={}
         if not original_mode:
             subprocess.Popen([sys.executable,'--prepare'],cwd=root,env=clean_environment(),creationflags=FLAG)
-            until=time.monotonic()+8
-            if live_mode:
-                while not tx.regular(side/live.MAP) and time.monotonic()<until:time.sleep(.1)
-            else:
+            # User-requested preparation window: no game is started until
+            # OPUS has had a full 15 seconds to work on opening material.
+            def startup_notice(remaining):
+                try:report(side,'diagnostico.json',state='preparando-inicio',remaining_seconds=round(remaining,1),prep=current_prep(side))
+                except (OSError,ValueError):pass
+            live.startup_preparation(notice=startup_notice)
+            if not live_mode:
                 snap=tx.snapshot(side,pin)
-                while (snap is None or snap[0].get('ascii')!=ascii_mode(side)) and time.monotonic()<until:
-                    time.sleep(.15);snap=tx.snapshot(side,pin)
                 if snap and snap[0].get('ascii')==ascii_mode(side):
                     m,blob=snap
                     if m.get('translated',0)>0:
@@ -161,6 +162,7 @@ def run_game(root,exe,side,r,only_restore=False,original_mode=False):
                 native=native_status(side,token,tracker.pid or child)
                 info=(f'GUST ENGINE V0.2 · OPUS {o.get("opus","preparando")}\n'
                       f'Nativo: {native.get("hook","esperando")} · attach {attach}\n'
+                      f'Preparación inicial: 15 s\n'
                       f'Aplicados {native.get("applied",0)} · refrescos {native.get("refreshed",0)}\n'
                       f'Consultas {native.get("seen",0)} · esperas {native.get("missing",0)}\n'
                       f'Listos {st.get("translated",0)} · pendientes {o.get("pending",0)}\n'

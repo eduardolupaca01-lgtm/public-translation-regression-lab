@@ -115,7 +115,7 @@ func gustReport(game string)string{
 }
 func gustStart(ui *iaUI){
  if !ui.nexasActive||ui.nexasFile==""||ui.busy{return}
- q:="Cierra el juego. Se instalará Gust Engine IA.exe y OPUS local. El perfil FT verificado usa las consultas nativas de mensajes y actualiza las traducciones durante la partida. Otros perfiles usan recursos preparados al iniciar. F10 muestra cobertura. Shift abre el original. Sin cuadros externos ni edición de imágenes. ¿Continuar?"
+ q:="Cierra el juego. Se instalará Gust Engine IA.exe y OPUS local. El perfil FT verificado prepara los textos iniciales durante 15 segundos antes de abrir; usa las consultas nativas de mensajes y actualiza las traducciones durante la partida. Otros perfiles usan recursos preparados al iniciar. F10 muestra cobertura. Shift abre el original. Sin cuadros externos ni edición de imágenes. ¿Continuar?"
  yes,_,_:=iaUser32.NewProc("MessageBoxW").Call(ui.hwnd,uintptr(unsafe.Pointer(iaUTF16(q))),uintptr(unsafe.Pointer(iaUTF16("Servidor · GUST ENGINE"))),0x24|0x100);if yes!=6{return}
  game:=ui.nexasFile;ui.busy=true;ui.nexasOutput="";iaRefreshNEXAS(ui);iaSet(ui.nexasStatus,"Verificando perfil FT y OPUS local...")
  go func(){

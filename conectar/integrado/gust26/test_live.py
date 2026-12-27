@@ -5,6 +5,11 @@ raw=b'<Root><elem NAME_LABEL="TALK_TEST" MESSAGE="Hello &#x1B;C3friend&#x1B;C1&#
 _,rows=resources.digest_structure(raw)
 data,st=live.map_bytes(rows,{'Hello':'Hola','friend':'amigo','Next step':'Siguiente paso'}.get)
 assert b'Hello \x1bC3friend\x1bC1\nNext step' in data and b'Hola \x1bC3amigo\x1bC1\nSiguiente paso' in data and st['translated']==1
+fake=[0.]
+notices=[]
+def sleep(s):fake[0]+=s
+assert live.startup_preparation(clock=lambda:fake[0],sleep=sleep,notice=notices.append)==15
+assert notices[0]==15 and notices[-1]>0 and len(notices)==60
 bin=Path(os.environ['GUST_BIN'])
 token='a'*32
 def table(dst):

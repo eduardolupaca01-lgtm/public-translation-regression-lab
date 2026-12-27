@@ -1,5 +1,5 @@
 """The FT native bridge uses exact visible UTF-8 strings, not game assets."""
-import struct,re,os
+import struct,re,os,time
 import resources,transaction as tx
 PIN='23a6885e751af099737c6d9b3d981d715a354a93c17f236e541f38bd717d72b4'
 MAP='live-map-v2.bin';REQUESTS='requests-live-v2.bin'
@@ -47,3 +47,15 @@ def read_requests(side,offset):
         f.seek(offset);b=f.read(n-offset)
     b=b[:len(b)//4*4]
     return offset+len(b),[i[0] for i in struct.iter_unpack('<I',b)]
+
+STARTUP_SECONDS=15
+def startup_preparation(clock=time.monotonic,sleep=time.sleep,notice=None):
+    """A deterministic, bounded 15 s head start. Shift/original skips this."""
+    start=clock()
+    until=start+STARTUP_SECONDS
+    while True:
+        remaining=until-clock()
+        if remaining<=0:break
+        if notice:notice(remaining)
+        sleep(min(.25,remaining))
+    return clock()-start
