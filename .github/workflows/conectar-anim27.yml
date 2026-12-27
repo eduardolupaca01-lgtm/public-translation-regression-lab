@@ -1,7 +1,7 @@
-name: Servidor 27 · ANIM V0.1
+name: Servidor 27 · ANIM V0.2
 on:
   push:
-    branches: [feat/anim27-v01]
+    branches: [fix/anim27-v02-live]
     paths: ['conectar/integrado/anim27/**', '.github/workflows/conectar-anim27.yml']
   workflow_dispatch:
 permissions:
@@ -24,7 +24,7 @@ jobs:
         with:
           go-version: '1.23.2'
           cache: false
-      - name: Compilar y probar ANIM V0.1
+      - name: Compilar y probar ANIM V0.2
         working-directory: conectar/integrado/anim27
         shell: pwsh
         run: |
@@ -114,7 +114,7 @@ jobs:
           Get-FileHash Servidor.7z
       - uses: actions/upload-artifact@v4
         with:
-          name: Servidor-27-ANIM-V0.1-x64
+          name: Servidor-27-ANIM-V0.2-x64
           path: Servidor.7z
           if-no-files-found: error
           retention-days: 21

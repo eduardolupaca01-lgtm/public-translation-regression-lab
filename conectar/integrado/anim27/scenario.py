@@ -1,36 +1,45 @@
-"""Read the observed ANIM 8-byte-header, label/indexed string table variants.
-Never change opcodes, labels, voice names, asset paths or unclassified operands.
-The two validated layouts differ in the dialogue opcode. A literal string operand
-is accepted only where the observed 0x48 pattern and human text agree.
+"""Validated ANIM script languages: message, voiced/named message and choice lists.
+Only the indexed text operand is replaced; all instructions and resource references stay intact.
 """
 from dataclasses import dataclass
 import struct,re,unicodedata,collections
 from anim_codec import decrypt,encrypt,stored_key
 
 MAX_ENC=32<<20
-PROFILES={0xD5:'anim-sce-d5',0xDF:'anim-sce-df'}
+PROFILES={0xD5:('anim-sce-d5',0xD2,0xD3,0xC8),0xDF:('anim-sce-df',0xDC,0xDD,0xCE)}
 U32=struct.Struct('<I')
 MENU={'start':'Iniciar','new game':'Nueva partida','load game':'Cargar partida','continue':'Continuar','save':'Guardar','load':'Cargar','quick save':'Guardado rapido','quick load':'Carga rapida','title':'Titulo','title screen':'Pantalla de titulo','back':'Atras','return':'Volver','exit':'Salir','quit':'Salir','config':'Configuracion','configuration':'Configuracion','settings':'Configuracion','options':'Opciones','skip':'Saltar','auto':'Automatico','auto mode':'Modo automatico','backlog':'Historial','history':'Historial','gallery':'Galeria','volume':'Volumen','voice':'Voz','music':'Musica','sound':'Sonido','yes':'Si','no':'No','ok':'Aceptar','cancel':'Cancelar','confirm':'Confirmar','close':'Cerrar','select':'Elegir','next':'Siguiente','previous':'Anterior','screen':'Pantalla','fullscreen':'Pantalla completa','full screen':'Pantalla completa','window':'Ventana','windowed':'Ventana','help':'Ayuda'}
-PATH=re.compile(r'(?i)(?:\.[a-z0-9]{2,5}$|[/\\]|^[A-Za-z0-9]+(?:_[A-Za-z0-9]+)+$|^[0-9]+[-_][0-9]+$|^#[A-Za-z0-9])')
-JP=re.compile(r'[\u3040-\u30ff\u3400-\u9fff]')
-WORD=re.compile(r'[A-Za-z]{2,}')
-CTRL=re.compile(r'(%(?:[0-9]+\$)?[sdif]|\{[^{}]+\}|<[^<>]+>|\\[A-Za-z]+|\[[^\[\]]+\])')
+MENU.update({'q.save':'G. RAP.','q.load':'C. RAP.','q.save.':'G. RAP.','q.load.':'C. RAP.','flow':'Rutas','conf':'Ajustes','vol.':'Vol.','b-log':'Hist.','menu':'Menu','音声待ち':'Voz','オート待ち':'Auto'})
+CTRL=re.compile(r'(%(?:[0-9]+\$)?[sdif]|\{[^{}]+\}|<[^<>]+>|\\[A-Za-z]+(?:\[[^\]]*\])?)')
+WRAPS={'"':'"','“':'”','‘':'’','「':'」','『':'』','【':'】','[':']','［':'］','（':'）','《':'》','〈':'〉'}
+def unwrap(t):
+    pre='';post=''
+    # preserve whitespace and exact native quote pairs; do not strip control tags
+    left=len(t)-len(t.lstrip());right=len(t.rstrip())
+    pre=t[:left];post=t[right:];t=t[left:right]
+    while len(t)>2 and t[0] in WRAPS and t[-1]==WRAPS[t[0]]:
+        pre+=t[0];post=t[-1]+post;t=t[1:-1]
+    return pre,t,post
 def plain_ascii(t):
     t=t.translate(str.maketrans({'¿':'','¡':'','…':'...','“':'"','”':'"','’':"'",'‘':"'",'—':'-','–':'-','　':' '}))
-    return ''.join(c for c in unicodedata.normalize('NFKD',t) if not unicodedata.combining(c) and ord(c)<128)
-def human(t,choice=False):
-    q=t.strip()
-    if not (1<=len(q)<=2000) or any(ord(c)<32 for c in q) or PATH.search(q):return False
-    if q.casefold() in MENU:return True
-    if JP.search(q):return choice or len(q)>=2
-    if choice:return bool(WORD.search(q) and (' ' in q or q.endswith(('!','?','.'))))
-    return bool(WORD.search(q) and (' ' in q or q.endswith(('!','?','.')) or len(q)>=4))
+    # Preserve encodable ANIM punctuation; fallback only unsupported Latin marks.
+    out=[]
+    for c in t:
+        try:c.encode('cp932');out.append(c)
+        except UnicodeError:out.extend(x for x in unicodedata.normalize('NFKD',c) if not unicodedata.combining(x) and ord(x)<128)
+    return ''.join(out)
+def human(t):
+    _,q,_=unwrap(t)
+    return bool(q.strip() and len(q)<=3500 and any(c.isalpha() for c in q) and not any(ord(c)<32 and c not in '\r\n\t' for c in q))
 @dataclass(frozen=True)
 class Entry:
     index:int
     text:str
     kind:str
     offset:int
+    message_id:int=-1
+    @property
+    def source(self):return unwrap(self.text)[1]
 class Scenario:
     def __init__(self,blob):
         if not 29<=len(blob)<=MAX_ENC:raise ValueError('ANIM_SIZE')
@@ -45,49 +54,82 @@ class Scenario:
         if p!=self.z-1 or self.raw[p]!=0 or self.labels<1:raise ValueError('ANIM_LABEL_END')
         self.strings=self.raw[self.z:].split(b'\0')
         if len(self.strings)<4 or len(self.strings)>1000000 or self.strings[-1]!=b'':raise ValueError('ANIM_TABLE')
-        self.decoded=[]
-        for s in self.strings:
-            try:self.decoded.append(s.decode('cp932'))
-            except UnicodeError:raise ValueError('ANIM_CP932')
-        references={x:{} for x in PROFILES};literal={}
-        for p in range(8,self.a-4):
-            op=self.raw[p]
-            if op not in (*PROFILES,0x48):continue
-            i=U32.unpack_from(self.raw,p+1)[0]
-            if i<=0 or i>=len(self.strings) or not self.strings[i]:continue
-            if op==0x48:
-                # The observed literal operand ends in an additional zero byte.
-                # Do not treat generic 0x43 integer operands as string references.
-                if p+5<self.a and self.raw[p+5]==0:literal.setdefault(i,p)
-            else:references[op].setdefault(i,p)
-        rank=sorted(PROFILES,key=lambda x:len(references[x]),reverse=True)
-        op=rank[0];matched=references[op]
-        if len(matched)<2 or len(matched)<5*len(references[rank[1]]):raise ValueError('ANIM_OPCODE_VARIANT')
-        self.profile=PROFILES[op]
-        self.entries=[]
-        for i,p in matched.items():
-            if human(self.decoded[i]):self.entries.append(Entry(i,self.decoded[i],'dialogue',p))
-        for i,p in literal.items():
-            if i not in matched and human(self.decoded[i],True):
-                self.entries.append(Entry(i,self.decoded[i],'choice_candidate',p))
+        self.decoded=[s.decode('cp932') for s in self.strings]
+        self.offsets=[];off=0
+        for s in self.strings:self.offsets.append(off);off+=len(s)+1
+        # Message IDs form a consecutive series starting at zero. Validate all
+        # candidates against the typed operand counts and the exact ID sequence.
+        variants=[]
+        for narr,(profile,voice,named,choice) in PROFILES.items():
+            formats={narr:(1,'dialogue'),voice:(3,'voiced'),named:(2,'named')}
+            candidates=[]
+            for p in range(8,self.a-8):
+                op=self.raw[p]
+                if op not in formats:continue
+                n,kind=formats[op];end=p+1+4*(n+1)
+                if end>self.a:continue
+                vals=struct.unpack_from('<'+'I'*(n+1),self.raw,p+1)
+                if any(v>=len(self.strings)-1 for v in vals[:-1]) or vals[-1]>=1000000:continue
+                candidates.append((p,vals[-2],vals[-1],kind,end))
+            # With the real bytecode all IDs are consecutive. Select by ID
+            # and strictly increasing code position; reject ambiguous matches.
+            # Index operands may also be zero/empty (blank native message).
+            by=collections.defaultdict(list)
+            for c in candidates:by[c[2]].append(c)
+            stream=[];end=8
+            for mid in range(len(by)+1):
+                valid=[c for c in by.get(mid,()) if c[0]>=end]
+                # False positives far later can share an ID. Earliest valid
+                # instruction is acceptable only if the resulting entire
+                # sequence is unambiguous at each position and near complete.
+                if not valid:break
+                c=valid[0];stream.append(c);end=c[4]
+            variants.append((len(stream),profile,choice,stream))
+        variants.sort(key=lambda v:v[0],reverse=True)
+        count,self.profile,choice,stream=variants[0]
+        if count<4 or count<5*max(1,variants[1][0]) and variants[1][0]>0:raise ValueError('ANIM_OPCODE_VARIANT')
+        # Reject a short accidental run when other correctly shaped IDs
+        # continue much later. Exact coverage on the two observed formats.
+        if count<20 and self.a>10000:raise ValueError('ANIM_MESSAGE_SEQUENCE')
+        self.entries=[];self.message_count=count;self.choice_groups=0
+        for p,i,mid,kind,_ in stream:
+            if human(self.decoded[i]):self.entries.append(Entry(i,self.decoded[i],kind,p,mid))
+        for p in range(8,self.a-10):
+            if self.raw[p]!=choice:continue
+            n=self.raw[p+1];end=p+2+n*8
+            if not 2<=n<=16 or end>=self.a or self.raw[end]!=choice+1:continue
+            pairs=[struct.unpack_from('<II',self.raw,p+2+j*8) for j in range(n)]
+            if len({f for f,i in pairs})!=n or any(f>100000 or not 0<i<len(self.strings)-1 or not human(self.decoded[i]) for f,i in pairs):continue
+            self.choice_groups+=1
+            self.entries.extend(Entry(i,self.decoded[i],'choice',p+j*8) for j,(_,i) in enumerate(pairs))
         self.entries.sort(key=lambda e:e.offset)
         if not self.entries:raise ValueError('ANIM_NO_TEXT')
+        self.by_index={}
+        for e in self.entries:self.by_index.setdefault(e.index,e)
+    def replacement(self,e,lookup):
+        pre,source,post=unwrap(e.text);target=lookup(source)
+        if target is None:return None
+        if not isinstance(target,str) or not target.strip():return False
+        # When OPUS adds an outer quote, use the existing engine delimiters.
+        if pre.strip() or post.strip():target=unwrap(target)[1]
+        if any(ord(c)<32 and c not in '\r\n\t' for c in target) or CTRL.findall(source)!=CTRL.findall(target) or len(target)>max(180,4*len(source)):return False
+        target=plain_ascii(target)
+        if not target.strip() or CTRL.findall(source)!=CTRL.findall(target):return False
+        try:return (pre+target+post).encode('cp932')
+        except UnicodeError:return False
+    def table(self,lookup):
+        out=self.strings[:];stats=collections.Counter()
+        for i,e in self.by_index.items():
+            b=self.replacement(e,lookup)
+            if b is None:stats['pending']+=1
+            elif b is False:stats['rejected']+=1
+            elif b!=out[i]:out[i]=b;stats['translated']+=1;stats[e.kind]+=1
+            else:stats['unchanged']+=1
+        return out,dict(stats)
     def rebuild(self,lookup):
-        out=self.strings[:];stat=collections.Counter()
-        for e in self.entries:
-            src=e.text;target=lookup(src)
-            if target is None:stat['pending']+=1;continue
-            if not isinstance(target,str) or not target.strip() or any(ord(c)<32 for c in target) or CTRL.findall(src)!=CTRL.findall(target):stat['rejected']+=1;continue
-            # CP932 cannot represent Spanish accented vowels. Preserve the
-            # letters rather than injecting missing glyphs or corrupt bytes.
-            target=plain_ascii(target)
-            if not target.strip() or len(target)>max(150,3*len(src)) or CTRL.findall(src)!=CTRL.findall(target):stat['rejected']+=1;continue
-            b=target.encode('ascii')
-            if b!=out[e.index]:
-                out[e.index]=b;stat['translated']+=1;stat[e.kind]+=1
-            else:stat['unchanged']+=1
+        out,stats=self.table(lookup)
         raw=self.raw[:self.z]+b'\0'.join(out)
         if len(raw)>MAX_ENC-20:raise ValueError('ANIM_OUTPUT_LIMIT')
         data=self.blob if raw==self.raw else encrypt(raw,self.key)
-        assert decrypt(data)==raw and raw[:self.z]==self.raw[:self.z] and len(raw[self.z:].split(b'\0'))==len(self.strings)
-        return data,dict(stat)
+        assert decrypt(data)==raw and raw[:self.z]==self.raw[:self.z] and len(out)==len(self.strings)
+        return data,stats

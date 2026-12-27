@@ -31,13 +31,24 @@ def encode(im,raw,encrypted):
     f=io.BytesIO();im.save(f,format='PNG');b=f.getvalue()
     return encrypt(b,stored_key(raw)) if encrypted else b
 def norm(s):return ' '.join(s.strip().casefold().split())
-def read_ocr(im,script):
+def read_ocr(im,script,stop):
     flag=0x08000000 if os.name=='nt' else 0
     with tempfile.TemporaryDirectory(prefix='ia-anim-ocr-') as tmp:
         p=Path(tmp)/'ui.png';im.save(p)
-        proc=subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',str(script),'-Image',str(p),'-Language','en-US'],capture_output=True,timeout=15,creationflags=flag)
-        if proc.returncode:raise ValueError('ANIM_OCR_UNAVAILABLE')
-        d=json.loads(proc.stdout.decode('utf-8-sig'))
+        from anim_worker import OwnedJob
+        job=OwnedJob();proc=None
+        try:
+            proc=job.spawn(['powershell.exe','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',str(script),'-Image',str(p),'-Language','en-US'],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+            until=time.monotonic()+15
+            while not stop.is_set() and time.monotonic()<until:
+                try:out,_=proc.communicate(timeout=.2);break
+                except subprocess.TimeoutExpired:pass
+            else:raise ValueError('ANIM_OCR_CANCELLED')
+            if proc.returncode:raise ValueError('ANIM_OCR_UNAVAILABLE')
+            d=json.loads(out.decode('utf-8-sig'))
+        finally:
+            job.close()
+            if proc:proc.wait(timeout=2)
         if not isinstance(d.get('lines'),list):raise ValueError('ANIM_OCR_RESPONSE')
         return d['lines'][:200]
 def paint(im,box,dst):
@@ -74,7 +85,7 @@ def prepare(root,side,script,options,lookup,stop):
         stats['inventory']+=1
         try:
             p=tx.target(root,rel);raw=tx.read(p);encrypted=p.suffix.casefold()=='.gax';im=image(raw,encrypted)
-            lines=read_ocr(im,script);changed=0
+            lines=read_ocr(im,script,stop);changed=0
             for line in lines:
                 text=line.get('text','');key=norm(text)
                 dst=MENU.get(key)

@@ -1,7 +1,7 @@
 """Owned, hash-bound atomic resource swaps; recover after a crash."""
 import hashlib,json,os,stat,re,tempfile
 from pathlib import Path,PurePosixPath
-REV='anim-v0.1';SCHEMA='ia-anim-install-v1';RECEIPT='.ia-anim-install-v1';ENTRY='Anim IA.exe'
+REV='anim-v0.2';SCHEMA='ia-anim-install-v1';RECEIPT='.ia-anim-install-v1';ENTRY='Anim IA.exe'
 JOURNAL='active-resources-v1.json';MAX=32<<20
 HEX=re.compile(r'[0-9a-f]{64}\Z')
 def regular(p):

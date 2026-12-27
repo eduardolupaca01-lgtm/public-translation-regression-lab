@@ -19,7 +19,7 @@ def apply(ui):
         b=one(b,'case 318,319,320,321,322,323,324,325,326: '+tail,'case 318,319,320,321,322,323,324,325,326,327: '+tail)
     c=p.read_text('utf8')
     c=one(c,'22:"LANCARSE",23:"KIRIKIRI",24:"GAME MAKER",25:"GUST ENGINE"}\nfunc cnHuella','22:"LANCARSE",23:"KIRIKIRI",24:"GAME MAKER",25:"GUST ENGINE",26:"ANIM"}\nfunc cnHuella')
-    c=one(c,'func cnDescription(i int)string{','func cnDescription(i int)string{\n if i==26{return "[IA_ANIM] Motor 27 · ANIM V0.1. Escenarios cifrados x86, OPUS local, opciones candidatas y graficos de interfaz validados. Anim IA.exe · F10 · recursos nativos preparados antes de abrir. Sin cuadros externos."}')
+    c=one(c,'func cnDescription(i int)string{','func cnDescription(i int)string{\n if i==26{return "[IA_ANIM] Motor 27 · ANIM V0.2. Escenarios cifrados x86, OPUS local, opciones nativas y graficos de interfaz validados. Anim IA.exe · F10 · inicio de 15 s una sola vez, recursos nativos verificados. Sin cuadros externos."}')
     c=one(c,'info:=cnDetecta(p,ui.cnPage)','''if ui.cnPage==26{
  if info,e:=animProbe(p);e!=nil{iaNEXASLog(ui,"[IA_ANIM_NO_VERIFICADO] "+iaSafeInstallCode(e.Error()));iaSet(ui.nexasStatus,"No se verificó el perfil ANIM.");return}else{ui.nexasFile=p;ui.cnTab[10].status="Perfil ANIM detectado. Instala Anim IA.exe.";iaNEXASLog(ui,"[IA_ANIM_DETECTADO] "+animSummary(info));iaSet(ui.nexasStatus,ui.cnTab[10].status);return}
  }
