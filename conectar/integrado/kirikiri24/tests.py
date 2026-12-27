@@ -324,6 +324,21 @@ class Tests(unittest.TestCase):
         self.assertFalse(needs_locale('C:/game/latin.exe',raw,1252))
         self.assertFalse(needs_locale('C:/game/日本.exe',raw,932))
         struct.pack_into('<H',raw,0x84,0x8664);self.assertFalse(needs_locale('C:/game/日本.exe',raw,1252))
+    def test_no_duplicate_of_same_installation(self):
+        from winlaunch import same_installation
+        with tempfile.TemporaryDirectory() as d:
+            a,b=Path(d)/'a',Path(d)/'b'
+            a.mkdir();b.mkdir()
+            x,y=a/'Game.exe',b/'Game.exe'
+            x.write_bytes(b'original');y.write_bytes(b'original')
+            self.assertTrue(same_installation(x,x))
+            self.assertFalse(same_installation(x,y))
+            for folder in (a,b):(folder/'data.xp3').write_bytes(b'neutral')
+            self.assertTrue(same_installation(x,y))
+            (b/'data.xp3').write_bytes(b'other')
+            self.assertFalse(same_installation(x,y))
+            (b/'data.xp3').write_bytes(b'neutral');y.write_bytes(b'distinct')
+            self.assertFalse(same_installation(x,y))
     def test_ansi_alias_preserves_original(self):
         from winlaunch import compatible_path,same_file
         with tempfile.TemporaryDirectory() as d:

@@ -4,6 +4,7 @@
 
 Cierra el juego, abre Servidor.exe y selecciona KIRIKIRI. Elige el ejecutable original, también para actualizar una instalación verificada de V0.7. Abre el juego con KiriKiri IA.exe. Se mantienen la memoria por juego y las partidas.
 
+- Antes de abrir, se comprueba si el juego ya está en ejecución. Se reconocen también copias en otra carpeta si coinciden el nombre y contenido del ejecutable y los nombres y tamaños de los XP3. Si se detecta una partida abierta, se avisa en español sin cerrar su proceso.
 - El lanzador examina el ejecutable, los archivos XP3 y los guiones de inicio legibles. Puede solicitar CP932 para juegos antiguos de 32 bits con nombres latinos e interfaces ANSI o mixtas. Se conserva el inicio normal en perfiles modernos y no se modifica el idioma de Windows.
 - F10 indica JP 932 cuando se ha solicitado japonés o ya es el idioma del sistema. El diagnóstico registra el motivo en locale_reason. Mantén Ctrl al abrir para utilizar la configuración de Windows o Mayús para iniciar sin el puente de guiones.
 - La selección automática es una estimación. Un error de sintaxis también puede proceder del guion o de un archivo dañado. Si una ruta resulta incompatible y Windows no facilita un nombre corto equivalente, conviene usar una ruta sencilla sin tildes.

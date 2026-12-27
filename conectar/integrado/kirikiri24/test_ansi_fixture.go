@@ -23,6 +23,14 @@ func main() {
     k.NewProc("CloseHandle").Call(h)
     acp,_,_ := k.NewProc("GetACP").Call()
     if err := os.WriteFile("ansi-acp.txt", []byte(strconv.Itoa(int(acp))), 0600); err != nil { os.Exit(5) }
+    // CP932 character U+8868 ends in 0x5C. Under CP1252 that byte
+    // becomes a literal backslash immediately before a closing quote.
+    sample := []byte{0x22,0x95,0x5c,0x22}
+    var text [8]uint16
+    size,_,_ := k.NewProc("MultiByteToWideChar").Call(0,0,uintptr(unsafe.Pointer(&sample[0])),uintptr(len(sample)),uintptr(unsafe.Pointer(&text[0])),uintptr(len(text)))
+    if size>0 && size<=8 {
+        if err:=os.WriteFile("ansi-script.txt",[]byte(string(syscall.UTF16ToString(text[:size]))),0600);err!=nil {os.Exit(9)}
+    }
     cmd,_,_ := k.NewProc("GetCommandLineA").Call()
     if cmd == 0 { os.Exit(6) }
     var args []byte

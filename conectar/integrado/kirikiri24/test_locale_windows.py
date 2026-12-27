@@ -18,6 +18,8 @@ def check(name):
             assert p.name in marker.read_bytes().decode('cp932'), 'ORIGINAL_JAPANESE_NAME'
             while not (root/'ansi-acp.txt').exists() and time.monotonic()-started<13:time.sleep(.1)
             assert (root/'ansi-acp.txt').read_text().strip()=='932'
+            assert (root/'ansi-script.txt').read_text('utf8')=='"表"', 'CP932_LITERAL_BACKSLASH'
+            print('KIRIKIRI_REAL_CP932_QUOTED_CHARACTER_OK',flush=True)
             cmd=(root/'ansi-args.txt').read_bytes().decode('cp932')
             assert all(v in cmd for v in ('-debugwin=no','-dbstyle=auto','-waitvsync=yes')),cmd
             assert hashlib.sha256(p.read_bytes()).hexdigest()==original

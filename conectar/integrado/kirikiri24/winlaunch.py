@@ -31,6 +31,26 @@ def same_file(a,b):
     try:return os.path.samefile(a,b)
     except OSError:return os.path.normcase(os.path.abspath(a))==os.path.normcase(os.path.abspath(b))
 
+def same_installation(path,exe):
+    """Recognize same-file aliases and a second running copy of a game.
+    Many different titles reuse a generic EXE. Require matching game data
+    before reading and comparing a second binary from another directory.
+    """
+    path,exe=Path(path),Path(exe)
+    if same_file(path,exe):return True
+    if path.name.casefold()!=exe.name.casefold():return False
+    try:
+        def layout(root):
+            return sorted((p.name.casefold(),p.stat().st_size) for p in root.iterdir()
+                          if p.suffix.casefold()=='.xp3' and p.is_file() and not p.is_symlink())
+        a=layout(exe.parent)
+        if not a or not any(n for _,n in a) or layout(path.parent)!=a:return False
+        if not path.is_file() or path.is_symlink() or not 0<path.stat().st_size==exe.stat().st_size<=64<<20:return False
+        def digest(p):
+            with p.open('rb') as f:return hashlib.file_digest(f,'sha256').digest()
+        return digest(path)==digest(exe)
+    except OSError:return False
+
 class LaunchPath:
     def __init__(self,exe,actual=None,mode='original',owned=False):
         self.exe=Path(exe);self.actual=Path(actual or exe);self.mode=mode;self.owned=owned
@@ -157,5 +177,9 @@ if os.name=='nt':
             if active in self.live and not fg_is_dialog():self.pid=active;self.ever=True
             elif self.pid not in self.live:self.pid=self.hinted if self.hinted in self.live else min(self.live,default=0)
             return bool(self.live) or self.proc.poll() is None or now-self.last_alive<(5 if self.ever else 25)
-    def game_running(exe):
-        return any((p:=pathof(pid)) and same_file(p,exe) for pid,(_,name) in processes().items() if name.casefold()==exe.name.casefold() or name.casefold().startswith('ia_kiri_') or '~' in name)
+    def game_running(exe,rows=None):
+        for pid,(_,name) in (processes() if rows is None else rows).items():
+            if name.casefold()!=exe.name.casefold() and not name.casefold().startswith('ia_kiri_') and '~' not in name:continue
+            path=pathof(pid)
+            if path and same_installation(path,exe):return pid
+        return 0

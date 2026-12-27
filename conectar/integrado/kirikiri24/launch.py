@@ -34,7 +34,10 @@ def lock(root):
     k=ctypes.WinDLL('kernel32',use_last_error=True)
     k.CreateMutexW.argtypes=[ctypes.c_void_p,w.BOOL,w.LPCWSTR];k.CreateMutexW.restype=w.HANDLE
     h=k.CreateMutexW(None,True,'Local\\IAKirikiri-'+hashlib.sha256(str(root).lower().encode()).hexdigest())
-    if not h or ctypes.get_last_error()==183:raise ValueError('SESION_ACTIVA')
+    if not h:raise OSError(ctypes.get_last_error(),'No se pudo comprobar la sesión de KIRIKIRI.')
+    if ctypes.get_last_error()==183:
+        k.CloseHandle(ctypes.c_void_p(h))
+        raise ValueError('KiriKiri IA ya está abierto. Vuelve al juego con Alt + Tab. Si acabas de cerrarlo, espera unos segundos.')
     return h
 
 def show_error(s):
@@ -119,7 +122,12 @@ def main():
         except OSError:pass
     try:
         exe,pins=verify(self,root,side)
-        if game_running(exe):raise ValueError('CIERRA_JUEGO_PRIMERO')
+        def check_instance(rows=None):
+            pid=game_running(exe,rows)
+            if pid:
+                report(existing_game_pid=pid)
+                raise ValueError(f'El juego ya está abierto (PID {pid}). Cierra esa partida desde el juego y abre solo KiriKiri IA.exe.')
+        check_instance()
         reset_dll_directory()
         # Bounded, read-only inspection of startup options; do not wait for the
         # translation catalogue or OPUS. An unknown profile can probe the
@@ -167,7 +175,11 @@ def main():
                 catalog_info['estado']='indexado'
             except Exception as e:live.status='worker-error:'+type(e).__name__;catalog_info['estado']='error:'+type(e).__name__
         worker_thread=threading.Thread(target=prepare,daemon=True);worker_thread.start()
-        preexisting=set(processes())
+        # Catch a manual launch during profile inspection, before either
+        # the Japanese helper or the ordinary launch path starts the game.
+        snapshot=processes()
+        check_instance(snapshot)
+        preexisting=set(snapshot)
         if locale:
             launchpath.mode='locale-ja-JP-'+launchpath.mode;proc=locale.spawn(launchpath.actual,flags)
         else:
