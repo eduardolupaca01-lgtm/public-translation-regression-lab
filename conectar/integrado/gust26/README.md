@@ -1,0 +1,24 @@
+# Motor 26 — GUST ENGINE V0.1 (perfil FT)
+
+Nuevo botón en segunda columna de la última fila, junto a GAME MAKER. Conserva el paquete de 243 miembros y los ejecutables embebidos de los motores previos a partir del Servidor 25 V0.3 verificado.
+
+## Alcance del perfil
+
+Detección por PE x64, referencias nativas a tabla de mensajes, RDB de sistema/interfaz y cabecera XML.E v3. No se asume compatibilidad con todos los títulos de Gust/Koei Tecmo. El procesamiento se restringe al esquema FT comprobado. Los idiomas originales y los recursos de scripts, combate, estadísticas y gráficos se conservan.
+
+En la copia aportada de FAIRY TAIL (2020) se inspeccionaron 588 entradas de archivo, se descodificaron 438 XML.E y se verificaron 11 121 identificadores y 10 316 atributos de mensaje en la tabla ENG, con 1 661 controles ESC y 3 784 saltos codificados. Las tablas comunes del juego referencian estos identificadores en diálogos, NPC, misiones, objetos e interfaz. La tabla de palabras secundaria no contiene material de juego sustancial. Las cifras son observaciones sobre una versión concreta, no una garantía de traducción completa.
+
+## Funcionamiento
+
+- Seleccionar el ejecutable original instalado. Instala **Gust Engine IA.exe** junto al juego, el trabajador OPUS local y una copia exacta del recurso original.
+- El proceso de preparación comienza al instalar; se priorizan diálogos iniciales, sistema y combate, luego el resto. Los fragmentos se guardan en memoria por juego. No se envían datos del juego al repositorio.
+- Solo se reemplazan atributos de texto completo; el resto de los bytes y todos los identificadores, saltos, marcadores de control y orden XML se validan. Los nombres propios, créditos y códigos quedan protegidos; roles comunes se traducen. Una fila sin traducción completa conserva el original.
+- Se descodifican y recodifican los recursos mediante Gust Tools, comprobando que el resultado se puede descodificar exactamente. Antes de iniciar se aplica la última copia validada mediante escritura atómica con diario de recuperación.
+- El juego se abre normalmente, en su idioma inglés. No se dibujan cuadros de diálogo externos. Solo hay un panel informativo F10. Se restaura la tabla original al cerrar; ante cierre abrupto se restaura en el siguiente arranque si los hashes coinciden. Si hubo cambios externos, se detiene para no sobrescribirlos.
+- La tabla puede cargarse una vez al comienzo: las nuevas traducciones se aplican al siguiente inicio. El tiempo de espera de preparación a la apertura se limita a ocho segundos, además del tiempo de inicialización de procesos. Para cobertura máxima, dejar acabar la preparación y reiniciar. No se garantiza traducción de toda la primera partida con caché fría.
+- Shift al abrir o `--original`: restaurar y abrir sin traducción. `--restaurar`: restauración sin jugar, con el juego cerrado. `--sin-tildes` o `--con-tildes`: preparar una variante opcional; UTF-8 por defecto, pues francés ya utiliza caracteres acentuados. La representación en pantalla de los caracteres españoles y el ajuste al ancho real se deben probar en Windows.
+- F10 indica mensajes aplicados al inicio y preparados, pendientes, estado OPUS y perfil. Las texturas/renderizado RDB no se procesan en V0.1. La presentación real en el juego y la cobertura total siguen pendientes de prueba; no se modifica el ejecutable original.
+
+## Gust Tools
+
+CLI independiente `gust_enc` de VitaSmith, GPL-3.0-or-later, fijado a [35f655c42dff052f0a1b49331611fd5a71a15ae0](https://github.com/VitaSmith/gust_tools/tree/35f655c42dff052f0a1b49331611fd5a71a15ae0). El lanzador incorpora su ejecutable, configuración, licencia y archivo del código fuente correspondiente, compilado sin cambios. No distribuye recursos, texto, binarios ni claves del juego. El traductor no modifica sistemas de licencia ni proporciona emuladores. 
