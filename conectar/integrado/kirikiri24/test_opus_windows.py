@@ -68,8 +68,10 @@ def exercise(side,pid,worker):
                 pump()
                 if check():return
             raise AssertionError((v.diagnostics(),hud.diagnostics(),live.count()))
-        wait_for(lambda:v.dialogue_visible and hud.shown,45)
-        assert visible(hud.handle) and visible(v.layer.hwnd) and foreground()==hwnd
+        wait_for(lambda:v.dialogue_visible and v.confirmed>=1 and hud.shown,45)
+        assert v.last_method=='GDI' and v.layer.caption.paints>0, v.diagnostics()
+        assert not visible(v.layer.hwnd), 'UNNECESSARY_FULLSCREEN_WINDOW'
+        assert visible(hud.handle) and visible(v.layer.caption.handle) and foreground()==hwnd
         assert len(v.render_key[1])==1
         role,region,translated=v.render_key[1][0]
         assert role=='dialogue' and 'garden' in region[0].lower() and 'sunset' in region[0].lower(),region
@@ -77,18 +79,19 @@ def exercise(side,pid,worker):
         start=time.monotonic()
         while time.monotonic()-start<1.8:
             pump()
-            assert v.dialogue_visible and hud.shown and visible(v.layer.hwnd),v.diagnostics()
+            assert v.dialogue_visible and hud.shown and visible(v.layer.caption.handle),v.diagnostics()
         assert v.dialogue_total==1 and live.count()['indexed']==1
         print('KIRIKIRI_REAL_WINDOWS_OCR_OPUS_STABLE_HUD_OK',v.dialogue_total,v.echoes,flush=True)
+        print('KIRIKIRI_REAL_DESKTOP_GLYPHS_VERIFIED',v.confirmed,v.last_method,flush=True)
         (side/'next').touch()
-        wait_for(lambda:v.dialogue_visible and v.dialogue_total>=2,15)
+        wait_for(lambda:v.dialogue_visible and v.confirmed>=2 and v.dialogue_total>=2,15)
         assert 'casa' in v.render_key[1][0][2].casefold(),v.diagnostics()
         # Inject a handshake marker, not a game. A late OCR result must
         # disappear on handover, even if the text is still visible.
         (side/'bridge.ok').touch()
         v.session=SimpleNamespace(path=side)
         wait_for(lambda:v.native and not v.dialogue_visible,2)
-        assert not visible(v.layer.hwnd) and hud.shown
+        assert not visible(v.layer.hwnd) and not visible(v.layer.caption.handle) and hud.shown
         print('KIRIKIRI_REAL_OPUS_SECOND_MESSAGE_AND_NATIVE_HANDOVER_OK',flush=True)
     finally:
         v.close();hud.close();live.close()

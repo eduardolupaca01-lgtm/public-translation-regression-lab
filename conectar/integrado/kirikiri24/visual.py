@@ -261,11 +261,46 @@ def render(img,groups,lookup,badge=None):
         n+=1;positions.append((l,t,r,b))
     return out,n,nofit,positions
 
+def glyph_sample(img,line):
+    # Compare the bright letter shapes independently of motion in the art.
+    from PIL import Image
+    _,x,y,w,h=line
+    raw=img.crop((x,y,x+w,y+h)).convert('L').point(lambda v:255 if v>=191 else 0)
+    size=(min(180,w),min(32,h))
+    return raw.resize(size,Image.Resampling.BILINEAR).tobytes()
+
+def still_text(img,line,ref):
+    if not isinstance(ref,tuple):return same(signature(img,line),ref,8)
+    edges,mask=ref
+    if same(signature(img,line),edges,8):return True
+    other=glyph_sample(img,line)
+    a=sum(mask);b=sum(other)
+    if len(mask)!=len(other) or not .025*255*len(mask)<a<.58*255*len(mask):return False
+    if not .75*a<=b<=1.26*a:return False
+    return sum(abs(x-y) for x,y in zip(mask,other))<.19*(a+b)
+
+def pixel_check(observed,expected):
+    # Compare letter pixels as well as the dark fill. A black empty bar
+    # cannot prove that the translated glyphs reached the desktop.
+    from PIL import ImageChops,ImageStat
+    if observed.size!=expected.size:return False
+    actual=observed.convert('L')
+    diff=ImageChops.difference(actual,expected)
+    if ImageStat.Stat(diff).mean[0]>9:return False
+    median=ImageStat.Stat(expected).median[0]
+    mask=expected.point(lambda x:255 if abs(x-median)>65 else 0)
+    if not mask.getbbox():return False
+    return ImageStat.Stat(diff,mask=mask).mean[0]<26
+
 class Visual:
     def __init__(self,tracker,work,hud,enabled=True,language='en-US',session=None):
         from layered import Layer
         self.session=session;self.native=False;self.mode='iniciando';self.started=time.monotonic()
         self.dialogue_total=0;self.dialogue_visible=0;self.ui_total=0;self.badge=None
+        self.confirmed=0;self.proof_good=False;self.proof=None;self.proof_at=0
+        self.misses=0;self.miss_streak=0;self.proof_errors=0;self.last_target=''
+        self.force_pixel=False;self.rescues=0;self.last_method='-'
+        self.dropped=0;self.read_blocks=0
         self.echoes=0;self.probes=queue.Queue();self.probing=False;self.last_clean=0;self.samples=[]
         self.tracker=tracker;self.work=work;self.hud=hud;self.enabled=enabled;self.lang=language;self.layer=Layer();self.ocr=OCR(language)
         self.U=ctypes.WinDLL('user32',use_last_error=True);self.U.GetAsyncKeyState.restype=ctypes.c_short
@@ -275,9 +310,35 @@ class Visual:
         from winlaunch import fg_pid,fg_is_dialog
         return fg_pid() in self.tracker.live and not fg_is_dialog()
     def hide(self):
+        self.proof=None;self.proof_good=False;self.miss_streak=0
         self.layer.hide();self.applied=0;self.render_key=None;self.samples=[];self.dialogue_visible=0
     def change(self):
+        self.force_pixel=False;self.last_target=''
         self.epoch+=1;self.current=[];self.pending_labels=0;self.recognized=0;self.hide();self.nextscan=time.monotonic()+.12
+    def verify_pixels(self,box,now):
+        if not self.proof or not self.dialogue_visible:return
+        self.layer.maintain()
+        if now<self.proof_at or not self.fg():return
+        from PIL import ImageGrab
+        rect,expected=self.proof
+        l,t,r,b=rect
+        screen=(box[0]+l,box[1]+t,box[0]+r,box[1]+b)
+        try:
+            shot=ImageGrab.grab(bbox=screen,all_screens=True,include_layered_windows=True)
+            if not self.fg():return
+            ok=pixel_check(shot,expected)
+        except (ValueError,OSError):
+            self.proof_errors+=1;self.proof_at=now+.65;return
+        if ok:
+            if not self.proof_good:self.confirmed+=1
+            self.proof_good=True;self.miss_streak=0;self.proof_at=now+.75
+            self.status='texto comprobado'
+        else:
+            self.misses+=1;self.miss_streak+=1;self.proof_at=now+.18
+            self.layer.maintain(True)
+            if self.miss_streak==2 and not self.force_pixel:
+                self.force_pixel=True;self.rescues+=1;self.render_key=None
+            if self.miss_streak>=2:self.status='sin verificar · F10'
     def capture(self,b):
         from PIL import ImageGrab
         from screen24 import mask_badge
@@ -315,14 +376,17 @@ class Visual:
             try:
                 with tempfile.TemporaryDirectory(prefix='ia-kiri-ocr-',ignore_cleanup_errors=True) as d:
                     def deliver(role,groups,done,passes):
-                        records=[(role,g,[signature(img,line) for line in g]) for g in groups]
+                        records=[(role,g,[(signature(img,line),glyph_sample(img,line)) if role=='dialogue' else signature(img,line) for line in g]) for g in groups]
                         self.response.put((epoch,box,role,records,None,passes,done))
                     block=[]
                     if not native:
                         block,passes=read_message(ocr,img,d,known)
                         deliver('dialogue',[block] if block else [],False,passes)
-                    groups=read_controls(ocr,img,d,known,block,cycle)
-                    deliver('menu',groups,True,1 if block else 2)
+                    if not native and cycle%2:
+                        deliver('menu',[],True,0)
+                    else:
+                        groups=read_controls(ocr,img,d,known,block,cycle if native else cycle//2)
+                        deliver('menu',groups,True,1 if block else 2)
             except Exception as e:self.response.put((epoch,box,'error',[],type(e).__name__,0,True))
         self.pending=True;threading.Thread(target=task,daemon=True).start()
     def process(self,img,box,now):
@@ -330,9 +394,11 @@ class Visual:
         def valid(rec):
             role,group,sigs=rec
             if self.native and role=='dialogue':return False
-            return all(same(signature(img,l),sig,8) for l,sig in zip(group,sigs))
+            return all(still_text(img,l,sig) for l,sig in zip(group,sigs))
         stable=[r for r in self.current if valid(r)]
-        if len(stable)!=len(self.current):self.nextscan=min(self.nextscan,now+.05)
+        if len(stable)!=len(self.current):self.nextscan=min(self.nextscan,now)
+        if any(r[0]=='dialogue' for r in self.current) and not any(r[0]=='dialogue' for r in stable):
+            self.proof=None;self.proof_good=False;self.miss_streak=0
         self.current=stable
         while True:
             try:epoch,xy,role,groups,err,passes,done=self.response.get_nowait()
@@ -343,6 +409,9 @@ class Visual:
             if err:self.fails+=1;self.status='OCR sin respuesta/idioma';self.last_failure=now;continue
             verified=[rec for rec in groups if valid(rec)]
             self.scans+=int(done);self.focus_passes+=passes;self.focus_lines+=len(groups)
+            if role=='dialogue' and groups:
+                self.read_blocks=getattr(self,'read_blocks',0)+1
+                if not verified:self.dropped=getattr(self,'dropped',0)+1
             if groups and not verified:self.nextscan=now
             # Retain still-identical UI controls between alternate edge scans.
             if role=='dialogue' and verified:
@@ -365,11 +434,24 @@ class Visual:
             return
         out,n,nofit,rects=render(img,groups,self.work.lookup,self.badge)
         self.no_fit=nofit
-        if n and self.fg() and self.layer.paint(out,box):
+        message=None
+        if ready and ready[0][0]=='dialogue' and valid_target(ready[0][1][0],ready[0][2]):
+            _,x,y,_,_=ready[0][1]
+            message=next((a for a in rects if a[0]<=x<a[2] and a[1]<=y<a[3]),None)
+        if n and self.fg() and self.layer.paint(out,box,message,getattr(self,'force_pixel',False)):
             self.samples=[(rect,sample_label(out,rect)) for rect in rects]
             self.applied=n;self.max_visible=max(self.max_visible,n)
             previous=self.render_key[1] if self.render_key else ()
             self.dialogue_visible=0
+            if message:
+                target=ready[0][2]
+                if not getattr(self,'proof',None) or target!=getattr(self,'last_target',''):
+                    self.proof_good=False;self.miss_streak=0
+                self.proof=(message,out.crop(message).convert('L'))
+                self.proof_at=now+.08
+                self.last_target=target;self.last_method=self.layer.backend
+            else:
+                self.proof=None;self.proof_good=False;self.miss_streak=0
             for role,region,target in ready:
                 if not valid_target(region[0],target):continue
                 if not any(l<=region[1]<r and t<=region[2]<b for l,t,r,b in rects):continue
@@ -378,7 +460,7 @@ class Visual:
                 self.total+=1
                 if role=='dialogue':self.dialogue_total+=1
                 else:self.ui_total+=1
-            self.status='diálogo visible' if self.dialogue_visible else 'menú / opciones'
+            self.status='comprobando texto' if self.dialogue_visible else 'menú / opciones'
         else:
             self.hide();self.status='espera traducción' if self.pending_labels else 'sin ajuste'
         self.render_key=key
@@ -402,7 +484,9 @@ class Visual:
         if pressed_input and not self.input_held:
             # Do not erase static button overlays at every click. The next
             # capture retains only matching source-region signatures.
-            self.epoch+=1;self.nextscan=now+.08
+            # A click often completes the typewriter animation on this very
+            # line. Validate the actual glyphs instead of rejecting by time.
+            self.nextscan=now+.05
         self.input_held=pressed_input
         g=self.hud.geometry
         box=tuple(g['client']) if g and self.hud.window and self.hud.foreground_pid==self.tracker.pid else None
@@ -410,20 +494,21 @@ class Visual:
             if self.active:self.active=None;self.change()
             return
         if box!=self.active:self.active=box;self.change()
-        if now-self.last<.105:return
+        if now-self.last<(.105 if self.native else .075):return
         if not self.native and self.session and now-self.started<1.4:return
         self.last=now
         try:
+            self.verify_pixels(box,now)
             img=self.capture(box)
             if img is None:
                 if now-self.last_clean>.55 or not self.fg():self.hide()
                 return
             self.process(img,box,now)
             if not self.pending and now>=self.nextscan and now-self.last_failure>2:
-                self.nextscan=now+(1.0 if self.native or self.dialogue_visible else .32)
+                self.nextscan=now+(1.0 if self.native else (.55 if self.dialogue_visible else .15))
                 self.scan(img,box,self.epoch)
         except Exception as e:self.hide();self.fails+=1;self.last_failure=now;self.status='OCR captura: '+type(e).__name__
     def diagnostics(self):
-        return {'dialogo':self.mode,'dialogos_mostrados':self.dialogue_total,'dialogo_visible':self.dialogue_visible,'controles_mostrados':self.ui_total,'ecos_evitados':self.echoes,'escaneos':self.scans,'enfoques':self.focus_passes,'lineas_enfoque':self.focus_lines,'pendientes_visuales':self.pending_labels,'lineas':self.recognized,'visibles':self.applied,'total_mostrados':self.total,'max_visibles':self.max_visible,'no_caben':self.no_fit,'perdidas_foco':self.focus_lost,'fallos':self.fails,'estado':self.status,'idioma':self.lang}
+        return {'dialogo':self.mode,'dialogos_enviados':self.dialogue_total,'verificados':self.confirmed,'verificacion_fallida':self.misses,'errores_verificacion':self.proof_errors,'metodo':self.last_method,'cambios_metodo':self.rescues,'bloques_leidos':self.read_blocks,'descartados_por_cambio':self.dropped,'dialogo_visible':self.dialogue_visible,'controles_mostrados':self.ui_total,'ecos_evitados':self.echoes,'escaneos':self.scans,'enfoques':self.focus_passes,'lineas_enfoque':self.focus_lines,'pendientes_visuales':self.pending_labels,'lineas':self.recognized,'visibles':self.applied,'total_mostrados':self.total,'max_visibles':self.max_visible,'no_caben':self.no_fit,'perdidas_foco':self.focus_lost,'fallos':self.fails,'estado':self.status,'idioma':self.lang}
     def close(self):
         self.ocr.close();self.layer.close()

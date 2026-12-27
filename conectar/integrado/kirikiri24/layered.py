@@ -24,10 +24,37 @@ class Layer:
         self.select=api(G,'SelectObject',H,[H,H]);self.delete=api(G,'DeleteObject',w.BOOL,[H])
         self.update=api(U,'UpdateLayeredWindow',w.BOOL,[w.HWND,H,C.POINTER(w.POINT),C.POINTER(w.SIZE),H,C.POINTER(w.POINT),D,C.POINTER(Blend),D])
         self.hidden=True
+        self.caption=None;self.caption_errors=0;self.backend='-'
     def pump(self):
         msg=w.MSG()
         while self.peek(C.byref(msg),self.hwnd,0,0,1):self.translate(C.byref(msg));self.dispatch(C.byref(msg))
-    def paint(self,img,box):
+    def paint(self,img,box,message=None,force_pixel=False):
+        """Keep the message separate from the menu even in fullscreen."""
+        self.backend='-'
+        if message and not force_pixel:
+            try:
+                from dialog24 import DialogWindow
+                if self.caption is None:self.caption=DialogWindow()
+                l,t,r,b=message
+                if self.caption.present(img.crop(message),box[0]+l,box[1]+t):
+                    self.backend='GDI'
+                    menus=img.copy()
+                    menus.paste((0,0,0,0),message)
+                    if menus.getbbox():
+                        self.paint_pixels(menus,box)
+                        self.caption.refresh(True)
+                    else:self.hide_pixels()
+                    return True
+            except (OSError,ValueError,AttributeError,TypeError):
+                self.caption_errors+=1
+        if self.caption:self.caption.hide()
+        if message:self.backend='ARGB'
+        return self.paint_pixels(img,box)
+    def maintain(self,force=False):
+        if self.caption and self.caption.shown:self.caption.refresh(force)
+        elif not self.hidden and self.backend=='ARGB':
+            self.pos(self.hwnd,w.HWND(-1),0,0,0,0,0x0010|0x0003|0x0040)
+    def paint_pixels(self,img,box):
         # All drawn pixels use alpha=255 and untouched pixels are zero, so BGRA
         # is already premultiplied. No conversion of the game framebuffer.
         width,height=img.size;dc=self.getdc(None);mem=self.memdc(dc);bits=C.c_void_p();bmp=None;old=None
@@ -48,8 +75,12 @@ class Layer:
             if mem:self.deldc(mem)
             if dc:self.release(None,dc)
     def hide(self):
+        if self.caption:self.caption.hide()
+        self.hide_pixels()
+    def hide_pixels(self):
         if not self.hidden:self.show(self.hwnd,0);self.hidden=True
     def close(self):
+        if self.caption:self.caption.close();self.caption=None
         self.hide();self.destroy(self.hwnd);self.unregister(self.cls,self.instance)
 
 def client_pixels(hwnd,box):

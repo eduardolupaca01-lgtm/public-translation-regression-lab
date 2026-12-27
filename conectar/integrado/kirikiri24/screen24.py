@@ -12,7 +12,9 @@ def intersects(a,b):
 
 def clean_text(s):
     s=s.strip().strip('▶▸►»›▼▽◆♦■▾').strip()
-    return s.translate({8216:39,8217:39,8220:34,8221:34})
+    s=s.translate({8216:39,8217:39,8220:34,8221:34})
+    s=re.sub(r"\s+([,?.!])",r"\1",s)
+    return re.sub(r"""([.?!])\s+(["']+)$""",r"\1\2",s)
 
 def plausible(s):
     if not s or len(s)>480 or re.search(r'(?i:kirikiri|traductora|\bOPUS\b)|[a-z][A-Z]{2,}[a-z]',s):return False
@@ -20,7 +22,9 @@ def plausible(s):
     if len(set(s.casefold().strip()))<2 or re.search(r'(\S)\1{5,}',s):return False
     # A toolbar written as a single OCR line is never prose.
     tokens=s.split()
-    return sum(bool(ui_label(t)) for t in tokens)<max(2,len(tokens)*.6)
+    menu=sum(bool(ui_label(t)) or t.casefold() in ('replay','scene','quick','game','data','cg') for t in tokens)
+    if menu>=2 and (menu*3>=len(tokens) or '|' in s or s.isupper()):return False
+    return not re.search(r'(?i)\b(?:config|quicksave|qload)\b.*\b(?:game|end|load|replay|save)\b',s)
 
 def sentence(s):
     if not plausible(s):return False

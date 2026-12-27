@@ -1,8 +1,8 @@
-# KIRIKIRI V0.9 de prueba
+# KIRIKIRI V0.10 de prueba
 
 ## Instalación y arranque
 
-Cierra el juego, abre Servidor.exe y selecciona KIRIKIRI. Elige el ejecutable original, también para actualizar una instalación verificada de V0.8. Abre el juego con KiriKiri IA.exe. Se mantienen la memoria por juego y las partidas.
+Cierra el juego, abre Servidor.exe y selecciona KIRIKIRI. Elige el ejecutable original, también para actualizar una instalación verificada de V0.9. Abre el juego con KiriKiri IA.exe. Se mantienen la memoria por juego y las partidas.
 
 - Antes de abrir, se comprueba si el juego ya está en ejecución. Se reconocen también copias en otra carpeta si coinciden el nombre y contenido del ejecutable y los nombres y tamaños de los XP3. Si se detecta una partida abierta, se avisa en español sin cerrar su proceso.
 - El lanzador examina el ejecutable, los archivos XP3 y los guiones de inicio legibles. Puede solicitar CP932 para juegos antiguos de 32 bits con nombres latinos e interfaces ANSI o mixtas. Se conserva el inicio normal en perfiles modernos y no se modifica el idioma de Windows.
@@ -25,3 +25,11 @@ El contador Gráficos informa de aplicaciones en el juego. Preparados cuenta im�
 - Con el puente conectado, los diálogos se dejan al motor. El lector de pantalla admite controles de menús y opciones verificados. Una coincidencia de nombre de archivo por sí sola no autoriza enviar texto libre al traductor.
 - Si falta el puente, se lee primero la franja inferior de diálogo y se agrupan hasta cuatro líneas. Esta vía superpone la traducción en la posición del mensaje y depende del reconocimiento de Windows. Puede omitir mensajes muy breves, de poco contraste o fuera de esa zona. Los nombres de los hablantes, las barras de botones y F10 se filtran por separado.
 - F10 muestra el modo de diálogo y los bloques que se han dibujado. F9 pausa la lectura en pantalla, incluido el respaldo de diálogo. F8 cambia el idioma del lector. Las capturas de trabajo son temporales. No se procesa audio.
+
+## Cambios de V0.10
+
+Sin conexión al guion, el mensaje se presenta en una ventana de Windows ajustada a su ubicación original. Esta superficie deja pasar los clics. El lanzador compara los píxeles de las letras con el resultado esperado en el escritorio y reintenta la presentación cuando no coinciden. La composición por píxel queda como segunda vía. Las capturas de verificación se usan en memoria.
+
+Al pulsar F10 se muestran los bloques leídos, los enviados para dibujo y los verificados en pantalla. El panel incluye una vista previa de la última traducción recibida del diálogo. Los contadores no garantizan que cada línea sea correcta. La pantalla completa exclusiva y algunos sistemas de captura pueden impedir la comprobación, por lo que conviene probar también en ventana.
+
+Se conserva la traducción interna de los juegos conectados. La actividad del fondo se filtra por la forma de las letras y una pulsación que termina la animación del texto ya no cancela por sí sola una lectura válida. Se descartan más barras de menú mezcladas con frases.

@@ -1,11 +1,11 @@
-"""KIRIKIRI IA V0.9 — original game + prioritized live OCR."""
+"""KIRIKIRI IA V0.10 — original game + prioritized live OCR."""
 import os,sys,ctypes,time,json,hashlib,subprocess,threading
 from pathlib import Path
 import resources as res
 from kag import candidate
 import translate as opus
 from option_catalog import option_key
-REV='kirikiri-v0.9'
+REV='kirikiri-v0.10'
 RECEIPT='.ia-kirikiri-install-v1'
 
 def verify(self,root,side):
@@ -117,7 +117,7 @@ def main():
     self=Path(sys.executable).absolute();root=self.parent;side=root/'IA Traductora'/'.local'/'KIRIKIRI'
     if not all(res.safe(d) and d.is_dir() for d in (root,root/'IA Traductora',side.parent,side)):raise ValueError('DIRECTORIO_NO_VERIFICADO')
     mutex=lock(root);live=LiveWork();hud=None;vis=None;proc=None;catalog_info={};worker_thread=None;session=None;prof={};profiles={};launchpath=None;tracker=None;locale=None;graphics=None
-    state={'schema':'ia-kirikiri-live-v6','motor':24,'revision':REV,'copia':False,'native':{'fragmentos':0,'opciones':0},'modo':'kag-native-ipc+ocr-respaldo'}
+    state={'schema':'ia-kirikiri-live-v7','motor':24,'revision':REV,'copia':False,'native':{'fragmentos':0,'opciones':0},'modo':'kag-native-ipc+ocr-respaldo'}
     def report(**kwargs):
         state.update(kwargs)
         try:res.jwrite(side/'diagnostico.json',state)
@@ -202,7 +202,19 @@ def main():
                 nd=session.diagnostics() if session else {}
                 if hud:
                     d=hud.diagnostics()
-                    info=f'KIRIKIRI V0.9 · OPUS {c["opus"]}\nInicio original: {elapsed/1000:.1f}s · {"JP 932" if use_locale or acp==932 else "CP "+str(acp)}\nListos {c["ready"]}/{c["indexed"]} · Pend. {c["pending"]}\nNativo: {"conectado" if nd.get("handshake") else "sin conexion"} · escenas {nd.get("prepared",0)} · caché {nd.get("scene_cache_hits",0)}\nTexto nativo {nd.get("applied",0)} · opciones {nd.get("choices",0)}\nGráficos {nd.get("graphics_applied",0)} · preparados {graphics.stats.get("graficos_preparados",0) if graphics else 0} · OCR {graphics.stats.get("graficos_ocr",0) if graphics else 0}\nPanel {"KAG" if d.get("native") else "Windows"} · PID {tracker.pid}\nF9: {vis.status if vis else "no disponible"}\nF8 idioma: {vis.lang if vis else "-"}\nEscaneos {vis.scans if vis else 0} · visibles {vis.applied if vis else 0}\nMostrados {vis.total if vis else 0} · no caben {vis.no_fit if vis else 0}\nDiálogo {vis.mode if vis else "-"} · bloques {vis.dialogue_total if vis else 0}\nPend. pantalla {vis.pending_labels if vis else 0} · rótulos {catalog_info.get("choice_labels",0)}'
+                    info=f'KIRIKIRI V0.10 · OPUS {c["opus"]}\nInicio original: {elapsed/1000:.1f}s · {"JP 932" if use_locale or acp==932 else "CP "+str(acp)}\nListos {c["ready"]}/{c["indexed"]} · Pend. {c["pending"]}\nNativo: {"conectado" if nd.get("handshake") else "sin conexion"} · escenas {nd.get("prepared",0)} · caché {nd.get("scene_cache_hits",0)}\nTexto nativo {nd.get("applied",0)} · opciones {nd.get("choices",0)}\nGráficos {nd.get("graphics_applied",0)} · preparados {graphics.stats.get("graficos_preparados",0) if graphics else 0} · OCR {graphics.stats.get("graficos_ocr",0) if graphics else 0}\nPanel {"KAG" if d.get("native") else "Windows"} · PID {tracker.pid}\nF9: {vis.status if vis else "no disponible"}\nF8 idioma: {vis.lang if vis else "-"}\nEscaneos {vis.scans if vis else 0} · visibles {vis.applied if vis else 0}\nMostrados {vis.total if vis else 0} · no caben {vis.no_fit if vis else 0}\nDiálogo {vis.mode if vis else "-"} · bloques {vis.dialogue_total if vis else 0}\nPend. pantalla {vis.pending_labels if vis else 0} · rótulos {catalog_info.get("choice_labels",0)}'
+                    if vis and not nd.get('handshake'):
+                        # Keep recent text off disk. The expanded diagnostic
+                        # panel also works when a fullscreen layer is obscured.
+                        lines=info.splitlines()[:9]
+                        lines.extend((f'Diálogo · {vis.mode} · {vis.last_method}',
+                                      f'Leídos {vis.read_blocks} · enviados {vis.dialogue_total}',
+                                      f'Verificados {vis.confirmed} · reintentos {vis.rescues}'))
+                        if hud.expanded and vis.last_target:
+                            import textwrap
+                            part=textwrap.wrap('Último ES · '+vis.last_target,42,max_lines=4,placeholder='…')
+                            lines.extend(part)
+                        info='\n'.join(lines)
                     hud.tick(tracker.pid,info)
                 report(state='jugando',opus=c,**dict(catalog_info),ocr=vis.diagnostics() if vis else {},native=nd,hud=hud.diagnostics() if hud else {},tracked=len(tracker.live),window_found=tracker.ever,game_pid=tracker.pid,window_hint_pid=tracker.hinted,graphics=dict(graphics.stats) if graphics else {})
                 last=now

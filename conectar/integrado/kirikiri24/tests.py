@@ -155,6 +155,50 @@ class Tests(unittest.TestCase):
         self.assertEqual(mask_badge(img,hud,(50,40,1074,616),0),(760,10,1020,40))
         self.assertEqual(img.getpixel((775,16)),(20,16,30))
         self.assertEqual(img.getpixel((775,50)),(255,255,255))
+    def test_verified_pixels_check_the_letters_not_just_background(self):
+        from visual import pixel_check
+        from PIL import Image,ImageDraw
+        gray=Image.new('L',(760,65),32)
+        expected=gray.copy()
+        ImageDraw.Draw(expected).text((8,8),'A short line of text.',fill=247)
+        self.assertFalse(pixel_check(gray.convert('RGB'),expected))
+        self.assertTrue(pixel_check(expected.convert('RGB'),expected))
+        self.assertFalse(pixel_check(gray,gray))
+    def test_visible_retry_and_confirmation(self):
+        from visual import Visual
+        from unittest.mock import Mock,patch
+        from PIL import Image,ImageDraw
+        v=Visual.__new__(Visual);v.layer=Mock();v.fg=lambda:True
+        v.dialogue_visible=1;v.proof_good=False;v.confirmed=v.proof_at=v.misses=0
+        v.force_pixel=False;v.miss_streak=v.rescues=0;v.render_key=('old',)
+        gray=Image.new('L',(256,36),45);expected=gray.copy()
+        ImageDraw.Draw(expected).text((8,8),'Probar los caracteres.',fill=247)
+        v.proof=((70,234,326,270),expected)
+        with patch('PIL.ImageGrab.grab',side_effect=[gray,gray,expected,expected]) as grab:
+            for t in (1.,2.):v.verify_pixels((150,40,550,340),t)
+            self.assertEqual(v.confirmed,0)
+            self.assertTrue(v.force_pixel and v.render_key is None)
+            self.assertEqual(grab.call_args.kwargs['bbox'],(220,274,476,310))
+            for t in (3.,4.):v.verify_pixels((150,40,550,340),t)
+            self.assertEqual((v.confirmed,v.rescues),(1,1))
+    def test_signed_ui_not_prose(self):
+        from screen24 import dialogue,clean_text
+        self.assertFalse(dialogue([('QUICK LOAD CONTINUE CONFIG I GAME END REPLAY',41,621,648,30)],1024,768,lambda _:False))
+        self.assertFalse(dialogue([('the CONFIG I GAME END',50,621,412,30)],1024,768,lambda _:False))
+        self.assertEqual(clean_text('“An open door. ”'),'\"An open door.\"')
+        self.assertTrue(dialogue([('A new day has arrived.',75,645,315,27)],1024,768,lambda _:False))
+    def test_animated_background_does_not_clear_dialogue(self):
+        from visual import still_text,glyph_sample
+        from PIL import Image,ImageDraw
+        line=('A new day',10,34,285,22)
+        def frame(bg,words):
+            a=Image.new('RGB',(360,100),bg)
+            if words:ImageDraw.Draw(a).text((13,37),words,fill='white')
+            return a
+        source=frame('#080808','A new day has arrived, and we can go.')
+        ref=(signature(source,line),glyph_sample(source,line))
+        self.assertTrue(still_text(frame('#383838','A new day has arrived, and we can go.'),line,ref))
+        self.assertFalse(still_text(frame('#131313',''),line,ref))
     def test_live_separation_and_frozen_results(self):
         from visual import Visual
         from unittest.mock import Mock
