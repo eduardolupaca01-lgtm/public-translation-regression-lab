@@ -1,0 +1,34 @@
+name: TYRANO V8 · verificación nativa de voz
+on:
+  push:
+    branches: [fix/tyrano-v8-voice]
+    paths: ['.github/workflows/tyrano-v8-voice-smoke.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-smoke:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Test original NW 0.12.3 and Electron (synthetic applications)
+        working-directory: servidor_v2
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install psutil==7.1.3 websockets==16.0 pillow==11.3.0
+          $env:PYTHONPATH="$(Resolve-Path worker);$(Resolve-Path tests)"
+          $nw=Join-Path $env:RUNNER_TEMP 'nw.zip'
+          $el=Join-Path $env:RUNNER_TEMP 'electron.zip'
+          curl.exe -fL --retry 2 --max-time 90 -o $nw https://dl.nwjs.io/v0.12.3/nwjs-v0.12.3-win-x64.zip
+          Expand-Archive -Path $nw -DestinationPath "$env:RUNNER_TEMP/nw-smoke"
+          $dir=(Get-ChildItem "$env:RUNNER_TEMP/nw-smoke" -Recurse -Filter nw.exe | Select-Object -First 1).Directory.FullName
+          python tests/tyrano_native_smoke.py "$dir" nw-exe
+          curl.exe -fL --retry 2 --max-time 90 -o $el https://github.com/electron/electron/releases/download/v11.5.0/electron-v11.5.0-win32-x64.zip
+          Expand-Archive -Path $el -DestinationPath "$env:RUNNER_TEMP/electron-smoke"
+          python tests/tyrano_native_smoke.py "$env:RUNNER_TEMP/electron-smoke" electron-asar

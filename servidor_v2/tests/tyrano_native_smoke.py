@@ -32,7 +32,11 @@ def main():
             time.sleep(.25)
         else:raise RuntimeError("native CDP connection unavailable")
         # Native original application has its own storage origin, unlike WEB.
-        assert cdp.evaluate("location.protocol") in ("app:","file:")
+        end=time.monotonic()+12
+        while time.monotonic()<end:
+            if cdp.evaluate("location.protocol") in ("app:","file:") and cdp.evaluate("document.readyState") in ("interactive","complete"):break
+            time.sleep(.2)
+        else:raise RuntimeError("native renderer context never became ready")
         assert cdp.evaluate("(function(){localStorage.setItem('ia_fixture','native');return localStorage.getItem('ia_fixture');})()")=="native"
         script=(ROOT/"tyrano_native_adapter.js").read_text("utf8");cdp.evaluate(script)
         end=time.monotonic()+10
