@@ -120,6 +120,10 @@ def tyrano_profile(folder):
 
 TAG=re.compile(r'\[(?:glink|button|ptext|text)\b([^\]\r\n]*)\]',re.I)
 LABEL=re.compile(r'\b(?:text|val)\s*=\s*(?:"([^"\r\n]*)"|\'([^\'\r\n]*)\')',re.I)
+# The allowlist is deliberately limited to formatting / wait / link tags.
+# Unknown tags, script, executable expressions and data remain untouched.
+VISIBLE_INLINE={"l","p","r","br","wait","cm","ct","font","resetfont","ruby","delay","resetdelay","link","endlink","nowait","endnowait"}
+VISIBLE_TOKEN=re.compile(r"""\[([A-Za-z_][\w-]*)(?:[^\]"']|"[^"\r\n]*"|'[^'\r\n]*')*\]""")
 def language(s):
     if not 1<=len(s)<=1800 or s.lstrip().startswith(("&","%")) or any(c in s for c in "<>[]{}\\\x00") or re.search(r"(?i)(?:https?://|file:|data:|\.ks\b)",s):
         return None
@@ -153,7 +157,7 @@ def catalog_tyrano(root,scenes,assets=None):
             if re.match(r"(?i)^\[endscript\b|^@endscript\b",line):script=False;continue
             if re.match(r"(?i)^\[macro\b|^@macro\b",line):macro=True;continue
             if re.match(r"(?i)^\[endmacro\b|^@endmacro\b",line):macro=False;continue
-            if script or macro or line.startswith((";","*","#")):continue
+            if script or line.startswith((";","*","#")):continue
             for tag in TAG.finditer(line):
                 for m in LABEL.finditer(tag.group(1)):
                     val=m.group(1) if m.group(1) is not None else m.group(2)
@@ -165,11 +169,23 @@ def catalog_tyrano(root,scenes,assets=None):
                     val=m.group(1) if m.group(1) is not None else m.group(2)
                     lang=language(val);records+=1
                     if lang and len(choices)<MAX_CATALOG:choices[(lang,val)]=None
-            if line.startswith(("@","[")):continue
-            # Terminal wait/page tags are not part of the spoken text.
-            line=re.sub(r"(?:\[(?:l|p|r)\])+$","",line,flags=re.I).strip()
-            lang=language(line);records+=1
-            if lang and len(dialogues)<MAX_CATALOG:dialogues[(lang,line)]=None
+            # Macro bodies can contain literal choice labels, but their
+            # free-form text/expressions are not pretranslated. Only the
+            # explicit text/val fields above are read inside a macro.
+            if macro or line.startswith("@"):continue
+            # A parsed Tyrano text tag is the visible run between control
+            # tags. Warm the runs independently when the line has inline
+            # presentation commands; never send commands or expressions.
+            tags=list(VISIBLE_TOKEN.finditer(line))
+            if any(m.group(1).lower() not in VISIBLE_INLINE for m in tags):continue
+            segments=[];last=0
+            for m in tags:
+                segments.append(line[last:m.start()]);last=m.end()
+            segments.append(line[last:])
+            for segment in segments:
+                segment=segment.strip()
+                lang=language(segment);records+=1
+                if lang and len(dialogues)<MAX_CATALOG:dialogues[(lang,segment)]=None
     items=list(dict.fromkeys(list(choices)+list(dialogues)))
     return {"schema":"ia-tyrano-catalog-v1","records":records,"choices":len(choices),
             "limited":limited or len(items)>MAX_CATALOG,

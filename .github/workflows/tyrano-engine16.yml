@@ -1,7 +1,7 @@
 name: Motor 16 TYRANO - paquete NW y texto de decisiones
 on:
   push:
-    branches: [feature/engine-16-tyrano]
+    branches: [feature/engine-16-tyrano, fix/tyrano-v5-electron]
     paths:
       - 'servidor_v2/**'
       - '.github/workflows/tyrano-engine16.yml'
@@ -54,6 +54,7 @@ jobs:
       - name: TYRANO tags, loopback and WEB regressions
         run: |
           python -m unittest discover -s tests -p test_tyrano_runtime.py -v
+          python -m unittest discover -s tests -p test_tyrano_catalog_v5.py -v
           python -m unittest discover -s tests -p test_web_runtime.py -v
           go test ./cmd/servidor -run 'TestTYRANO|TestEngineMenu|TestNavigation|TestR44Web' -count=1 -v -timeout=5m
           GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-H=windowsgui' -o tyrano-bootstrap.exe ./cmd/servidor

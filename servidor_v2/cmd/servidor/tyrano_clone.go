@@ -24,15 +24,15 @@ import (
 )
 
 const tyranoSchema="ia-tyrano-desktop-v1"
-const tyranoRevision="inplace-dialog-layout-v4"
+const tyranoRevision="inplace-dialog-layout-v5-electron"
 const tyranoInstallMode="private-inplace-v4"
 const tyranoAssetsFile="tyrano-assets-v2.json"
 const tyranoPlayer="TYRANO IA.exe"
 const tyranoMaxTotal=uint64(16)*1024*1024*1024
 const tyranoMaxFile=uint64(2)*1024*1024*1024
 const tyranoMaxFiles=40000
-type tyranoEntry struct{name string; size uint64; file *zip.File; disk string; info os.FileInfo}
-type tyranoPlan struct{source,mode,manifestMode string;entries []tyranoEntry;total uint64;scenes,skipped,opaque int;opened *os.File;before os.FileInfo}
+type tyranoEntry struct{name string; size uint64; file *zip.File; disk string; info os.FileInfo; asar io.ReaderAt; asarOffset int64}
+type tyranoPlan struct{source,mode,manifestMode,archivePath string;entries []tyranoEntry;total uint64;scenes,skipped,opaque int;opened *os.File;before os.FileInfo}
 func(p *tyranoPlan)close(){if p.opened!=nil{p.opened.Close()}}
 func tyranoErr(s string)error{return errors.New("IA_TYRANO_"+s)}
 // The original WEB profile is unchanged. NW exports from older
@@ -53,6 +53,9 @@ func tyranoPackagingMetadata(name string)bool{
  parts:=strings.Split(strings.ToLower(name),"/");base:=parts[len(parts)-1]
  if parts[0]=="__macosx"||strings.HasPrefix(base,"._"){return true}
  for _,part:=range parts{if part==".git"||part==".svn"||part==".hg"{return true}}
+ // Legacy NW exports carry npm command shims and CI metadata. These are
+ // not browser resources; skip them without relaxing the native allowlist.
+ if parts[0]=="node_modules"{for _,part:=range parts{if part==".bin"{return true}};if base==".travis.yml"{return true}}
  switch base{case ".ds_store","thumbs.db","desktop.ini",".gitignore",".gitattributes",".npmignore",".editorconfig",".gitkeep",".keep",".nomedia","readme","license","copying","changelog","authors","notice":return true}
  return false
 }
@@ -89,7 +92,7 @@ func (p *tyranoPlan)add(e tyranoEntry,seen map[string]bool)error{
  if strings.HasPrefix(e.name,"data/scenario/")&&strings.HasSuffix(strings.ToLower(e.name),".ks")&&e.size>0{p.scenes++}
  return nil
 }
-func (e tyranoEntry)open()(io.ReadCloser,error){if e.file!=nil{return e.file.Open()};st,err:=os.Lstat(e.disk);if err!=nil||!vxaceSameReplaceFile(st,e.info)||!vxaceCloneOrdinaryPath(e.disk){return nil,tyranoErr("ORIGEN_CAMBIADO")};return os.Open(e.disk)}
+func (e tyranoEntry)open()(io.ReadCloser,error){if e.file!=nil{return e.file.Open()};if e.asar!=nil{return io.NopCloser(io.NewSectionReader(e.asar,e.asarOffset,int64(e.size))),nil};st,err:=os.Lstat(e.disk);if err!=nil||!vxaceSameReplaceFile(st,e.info)||!vxaceCloneOrdinaryPath(e.disk){return nil,tyranoErr("ORIGEN_CAMBIADO")};return os.Open(e.disk)}
 func(p *tyranoPlan)small(name string,max uint64)([]byte,error){
  for _,e:=range p.entries{if e.name==name{if e.size==0||e.size>max{return nil,tyranoErr("RECURSO_INVALIDO")};r,err:=e.open();if err!=nil{return nil,err};defer r.Close();b,err:=io.ReadAll(io.LimitReader(r,int64(max)+1));if err!=nil||uint64(len(b))!=e.size{return nil,tyranoErr("RECURSO_INVALIDO")};return b,nil}}
  return nil,tyranoErr("RECURSOS_INCOMPLETOS")
@@ -191,9 +194,9 @@ func tyranoDetect(source string)(p *tyranoPlan,err error){
    if image.OptionalHeader==nil||image.Characteristics&2==0||(image.Machine!=pe.IMAGE_FILE_MACHINE_I386&&image.Machine!=pe.IMAGE_FILE_MACHINE_AMD64){image.Close();return nil,tyranoErr("EXE_NO_VERIFICADO")}
    for _,s:=range image.Sections{end:=int64(s.Offset)+int64(s.Size);if end>floor{floor=end}}
    image.Close()
-   if floor<=0||floor>=st.Size(){return nil,tyranoErr("EXE_SIN_PAQUETE_NW")}
+   if floor<=0{return nil,tyranoErr("EXE_NO_VERIFICADO")};if floor>=st.Size(){err=tyranoSiblingASAR(p,tyranoErr("EXE_SIN_PAQUETE_NW"));if err!=nil{return nil,err};return p,nil}
   }
-  z,e:=zip.NewReader(f,st.Size());if e!=nil{return nil,tyranoErr("ZIP_NO_VERIFICADO")}
+  z,e:=zip.NewReader(f,st.Size());if e!=nil{if ext==".exe"{err=tyranoSiblingASAR(p,tyranoErr("ZIP_NO_VERIFICADO"));if err!=nil{return nil,err};return p,nil};return nil,tyranoErr("ZIP_NO_VERIFICADO")}
   if len(z.File)>tyranoMaxFiles{return nil,tyranoErr("PAQUETE_LIMITES")}
   dirs:=map[string]bool{}
   for _,member:=range z.File{
@@ -219,7 +222,7 @@ func(p *tyranoPlan)extract(dest string)error{
   if e!=nil||re!=nil||oe!=nil||n!=int64(entry.size){return tyranoErr("EXTRACCION_INVALIDA")}
   if entry.disk!=""{st,e:=os.Lstat(entry.disk);if e!=nil||!vxaceSameReplaceFile(st,entry.info){return tyranoErr("ORIGEN_CAMBIADO")}}
  }
- if p.opened!=nil{st,e:=os.Lstat(p.source);if e!=nil||!vxaceSameReplaceFile(st,p.before){return tyranoErr("ORIGEN_CAMBIADO")}}
+ if p.opened!=nil{source:=p.source;if p.archivePath!=""{source=p.archivePath};st,e:=os.Lstat(source);if e!=nil||!vxaceSameReplaceFile(st,p.before){return tyranoErr("ORIGEN_CAMBIADO")}}
  return nil
 }
 type tyranoWebReceipt struct{
@@ -260,7 +263,7 @@ func tyranoVerifyInstall(origin string)(r tyranoWebReceipt,err error){
  return r,nil
 }
 func tyranoSourceSHA(p *tyranoPlan)(string,error){
- if p.opened!=nil{return digestFile(p.source)}
+ if p.opened!=nil{source:=p.source;if p.archivePath!=""{source=p.archivePath};return digestFile(source)}
  // A loose export is verified and staged again rather than trusting a
  // fingerprint of only its entry page.
  return "",nil
