@@ -84,17 +84,39 @@ def protected(row):
 # Stable priority: startup UI, system menus, opening chapters/tutorials,
 # battle controls, then remaining story and gameplay. No hardcoded game text.
 FIRST=re.compile(r'^SCENARIO_(?:00|01)_|^CS0[01]_|^TALK_MESS_ST00[01]_')
-def priority(row):
-    # Title menus/first instructions and opening story before the thousands
-    # of later messages. Live cache misses outrank all background groups.
+CINEMATIC=re.compile(r'^CS[0-9]+_')
+OPENING=re.compile(r'^(?:SCENARIO_0[01]_|TWEET_SCENARIO_0[01]_|TWEET_C[01]_|TALK_MESS_CH0[01]_|TALK_MESS_ST00[01]_)')
+# Optional chapter metadata provides initial encounter identifiers. Never
+# store game text or hardcode the lines from a particular screenshot.
+def opening_encounters(raw):
+    if len(raw)>2<<20 or b'<!DOCTYPE' in raw.upper() or b'<!ENTITY' in raw.upper():return set()
+    tree=ET.fromstring(raw);out=set()
+    for node in tree:
+        if node.attrib.get('chapter') not in ('0','1'):continue
+        for v in node.attrib.values():
+            m=re.fullmatch(r'UNIT_BOSS_[0-9]+_([A-Z0-9_]+)',v)
+            if m:out.add(m[1])
+    return out
+
+def priority(row,encounters=()):
+    label=row.label
     if row.group in {'TITLE','TUTORIAL','OPTIONS','SETTING','SAVELOAD'}:return 0
-    if re.search(r'^SCENARIO_00_|^CS00_',row.label):return 1
-    if re.search(r'^SCENARIO_01_|^CS01_|^TALK_MESS_ST000_|^TALK_MESS_CH01_',row.label):return 2
+    if CINEMATIC.match(label):return 1
+    if re.search(r'^SCENARIO_00_|^TWEET_SCENARIO_00_|^TWEET_C0_|^TALK_MESS_CH00_',label):return 1
+    if row.group=='TWEET' and any(re.search(r'(?:^|_)'+re.escape(e)+r'(?:_|$)',label) for e in encounters):return 1
+    if OPENING.search(label):return 2
     if row.group in {'MAINMENU','SYSTEM','KEY','BATTLE','BTTLE','MAGIC','MAIN','RESULT','SCREEN','SMES','MESS','MES','FIELD','SHOP','DIFFICULTY','EQUIP'}:return 3
-    if FIRST.search(row.label):return 4
+    if FIRST.search(label):return 4
     if row.group in {'HELP','STATUS','CHAPTER','QUEST','REQUEST','TASK','SKILL','ITEM','NPC','STAGE','GUILD','TELOP','BOSS'}:return 5
     if row.group in {'SCENARIO','TALK','CHARA','FRIEND','DUEL','COSTUME','GALLERY','TWEET','INVESTMENT','UPGRADE','CHARACTER','STUDY'}:return 6
     return 7
+
+def neighbors(rows,idx):
+    # Related sequential rows, not unrelated nearby entries. Active row is
+    # always scheduled first by the caller and the next 4 get a head start.
+    p=re.sub(r'_[0-9]+$','',rows[idx].label)
+    if p==rows[idx].label:return []
+    return [j for j in range(idx+1,min(len(rows),idx+5)) if re.sub(r'_[0-9]+$','',rows[j].label)==p]
 
 def translate_row(row,lookup,ascii_mode=False):
     import unicodedata

@@ -22,7 +22,7 @@ import (
 var gustLauncherBytes []byte
 const gustEntry="Gust Engine IA.exe"
 const gustReceipt=".ia-gust-install-v1"
-const gustRevision="gust-v0.2"
+const gustRevision="gust-v0.3"
 type gustInfo struct{Bytes int64}
 func gustMessage(root string)string{return filepath.Join(root,"MASTER","ENG","fixed_data","message","message.xml.e")}
 func gustPrefix(p string,n int)([]byte,error){
@@ -44,7 +44,7 @@ func gustProbe(game string)(gustInfo,error){
  if e!=nil||x!=nil||s.Size()<48||s.Size()>32<<20||s.Size()%16!=0||binary.LittleEndian.Uint32(b[:4])!=3||binary.LittleEndian.Uint32(b[4:8])==0||binary.LittleEndian.Uint32(b[4:8])>32<<20{return r,errors.New("IA_GUST_XML_E_FT_V3")}
  r.Bytes=s.Size();return r,nil
 }
-func gustSummary(r gustInfo)string{return fmt.Sprintf("GUST ENGINE V0.2 · perfil FT x64 · XML.E v3 · tabla ENG %.1f KiB. Consultas nativas en vivo para FT verificado. OPUS local; sin cuadros externos.",float64(r.Bytes)/1024)}
+func gustSummary(r gustInfo)string{return fmt.Sprintf("GUST ENGINE V0.3 · perfil FT x64 · XML.E v3 · tabla ENG %.1f KiB. Consultas nativas en vivo para FT verificado. OPUS local; sin cuadros externos.",float64(r.Bytes)/1024)}
 func gustSide(root string,create bool)(string,error){
  for _,n:=range []string{"IA Traductora",".local","GUST"}{
   root=filepath.Join(root,n);if create{if e:=os.Mkdir(root,0700);e!=nil&&!os.IsExist(e){return "",e}}
@@ -70,12 +70,12 @@ func gustInstall(game string)(string,error){
  pin:=chimeSHA(original);gamePin:=chimeFileHash(game);if gamePin==""{return "",errors.New("IA_GUST_GAME_HASH")}
  rec:=map[string]any{"schema":"ia-gust-install-v1","motor":26,"revision":gustRevision,"game":filepath.Base(game),"launcher_sha256":chimeSHA(gustLauncherBytes),"game_sha256":gamePin,"original_sha256":pin,"opus":pins}
  expected,e:=json.Marshal(rec);if e!=nil{return "",e}
- pp:=filepath.Join(root,gustEntry);rp:=filepath.Join(root,gustReceipt);installed,upgrade:=false,false
+ pp:=filepath.Join(root,gustEntry);rp:=filepath.Join(root,gustReceipt);installed,upgrade:=false,false;oldSHA,oldRev:="",""
  if _,x:=os.Lstat(pp);x==nil{
   if !chimeRegular(pp){return "",errors.New("IA_GUST_ENTRADA_AJENA")}
-  got:=chimeFileHash(pp);if got==rec["launcher_sha256"]{installed=true}else if got==gustV01SHA{upgrade=true}else{return "",errors.New("IA_GUST_ENTRADA_AJENA")}
+  got:=chimeFileHash(pp);if got==rec["launcher_sha256"]{installed=true}else if got==gustV01SHA{upgrade=true;oldSHA=gustV01SHA;oldRev="gust-v0.1"}else if got==gustV02SHA{upgrade=true;oldSHA=gustV02SHA;oldRev="gust-v0.2"}else{return "",errors.New("IA_GUST_ENTRADA_AJENA")}
  }else if !os.IsNotExist(x){return "",x}
- oldRec:=map[string]any{};for k,v:=range rec{oldRec[k]=v};oldRec["revision"]="gust-v0.1";oldRec["launcher_sha256"]=gustV01SHA
+ oldRec:=map[string]any{};for k,v:=range rec{oldRec[k]=v};oldRec["revision"]=oldRev;oldRec["launcher_sha256"]=oldSHA
  previous,e:=json.Marshal(oldRec);if e!=nil{return "",e}
  if _,x:=os.Lstat(rp);x==nil{
   if !chimeRegular(rp){return "",errors.New("IA_GUST_RECIBO_AJENO")}
@@ -90,9 +90,9 @@ func gustInstall(game string)(string,error){
  if !installed{
   if e=kiriClosed(game);e!=nil||chimeFileHash(msg)!=pin{return "",errors.New("IA_GUST_JUEGO_ABIERTO_O_CAMBIO")}
   if upgrade{
-   old,e:=os.ReadFile(pp);if e!=nil||chimeSHA(old)!=gustV01SHA||chimeFileHash(rp)!=chimeSHA(previous){return "",errors.New("IA_GUST_ANTERIOR_HASH")}
-   oldEntry:=filepath.Join(side,"GustEngine-"+gustV01SHA[:16]+".bak")
-   if _,x:=os.Lstat(oldEntry);x==nil{if !chimeRegular(oldEntry)||chimeFileHash(oldEntry)!=gustV01SHA{return "",errors.New("IA_GUST_RESPALDO_AJENO")}}else if os.IsNotExist(x){if e=cnEscribe(oldEntry,old);e!=nil{return "",e}}else{return "",x}
+   old,e:=os.ReadFile(pp);if e!=nil||chimeSHA(old)!=oldSHA||chimeFileHash(rp)!=chimeSHA(previous){return "",errors.New("IA_GUST_ANTERIOR_HASH")}
+   oldEntry:=filepath.Join(side,"GustEngine-"+oldSHA[:16]+".bak")
+   if _,x:=os.Lstat(oldEntry);x==nil{if !chimeRegular(oldEntry)||chimeFileHash(oldEntry)!=oldSHA{return "",errors.New("IA_GUST_RESPALDO_AJENO")}}else if os.IsNotExist(x){if e=cnEscribe(oldEntry,old);e!=nil{return "",e}}else{return "",x}
    if e=chimeAtomic(pp,gustLauncherBytes);e!=nil{return "",errors.New("IA_GUST_CIERRA_PREPARACION_ANTERIOR_Y_REINTENTA")}
    if e=chimeAtomic(rp,expected);e!=nil{_ = chimeAtomic(pp,old);return "",e}
   }else{

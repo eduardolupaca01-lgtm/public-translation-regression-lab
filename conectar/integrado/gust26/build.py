@@ -95,7 +95,8 @@ def build():
  (ui/"gamemaker_v01_pin_generated.go").write_text('package main\nconst pgV01SHA = "56a8fbc192ca6b95bb01925fde25a4086f8858d748bbfcf4b02b5a629029f033"\nconst pgV02SHA = "'+prior_pg_sha+'"\n',"utf8")
  pgmm=prior_pg
  prior_gust=launcher_bytes(head,"main.gustLauncherBytes");assert prior_gust[:2]==b"MZ"
- (ui/"gust_v01_pin_generated.go").write_text('package main\nconst gustV01SHA = "'+hashlib.sha256(prior_gust).hexdigest()+'"\n',"utf8")
+ # Preserve original V0.1 pin from verified earlier migration; V0.2 pin from the verified user installation.
+ (ui/"gust_v01_pin_generated.go").write_text('package main\nconst gustV01SHA = "'+hashlib.sha256(prior_gust).hexdigest()+'"\nconst gustV02SHA = "969fcdc50dca5fb0e89b8c76d962677e913b838bff80456d77446a406f66a1f5"\n',"utf8")
  gust=Path(os.environ["GUST_LAUNCHER"]).read_bytes();assert gust[:2]==b"MZ"
  (ui/"gust26.bin").write_bytes(gust)
  (ui/"gamemaker25.bin").write_bytes(pgmm)

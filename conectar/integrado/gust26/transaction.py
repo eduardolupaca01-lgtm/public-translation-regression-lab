@@ -2,7 +2,7 @@
 import hashlib,json,os,re,stat,tempfile
 from pathlib import Path
 from codec import header,MAX_ENC
-REV='gust-v0.2';SCHEMA='ia-gust-install-v1'
+REV='gust-v0.3';SCHEMA='ia-gust-install-v1'
 ENTRY='Gust Engine IA.exe';RECEIPT='.ia-gust-install-v1'
 ORIGINAL='original-message.xml.e';JOURNAL='active-resource-v1.json';LATEST='snapshot-v1.json'
 HEX=re.compile(r'[0-9a-f]{64}\Z')

@@ -1,4 +1,4 @@
-# Motor 26 — GUST ENGINE V0.2 (perfil FT)
+# Motor 26 — GUST ENGINE V0.3 (perfil FT)
 
 Nuevo botón en segunda columna de la última fila, junto a GAME MAKER. Conserva el paquete de 243 miembros y los ejecutables embebidos de los motores previos a partir del Servidor 25 V0.3 verificado.
 
@@ -28,3 +28,8 @@ CLI independiente `gust_enc` de VitaSmith, GPL-3.0-or-later, fijado a [35f655c42
 Para el ejecutable FT x64 comprobado por SHA-256 y firmas de funciones, el lanzador inicia exclusivamente el juego seleccionado y conecta un puente de consulta de mensajes y establecimiento de texto nativo. Se conservan originales intactos. El mapa de textos completos se actualiza en segundo plano, los fallos de caché se priorizan y el puente nunca espera a OPUS. Una nueva traducción puede sustituir el texto en la siguiente consulta del juego; también intenta refrescar el mismo panel cuando el motor vuelve a medir el texto o actualiza el componente de diálogo, solo en el hilo nativo y si la cadena visible sigue siendo la misma. La prueba sintética comprueba ese comportamiento; no equivale a una sesión real de FAIRY TAIL. Si otro perfil no coincide con la ABI, la ruta de recursos permanece como respaldo. No se toca la lógica, licencias ni texturas.
 
 V0.2 reserva 15 segundos al abrir normalmente, priorizando el menú principal y las escenas iniciales. No hay garantía de acabar toda la traducción en ese tiempo; el trabajo en vivo continúa después. Shift abre sin espera ni puente.
+
+
+## V0.3 — inicio medido y globos nativos
+
+En una sesión aportada por el usuario, el perfil nativo aplicó 24 245 consultas, sin errores registrados, pero el contador de refrescos quedó en cero. La espera aparecía como una constante en F10, no una medición. Se mantiene el diseño de V0.2 y se añade un progreso de inicio de 15 segundos real medido y registrado, que se cierra antes de abrir el juego. La preparación comienza también durante la instalación. Los subtítulos de cinemáticas y los encuentros iniciales identificados por los datos de capítulo tienen prioridad; una consulta pendiente anticipa hasta cuatro filas de su misma secuencia. Las firmas verificadas del ejecutable habilitan también los ticks de los componentes nativos Tweet y Balloon, con comprobación del estado visible y del panel real. La prueba neutral incluye actualización de diálogo, globo, texto nativo ya cacheado y no sobrescritura de un diálogo que avanzó. Todo ocurre en el hilo normal del juego sin esperar a OPUS. No se promete refrescar cualquier componente desconocido ni terminar todos los textos en 15 segundos. La prueba de partida real sigue siendo necesaria. Conserva memoria de V0.1/V0.2 y los otros 25 motores.
