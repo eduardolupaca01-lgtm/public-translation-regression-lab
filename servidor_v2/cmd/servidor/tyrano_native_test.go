@@ -1,5 +1,5 @@
 package main
-import("encoding/binary";"encoding/json";"bytes";"os";"path/filepath";"runtime";"testing")
+import("crypto/sha256";"fmt";"encoding/binary";"encoding/json";"bytes";"os";"path/filepath";"runtime";"testing")
 
 func TestTYRANONativeNWAndASAR(t *testing.T){
  if runtime.GOOS!="windows"{t.Skip("Windows PE fixture")}
@@ -53,7 +53,7 @@ func TestTYRANONativeElectronPEV7(t *testing.T){
   if _,e=tyranoNativeDetect(f);e==nil{t.Fatal("invalid PE accepted")}
  }
 }
-func TestTYRANONativeInstallV7(t *testing.T){
+func TestTYRANONativeInstallV8(t *testing.T){
  if len(tyranoNativeLauncherBytes)<1024||os.Getenv("CN_SERVER")==""{t.Skip("requires compiled integrated worker and exact base")}
  pkg,e:=readPackage(os.Getenv("CN_SERVER"));if e!=nil{t.Fatal(e)};defer pkg.Close()
  for _,x64:=range []bool{false,true}{
@@ -65,5 +65,20 @@ func TestTYRANONativeInstallV7(t *testing.T){
   if h,_:=digestFile(source);h!=original{t.Fatal("original changed")}
   if h,_:=digestFile(asar);h!=oldasar{t.Fatal("ASAR changed")}
   if _,e=tyranoNativeInstall(source,pkg);e!=nil{t.Fatal("reinstall",e)}
+  // Simulate an owned V7 installation, retaining its SQLite/UI state.
+  root:=tyranoNativeRoot(d)
+  receipt,e:=tyranoNativeRead(d);if e!=nil{t.Fatal(e)}
+  oldWorker:=[]byte("MZ synthetic owned V7 migration fixture")
+  oldSHA:=fmt.Sprintf("%x",sha256.Sum256(oldWorker))
+  if e=os.WriteFile(f,oldWorker,0600);e!=nil{t.Fatal(e)}
+  receipt.Schema=tyranoV7Schema;receipt.LauncherSHA=oldSHA
+  rb,e:=json.Marshal(receipt);if e!=nil{t.Fatal(e)}
+  if e=os.WriteFile(filepath.Join(root,"receipt.json"),rb,0600);e!=nil{t.Fatal(e)}
+  cache:=filepath.Join(root,"IA Traductora",".local","Rpg","cache")
+  ui:=filepath.Join(root,"ui-cache")
+  for _,dir:=range []string{cache,ui}{if e=os.MkdirAll(dir,0700);e!=nil{t.Fatal(e)};if e=os.WriteFile(filepath.Join(dir,"synthetic-state"),[]byte("preserve"),0600);e!=nil{t.Fatal(e)}}
+  if _,e=tyranoNativeInstall(source,pkg);e!=nil{t.Fatal("migration",e)}
+  for _,dir:=range []string{cache,ui}{if b,e:=os.ReadFile(filepath.Join(dir,"synthetic-state"));e!=nil||string(b)!="preserve"{t.Fatal("cache lost",dir,e)}}
+  if receipt,e:=tyranoNativeRead(d);e!=nil||receipt.Schema!=tyranoNativeSchema{t.Fatal("V8 receipt",receipt,e)}
  }
 }

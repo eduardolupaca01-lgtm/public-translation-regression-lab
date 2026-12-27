@@ -19,10 +19,11 @@ import (
 )
 
 var tyranoNativeLauncherBytes []byte
-const tyranoNativeSchema="ia-tyrano-native-v7"
+const tyranoNativeSchema="ia-tyrano-native-v8"
+const tyranoV7Schema="ia-tyrano-native-v7"
 const tyranoPreviousSchema="ia-tyrano-native-v6"
 const tyranoMarkerName=".ia-tyrano-install-v2"
-const tyranoNativeRevision="native-nw-electron-v7"
+const tyranoNativeRevision="native-nw-electron-v8"
 const tyranoNativeDir="TYRANO-NATIVE"
 
 type tyranoNativePlan struct {
@@ -30,7 +31,7 @@ type tyranoNativePlan struct {
  scenes int
 }
 func(p *tyranoNativePlan)summary()string{
- return fmt.Sprintf("TYRANO V7 | %s | escenas=%d | EXE ORIGINAL | archivos de juego intactos | sin WebView2",p.profile,p.scenes)
+ return fmt.Sprintf("TYRANO V8 | %s | escenas=%d | EXE ORIGINAL | archivos de juego intactos | sin WebView2",p.profile,p.scenes)
 }
 func tyranoNativeRoot(origin string)string{return filepath.Join(origin,"IA Traductora",tyranoNativeDir)}
 func tyranoNativePackagePath(root,rel string)string{
@@ -149,7 +150,7 @@ func tyranoNativeRead(origin string)(r tyranoNativeReceipt,e error){
  p:=filepath.Join(tyranoNativeRoot(origin),"receipt.json")
  if !ordinary(p)||!vxaceCloneOrdinaryPath(p)||vxaceCloneCheckAncestors(filepath.Dir(p))!=nil{return r,tyranoErr("NATIVE_NO_INSTALADO")}
  st,e:=os.Stat(p);if e!=nil||st.Size()>16384{return r,tyranoErr("NATIVE_MANIFIESTO_INVALIDO")}
- raw,e:=os.ReadFile(p);if e!=nil||json.Unmarshal(raw,&r)!=nil||(r.Schema!=tyranoNativeSchema&&r.Schema!=tyranoPreviousSchema)||r.Source==""||filepath.Base(r.Source)!=r.Source||strings.EqualFold(r.Source,tyranoPlayer){return r,tyranoErr("NATIVE_MANIFIESTO_INVALIDO")}
+ raw,e:=os.ReadFile(p);if e!=nil||json.Unmarshal(raw,&r)!=nil||(r.Schema!=tyranoNativeSchema&&r.Schema!=tyranoV7Schema&&r.Schema!=tyranoPreviousSchema)||r.Source==""||filepath.Base(r.Source)!=r.Source||strings.EqualFold(r.Source,tyranoPlayer){return r,tyranoErr("NATIVE_MANIFIESTO_INVALIDO")}
  return r,nil
 }
 func tyranoNativeVerify(origin string)(tyranoNativeReceipt,error){
@@ -254,13 +255,19 @@ func tyranoNativeInstall(source string,pkg *packageReader)(string,error){
   // Preserve translation memory; do not remove unverified existing data.
   oldCache:=filepath.Join(previous,"IA Traductora",".local","Rpg","cache");newCache:=filepath.Join(root,"IA Traductora",".local","Rpg","cache");_ = os.MkdirAll(filepath.Dir(newCache),0700)
   if st,e:=os.Stat(oldCache);e==nil&&st.IsDir()&&vxaceCloneOrdinaryPath(oldCache){_ = os.Rename(oldCache,newCache)}
+  // The V7 UI format remains exactly the same in V8. Move only this
+  // translator-owned cache; the original graphics are never changed.
+  if old.Schema==tyranoV7Schema||old.Schema==tyranoNativeSchema{
+   oldUI:=filepath.Join(previous,"ui-cache");newUI:=filepath.Join(root,"ui-cache")
+   if st,e:=os.Stat(oldUI);e==nil&&st.IsDir()&&vxaceCloneCheckAncestors(oldUI)==nil{_ = os.Rename(oldUI,newUI)}
+  }
  }
  if e=tyranoPublishMarker(origin,marker,markerInfo);e!=nil{return "",tyranoErr("MARCADOR_PUBLICACION_FALLO")}
  return launcher,nil
 }
 func tyranoNativeDiagnostic(origin string)string{
- if _,e:=tyranoNativeVerify(origin);e!=nil{return "[IA_TYRANO] Sin instalación nativa V7."}
- lines:="[IA_TYRANO] V7 nativo verificado | EXE original | sin copia | F10"
+ if _,e:=tyranoNativeVerify(origin);e!=nil{return "[IA_TYRANO] Sin instalación nativa V8."}
+ lines:="[IA_TYRANO] V8 nativo verificado | EXE original | sin copia | F10"
  f:=filepath.Join(tyranoNativeRoot(origin),"status.json");if st,e:=os.Stat(f);e==nil&&st.Size()<8192&&ordinary(f)&&vxaceCloneOrdinaryPath(f){if b,e:=os.ReadFile(f);e==nil&&json.Valid(b){lines+="\r\n"+string(b)}}
  return lines
 }

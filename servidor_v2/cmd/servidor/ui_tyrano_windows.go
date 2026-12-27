@@ -12,7 +12,7 @@ func iaCreateTYRANOControls(ui *iaUI){
  ui.tyranoInstall=iaControl(h,"BUTTON","INSTALAR IA TRADUCTORA",0,230,302,375,59,iaCmdTYRANOInstall)
  ui.tyranoCheck=iaControl(h,"BUTTON","Estado / Diagnóstico",0,617,302,395,59,iaCmdTYRANOStatus)
  ui.tyranoLogs=iaControl(h,"EDIT","",iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll,230,414,782,236,0)
- ui.tyranoStatus=iaControl(h,"STATIC","Motor 16 · TYRANO V7 · NW.js / Electron nativo",0,230,664,773,39,0)
+ ui.tyranoStatus=iaControl(h,"STATIC","Motor 16 · TYRANO V8 · NW.js / Electron nativo",0,230,664,773,39,0)
  iaTYRANOLog(ui,"[IA_TYRANO] Motor 16 · nativo · revisión "+tyranoNativeRevision+". Abre el EXE original, mantiene su entorno y partidas, OPUS local y texto de diálogos/opciones. No copia el juego ni utiliza WebView2. F10 diagnóstico. Registro .ia-tyrano-install-v2.")
  iaRefreshTYRANO(ui)
 }

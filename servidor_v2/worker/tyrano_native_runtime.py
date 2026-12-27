@@ -12,7 +12,7 @@ from IATraductora import NeuralOPUS, Service, TranslationMemory, write_startup_c
 from tyrano_runtime import TAG,LABEL,VISIBLE_TOKEN,VISIBLE_INLINE,GRAPHIC_TAG,GRAPHIC_FIELD,language,safe_v2_name
 from tyrano_ui_images import UIImageWorker, selected_assets, group_key, HybridOCR
 
-SCHEMA="ia-tyrano-native-v7"
+SCHEMA="ia-tyrano-native-v8"
 LAUNCHER="TYRANO IA.exe"
 ROOT=Path(getattr(sys,"_MEIPASS",Path(__file__).parent))
 CREATE_NO_WINDOW=0x08000000 if sys.platform=="win32" else 0
@@ -82,12 +82,55 @@ class Archive:
         if self.z:self.z.close()
         if self.file:self.file.close()
 
+VOICE_MACROS=frozenset(("a_wse","at_wse"))
+VOICE_NAME_EMB=re.compile(r"^\[emb\s+exp=(?:sf\.name|\"sf\.name\"|'sf\.name')\]\s*",re.I)
+VOICE_PAIR=re.compile(r"^([^「」『』\r\n]{0,48})([「『])([^「」『』\r\n]+)([」』])$")
+def voice_profile(archive):
+    # The validated voiced-message export defines BOTH these audio-wait
+    # macros and their native wait/clear tags. Other Tyrano engines retain V7.
+    if archive.profile!="electron-asar":return False
+    try:source=archive.read("data/scenario/macro.ks",128*1024).decode("utf-8-sig")
+    except (ValueError,OSError,UnicodeError):return False
+    for name in VOICE_MACROS:
+        pattern=r"\[macro\s+name\s*=\s*[\"']?"+name+r"[\"']?(?=\s|\])[^\]]*\](.*?)\[endmacro\]"
+        m=re.search(pattern,source,re.I|re.S)
+        if not m:return False
+        tags={tag.lower() for tag in re.findall(r"\[([A-Za-z_][\w-]*)\b",m.group(1))}
+        if not {"if","wse","s_wait","cm","else","p","endif"}<=tags:return False
+    return True
+
+def voice_parts(text):
+    """Return immutable opening/speaker, speech body, closing, and its language.
+    Never send a speaker name, voice filename, macro or native quotes to OPUS.
+    """
+    if not isinstance(text,str):return None
+    m=VOICE_PAIR.fullmatch(text)
+    if not m:return None
+    speaker,opening,speech,closing=m.groups()
+    if (opening,closing) not in (("「","」"),("『","』")):return None
+    if speaker.strip() and not re.fullmatch(r"[\w .’'_-]{1,48}",speaker,flags=re.UNICODE):return None
+    body=speech.strip();l=language(body)
+    if not l:return None
+    left=len(speech)-len(speech.lstrip());right=len(speech.rstrip())
+    return speaker+opening+speech[:left],body,speech[right:]+closing,l
+
+def voice_join(parts,translated):
+    if not translated:return None
+    opening,body,closing,l=parts
+    if native_quality_reason(l,body,translated) or any(c in translated for c in "<>[]{}\\\x00"):return None
+    return opening+translated+closing
+
+def cache_key(lang,text):return hashlib.sha256((lang+"\0"+text).encode()).hexdigest()
+
 # Scan scenario files directly from the original archive. No extraction of
 # dialogue scripts; only strings needed for the in-memory preparation queue.
-def catalog(archive,stop):
-    choices={};dialogues={};graphics=set();total=0
+def catalog(archive,stop,voice=False,meta=None):
+    choices={};dialogues={};voiced={};graphics=set();total=0
     paths=sorted(n for n in archive.index if n.startswith("data/scenario/") and n.lower().endswith(".ks"))
     paths.sort(key=lambda n:(not n.lower().endswith("/first.ks"),n.lower()))
+    if voice:
+        # Warm the actual opening scenes before galleries/config text.
+        paths.sort(key=lambda n:(not n.lower().endswith("/first.ks"),not n.lower().startswith("data/scenario/scene/"),n.lower()))
     for name in paths[:4000]:
         if stop.is_set() or total>=128*1024*1024:break
         try:raw=archive.read(name,4*1024*1024);total+=len(raw);source=raw.decode("utf-8-sig")
@@ -120,6 +163,18 @@ def catalog(archive,stop):
                     val=next(v for v in m.groups() if v is not None);lang=language(val)
                     if lang and len(choices)<40000:choices[lang,val]=None
             if macro or line.startswith("@"):continue
+            if voice and ("「" in line or "『" in line):
+                # sf.name is evaluated only by Tyrano itself. Its value is
+                # a separate text tag; prepare the quoted literal alone.
+                literal=VOICE_NAME_EMB.sub("",line,count=1)
+                tags_v=list(VISIBLE_TOKEN.finditer(literal))
+                if all(m.group(1).lower() in VISIBLE_INLINE|VOICE_MACROS for m in tags_v):
+                    pos=0;segments=[]
+                    for m in tags_v:segments.append(literal[pos:m.start()]);pos=m.end()
+                    segments.append(literal[pos:])
+                    for part in segments:
+                        part=part.strip();l=language(part)
+                        if l and voice_parts(part) and len(voiced)<40000:voiced[l,part]=None
             tags=list(VISIBLE_TOKEN.finditer(line))
             if any(m.group(1).lower() not in VISIBLE_INLINE for m in tags):continue
             last=0;parts=[]
@@ -128,7 +183,8 @@ def catalog(archive,stop):
             for part in parts:
                 part=part.strip();lang=language(part)
                 if lang and len(dialogues)<40000:dialogues[lang,part]=None
-    return list(dict.fromkeys(list(choices)+list(dialogues)))[:40000],graphics,len(choices)
+    if meta is not None:meta["voice_catalog"]=len(voiced)
+    return list(dict.fromkeys(list(voiced)+list(choices)+list(dialogues)))[:40000],graphics,len(choices)
 
 class Translator(Service):
     def __init__(self,private):
@@ -138,6 +194,38 @@ class Translator(Service):
         self.cache=collections.OrderedDict();self.lock=threading.Lock();self.inference_lock=threading.RLock()
         # Keep this engine's database under its own owned folder.
         self.memory=TranslationMemory(private)
+        self.voice_enabled=False
+    def cached(self,lang,text):
+        hit=self.memory.get(cache_key(lang,text),lang,text)
+        if hit:return hit
+        parts=voice_parts(text) if self.voice_enabled else None
+        if not parts:return None
+        _,body,_,core_lang=parts
+        return voice_join(parts,self.memory.get(cache_key(core_lang,body),core_lang,body))
+    def translate_batch(self,lang,texts):
+        if not self.voice_enabled:return super().translate_batch(lang,texts)
+        results=[None]*len(texts);plain=[];groups={}
+        for i,text in enumerate(texts):
+            parts=voice_parts(text)
+            if not parts:plain.append((i,text));continue
+            hit=self.cached(lang,text)
+            if hit:results[i]={"translated":hit};continue
+            groups.setdefault(parts[3],[]).append((i,text,parts))
+        if plain:
+            for (i,_),out in zip(plain,super().translate_batch(lang,[t for _,t in plain])):results[i]=out
+        for core_lang,items in groups.items():
+            outputs=super().translate_batch(core_lang,[parts[1] for _,_,parts in items])
+            for (i,text,parts),out in zip(items,outputs):
+                completed=voice_join(parts,out.get("translated"))
+                if completed:
+                    # Keep the validated body in the normal SQLite memory.
+                    # Commit the full line only if its unchanged native
+                    # wrapper also satisfies the existing shared QA gate.
+                    if not native_quality_reason(lang,text,completed):
+                        self.memory.put(cache_key(lang,text),lang,text,completed)
+                    results[i]={"translated":completed}
+                else:results[i]=out if not out.get("translated") else {"error":"IA_TYRANO_VOICE_FORMAT","permanent":True}
+        return [out if out is not None else {} for out in results]
 
 class NativeQueue:
     def __init__(self,translate,stop):
@@ -166,7 +254,7 @@ class NativeQueue:
                     k=(l,s)
                     with self.lock:
                         if k in self.results:continue
-                    t=m.get(hashlib.sha256((l+"\0"+s).encode()).hexdigest(),l,s)
+                    t=self.translator.cached(l,s) if hasattr(self.translator,"cached") else m.get(cache_key(l,s),l,s)
                     if t:
                         with self.lock:self.results[k]=t;self.pending.discard(k);self.urgent.discard(k)
         with self.lock:
@@ -359,8 +447,8 @@ def launch_native(exe,private,receipt,engine=None):
     translator=None;archive=None;prep_thread=None;translation_thread=None
     cdp=CDP(port,game.pid,receipt["profile"])
     script=(ROOT/"tyrano_native_adapter.js").read_text("utf8")
-    pending=set();sent=set();images_sent=set();installed=False
-    write_status(private,version="V7",state="ORIGINAL_STARTED",pid=game.pid,profile=receipt["profile"])
+    pending=set();sent=set();images_sent=set();installed=False;configured=None
+    write_status(private,version="V8",state="ORIGINAL_STARTED",pid=game.pid,profile=receipt["profile"])
     try:
         # Separate preparation thread; native game remains responsive even
         # if the model, catalog or OCR fails.
@@ -368,13 +456,19 @@ def launch_native(exe,private,receipt,engine=None):
         def prepare():
             try:
                 tr=Translator(private);holder["translator"]=tr
+                a=None
+                try:
+                    a=Archive(exe.parent,receipt["archive"],receipt["profile"]);holder["archive"]=a
+                    tr.voice_enabled=voice_profile(a)
+                except (ValueError,OSError,UnicodeError) as exc:state["prepare_error"]=type(exc).__name__
+                state["voice_profile"]=tr.voice_enabled
                 nq=NativeQueue(tr,stop);holder["queue"]=nq
                 t=threading.Thread(target=nq.run,daemon=True);holder["thread"]=t;t.start()
                 nq.preload()
-                a=Archive(exe.parent,receipt["archive"],receipt["profile"]);holder["archive"]=a
-                rows,refs,choices=catalog(a,stop);state["catalog"]=len(rows);state["choices"]=choices
-                nq.add(rows)
-                prepare_graphics(a,private,refs,tr,stop,state)
+                if a is not None:
+                    rows,refs,choices=catalog(a,stop,voice=tr.voice_enabled,meta=state);state["catalog"]=len(rows);state["choices"]=choices
+                    nq.add(rows)
+                    prepare_graphics(a,private,refs,tr,stop,state)
             except Exception as exc:state["prepare_error"]=type(exc).__name__
         prep_thread=threading.Thread(target=prepare,daemon=True);prep_thread.start()
         deadline=time.monotonic()+35;last_status=0
@@ -382,10 +476,10 @@ def launch_native(exe,private,receipt,engine=None):
         while game.poll() is None and not stop.is_set():
             if cdp.ws is None:
                 if time.monotonic()<deadline and cdp.attach():
-                    installed=False;pending.clear();sent.clear();images_sent.clear()
+                    installed=False;configured=None;pending.clear();sent.clear();images_sent.clear()
                 else:
                     if time.monotonic()>=deadline:
-                        write_status(private,version="V7",state="NATIVO_SIN_CONEXION",profile=receipt["profile"],pid=game.pid,
+                        write_status(private,version="V8",state="NATIVO_SIN_CONEXION",profile=receipt["profile"],pid=game.pid,
                                      note="El juego original sigue funcionando; no se sustituyó su entorno.")
                         # Don't close or restart the real game.
                         while game.poll() is None:time.sleep(.5)
@@ -394,7 +488,10 @@ def launch_native(exe,private,receipt,engine=None):
             try:
                 active=cdp.evaluate("typeof window.__iaNativeTyrano==='object'")
                 if not active:
-                    cdp.evaluate(script);installed=False;sent.clear();images_sent.clear();pending.clear()
+                    cdp.evaluate(script);installed=False;configured=None;sent.clear();images_sent.clear();pending.clear()
+                mode=state.get("voice_profile")
+                if mode is not None and configured!=mode:
+                    cdp.evaluate("window.__iaNativeTyrano.configure("+quote(bool(mode))+")");configured=mode
                 report=cdp.evaluate("window.__iaNativeTyrano ? window.__iaNativeTyrano.drain() : null")
                 if isinstance(report,dict):
                     installed=True
@@ -421,14 +518,14 @@ def launch_native(exe,private,receipt,engine=None):
                         if len(image_map)>=4:break
                     if image_map:cdp.evaluate("window.__iaNativeTyrano.images("+quote(image_map)+")")
                     if time.monotonic()-last_status>1:
-                        info={"version":"V7","state":"NATIVO_CONECTADO","profile":receipt["profile"],"pid":game.pid,
+                        info={"version":"V8","state":"NATIVO_CONECTADO","profile":receipt["profile"],"pid":game.pid,
                               "catalog":state["catalog"],"choices":state["choices"],"ready":len(sent),"ui":len(images_sent),"live":len(pending),"ui_processed":state.get("ui_processed",0),"ui_skipped":state.get("ui_skipped",0),"ui_error":state.get("ui_error",0),"ui_ocr":state.get("ui_ocr","preparando"),"prepare_error":state.get("prepare_error",""),
-                              "ui_candidates":state["ui_count"],"hooks":report.get("hooks",0),"applied":report.get("applied",0),"refreshed":report.get("refreshed",0)}
+                              "voice_profile":state.get("voice_profile",False),"voice_catalog":state.get("voice_catalog",0),"voice_applied":report.get("voice_applied",0),"voice_refreshed":report.get("voice_refreshed",0),"ui_candidates":state["ui_count"],"hooks":report.get("hooks",0),"applied":report.get("applied",0),"refreshed":report.get("refreshed",0)}
                         cdp.evaluate("window.__iaNativeTyrano.status("+quote(info)+")");write_status(private,**info);last_info=info;last_status=time.monotonic()
                 time.sleep(.15)
             except (OSError,ValueError,TimeoutError,WebSocketException):
                 cdp.close();deadline=time.monotonic()+8
-        last_info.update(version="V7",state="CERRADO",profile=receipt["profile"],connected=installed)
+        last_info.update(version="V8",state="CERRADO",profile=receipt["profile"],connected=installed)
         write_status(private,**last_info)
     finally:
         stop.set();cdp.close()
@@ -468,6 +565,18 @@ def main():
             if result is None or result.size!=img.size:raise RuntimeError("TYRANO_UI_PAINT")
             write_startup_code(args.diagnostic_file,"IA_TYRANO_OCR_LOCAL_LISTO")
         finally:ocr.close()
+        return
+    if "--check-voice" in sys.argv:
+        parser=argparse.ArgumentParser();parser.add_argument("--check-voice",action="store_true");parser.add_argument("--diagnostic-file",type=Path);args=parser.parse_args()
+        tr=Translator(Path(sys.executable).resolve().parent);tr.voice_enabled=True
+        try:
+            sample=["「The garden is beautiful today.」","Alex「We are going home now.」","「The bus is arriving.」"]
+            outputs=tr.translate_batch("en",sample)
+            for original,out in zip(sample,outputs):
+                t=out.get("translated");parts=voice_parts(original)
+                if not t or t==original or not t.startswith(parts[0]) or not t.endswith(parts[2]) or tr.cached("en",original)!=t:raise RuntimeError("IA_TYRANO_VOICE_INFERENCE")
+            write_startup_code(args.diagnostic_file,"IA_TYRANO_VOICE_NATIVE_LISTO")
+        finally:tr.close()
         return
     if "--check-models" in sys.argv:
         parser=argparse.ArgumentParser();parser.add_argument("--check-models",action="store_true");parser.add_argument("--diagnostic-file",type=Path);args=parser.parse_args()

@@ -35,6 +35,50 @@ class TestNative(unittest.TestCase):
                 self.assertEqual(choices,1)
                 self.assertEqual(before,hashlib.sha256(p.read_bytes()).digest())
             self.assertEqual(sorted(x.name for x in root.iterdir()),["app.asar","game.exe"])
+    def test_voice_catalog_scope_and_literal_name(self):
+        macro="[macro name=a_wse][if exp=x][wse][s_wait time=1][cm][else][p][endif][endmacro]\n[macro name=at_wse][if exp=x][wse][s_wait time=1][cm][else][p][endif][endmacro]"
+        files={"data/scenario/macro.ks":macro.encode(),"data/scenario/scene/first.ks":("Alex「The garden is beautiful today.」[a_wse]\n[emb exp=sf.name]「The bus is arriving.」[at_wse]\n[iscript]\n「This must not be extracted.」[a_wse]\n[endscript]\n[emb exp=sf.other]「An unverified expression.」[a_wse]").encode()}
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();path=root/"app.asar";make_asar(path,files)
+            a=Archive(root,"app.asar","electron-asar")
+            try:
+                self.assertTrue(runtime.voice_profile(a))
+                meta={};rows,_,_=catalog(a,threading.Event(),voice=True,meta=meta)
+                self.assertIn(("en","Alex「The garden is beautiful today.」"),rows)
+                self.assertIn(("en","「The bus is arriving.」"),rows)
+                self.assertEqual(meta["voice_catalog"],2)
+                self.assertNotIn(("en","「This must not be extracted.」"),rows)
+                self.assertNotIn(("en","「An unverified expression.」"),rows)
+                a.profile="nw-exe";self.assertFalse(runtime.voice_profile(a))
+            finally:a.close()
+    def test_voice_model_receives_only_body_and_reuses_cache(self):
+        from IATraductora import TranslationMemory,Service
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            tr=runtime.Translator.__new__(runtime.Translator);tr.memory=TranslationMemory(Path(tmp));tr.voice_enabled=True
+            received=[]
+            def fake(_self,lang,texts):
+                received.extend(texts)
+                out=[]
+                for s in texts:
+                    t="El jardín es hermoso hoy."
+                    tr.memory.put(runtime.cache_key(lang,s),lang,s,t)
+                    out.append({"translated":t})
+                return out
+            source="Alex「The garden is beautiful today.」"
+            try:
+                with patch.object(Service,"translate_batch",fake):
+                    out=tr.translate_batch("en",[source])[0]["translated"]
+                    self.assertEqual(received,["The garden is beautiful today."])
+                    self.assertEqual(out,"Alex「El jardín es hermoso hoy.」")
+                    nq=NativeQueue(tr,threading.Event())
+                    key=("en","「The garden is beautiful today.」")
+                    nq.add([key],live=True)
+                    self.assertEqual(nq.snapshot([key]),[["en",key[1],"「El jardín es hermoso hoy.」"]])
+                    self.assertEqual(len(received),1)
+                self.assertIsNone(runtime.voice_parts("Alex「Unbalanced quote"))
+                self.assertIsNone(runtime.voice_parts("[emb exp=sf.name]「A line.」"))
+            finally:tr.close()
     def test_cached_live_bypasses_warm_and_inference(self):
         from IATraductora import TranslationMemory
         class Fake:

@@ -1,10 +1,10 @@
-/* Native Tyrano adapter V7. ES5 for NW.js 0.12 / Chromium 41.
+/* Native Tyrano adapter V8. ES5 for NW.js 0.12 / Chromium 41.
    No fetch, external page, save APIs, event target changes or text overlay. */
 (function(){
 "use strict";
 if(window.__iaNativeTyrano)return;
 var memo=Object.create(null),pending=Object.create(null),requests=[],waiting=Object.create(null),images=Object.create(null);
-var hooks=0,applied=0,fallback=0,refreshed=0,info={},drawTimer=null,lastGame=null,expanded=false,dialogSerial=0;
+var hooks=0,applied=0,fallback=0,refreshed=0,info={},drawTimer=null,lastGame=null,expanded=false,dialogSerial=0,voiceMode=false,nameDepth=0,voiceApplied=0,voiceRefreshed=0;
 function lang(s){
  if(typeof s!=="string"||s.length<1||s.length>1800||/^\s*[&%]/.test(s)||/[<>\[\]{}\\\x00]/.test(s)||/https?:\/\/|file:|data:|\.ks\b/i.test(s))return null;
  if(/[\u3040-\u30ff\u3400-\u9fff]/.test(s))return "ja";
@@ -37,6 +37,35 @@ function nativeFit(kag){
   }
  }catch(e){}
 }
+function voiceText(s){return voiceMode&&/^[^「」『』\r\n]{0,48}(?:「[^「」『』\r\n]+」|『[^「」『』\r\n]+』)$/.test(s);}
+function refreshGlyphRun(root,source,translated){
+ // The verified voice profile renders one leaf span per character in
+ // the last native group. After the typewriter finishes, replace ONLY
+ // that exact group while preserving its container, visual style and
+ // all audio/choice elements. No HTML, no overlay and no second render.
+ if(!voiceText(source))return false;
+ var group=root.lastElementChild;
+ if(!group||group.tagName!=="SPAN"||group.textContent.trim()!==source||!group.children.length)return false;
+ var children=group.children,original=[],i;
+ for(i=0;i<children.length;i++){
+  var el=children[i];
+  if(el.tagName!=="SPAN"||el.children.length||el.id||el.className||el.textContent.length!==1||!el.style.opacity)return false;
+  original.push(el);
+ }
+ if(original.length!==group.textContent.length)return false;
+ var raw=group.textContent,left=raw.length-raw.replace(/^\s+/,"").length,right=raw.replace(/\s+$/,"").length;
+ var replacement=raw.slice(0,left)+translated+raw.slice(right);
+ // The source group is already complete. Reuse its glyph spans first;
+ // clone only the native leaf style for additional characters.
+ for(i=0;i<replacement.length;i++){
+  var glyph=original[i];
+  if(!glyph){glyph=original[original.length-1].cloneNode(false);group.appendChild(glyph);}
+  glyph.textContent=replacement.charAt(i);
+  glyph.style.opacity="1";glyph.style.visibility="visible";glyph.style.animation="";
+ }
+ for(i=replacement.length;i<original.length;i++)original[i].textContent="";
+ return true;
+}
 function lateReplace(kag,tag,source,translated,scenario,index,serial){
  if(!valid(translated,source))return;
  var deadline=Date.now()+20000;
@@ -57,6 +86,9 @@ function lateReplace(kag,tag,source,translated,scenario,index,serial){
    var roots=document.querySelectorAll(selector);
    for(var i=roots.length-1;i>=0;i--){
     var root=roots[i];if(!root.getClientRects().length)continue;
+    if(tag==="text"&&voiceText(source)&&refreshGlyphRun(root,source,translated)){
+     voiceRefreshed++;refreshed++;voiceApplied++;applied++;nativeFit(kag);update(info);return;
+    }
     // Never overwrite a newer message, names, graphic buttons, or markup.
     // Native spans may include prior fragments. Replace only this exact
     // suffix in the last visible span, keeping every original element.
@@ -83,7 +115,7 @@ function lateReplace(kag,tag,source,translated,scenario,index,serial){
      for(n=first+1;n<last;n++)nodes[n].nodeValue="";
      nodes[last].nodeValue=nodes[last].nodeValue.slice(endOffset);
     }
-    refreshed++;applied++;nativeFit(kag);update(info);return;
+    refreshed++;applied++;if(tag==="text"&&voiceText(source)){voiceRefreshed++;voiceApplied++;}nativeFit(kag);update(info);return;
    }
    if(tag==="text"&&serial===dialogSerial&&Date.now()<deadline&&stat.current_message_str===source)setTimeout(attempt,120);
   }catch(e){}
@@ -93,6 +125,20 @@ function lateReplace(kag,tag,source,translated,scenario,index,serial){
 function install(kag){
  if(!kag||!kag.ftag||!kag.ftag.master_tag)return;
  lastGame=kag;
+ // This export emits player-name expressions as independent native text
+ // tags. Preserve the player's exact value (including custom names);
+ // only the supported, literal sf.name expression is exempted.
+ if(voiceMode){
+  var emb=kag.ftag.master_tag.emb;
+  if(emb&&typeof emb.start==="function"&&!emb.start.__iaVoiceName){
+   var baseEmb=emb.start;
+   var wrapEmb=function(pm){
+    if(!pm||typeof pm.exp!=="string"||pm.exp.trim()!=="sf.name")return baseEmb.apply(this,arguments);
+    nameDepth++;try{return baseEmb.apply(this,arguments);}finally{nameDepth--;}
+   };
+   wrapEmb.__iaVoiceName=true;emb.start=wrapEmb;hooks++;
+  }
+ }
  var fields={text:"val",glink:"text",button:"text",ptext:"text"};
  for(var tag in fields)(function(tag,field){
   var obj=kag.ftag.master_tag[tag];if(!obj||typeof obj.start!=="function"||obj.start.__iaTyranoNative)return;
@@ -101,13 +147,14 @@ function install(kag){
    var self=this,args=Array.prototype.slice.call(arguments),stat=kag.stat||{},ftag=kag.ftag;
    if(!pm||stat.is_script===true||stat.is_script==="true")return original.apply(self,args);
    var serial=tag==="text"?++dialogSerial:dialogSerial;
+   if(tag==="text"&&voiceMode&&nameDepth)return original.apply(self,args);
    var raw=pm[field];if(typeof raw!=="string")return original.apply(self,args);
    var s=raw.trim(),l=lang(s);if(!l)return original.apply(self,args);
    var k=key(l,s),index=ftag.current_order_index,scenario=stat.current_scenario;
    function draw(t){
     if(valid(t,s)){
      var copy={};for(var x in pm)if(Object.prototype.hasOwnProperty.call(pm,x))copy[x]=pm[x];
-     copy[field]=raw.replace(s,function(){return t;});args[0]=copy;applied++;
+     copy[field]=raw.replace(s,function(){return t;});args[0]=copy;applied++;if(tag==="text"&&voiceText(s))voiceApplied++;
     }else fallback++;
     if(tag==="text")nativeFit(kag);
     // Exactly one native invocation. No replay, scenario jumps or invented UI.
@@ -124,7 +171,7 @@ function install(kag){
    // A short bounded demand window, not an artificial pause at launch.
    // On a miss, let the original game continue. Late replacement is only
    // possible on an exact visible native text node.
-   timer=setTimeout(function(){resume(null);},tag==="glink"||tag==="button"?850:600);
+   timer=setTimeout(function(){resume(null);},tag==="glink"||tag==="button"?850:voiceText(s)?220:600);
    request(l,s,resume);
   }
   wrapped.__iaTyranoNative=true;obj.start=wrapped;hooks++;
@@ -184,18 +231,20 @@ function update(v){
  if(box){
   box.style.padding=expanded?"8px":"4px 8px";
   box.textContent="IA Traductora | TYRANO | F10"+(expanded?
-   "\nV7 · EXE ORIGINAL · "+(info.profile||"nativo")+"\nConexión: "+(hooks?"activa":"esperando etiquetas")+" · Hooks "+hooks+
+   "\nV8 · EXE ORIGINAL · "+(info.profile||"nativo")+"\nConexión: "+(hooks?"activa":"esperando etiquetas")+" · Hooks "+hooks+
    "\nCatálogo "+(info.catalog||0)+" · Opciones "+(info.choices||0)+
    "\nOPUS "+(info.ready||0)+" · Aplicados "+applied+" · Refrescos "+refreshed+
    "\nOriginales "+fallback+" · Prioridad "+(info.live||0)+
    "\nGráficos "+(info.ui||0)+"/"+(info.ui_candidates||0)+" · Revisados "+(info.ui_processed||0)+
    "\nOCR "+(info.ui_ocr||"preparando")+" · Errores "+(info.ui_error||0)+
+   (voiceMode?"\nVoz nativa "+(info.voice_catalog||0)+" · Aplicados "+voiceApplied+" · Refrescos "+voiceRefreshed:"")+
    "\nOmitidos por seguridad "+(info.ui_skipped||0)+(info.prepare_error?"\nPreparación: "+info.prepare_error:"")+
    "\nSin copias del juego · sin cuadros externos":"");
  }
 }
 window.__iaNativeTyrano={
- drain:function(){find();debug();return {requests:requests.splice(0,40),hooks:hooks,applied:applied,refreshed:refreshed};},
+ drain:function(){find();debug();return {requests:requests.splice(0,40),hooks:hooks,applied:applied,refreshed:refreshed,voice_applied:voiceApplied,voice_refreshed:voiceRefreshed};},
+ configure:function(enabled){voiceMode=enabled===true;find();update(info);},
  receive:receive,images:receiveImages,status:update
 };
 find();
