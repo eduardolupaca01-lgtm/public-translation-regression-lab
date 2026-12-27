@@ -2,6 +2,8 @@
 translated; scripts, branch targets, media, saves and the input package stay
 unchanged. A local WebView2 host supplies the browser version of the engine."""
 import hashlib
+import os
+import tempfile
 import json
 import re
 import unicodedata
@@ -128,7 +130,7 @@ GRAPHIC_FIELD=re.compile(r"""(?i)\b(?:graphic|enterimg|clickimg)\s*=\s*(?:"([^"\
 VISIBLE_INLINE={"l","p","r","br","wait","cm","ct","font","resetfont","ruby","delay","resetdelay","link","endlink","nowait","endnowait"}
 VISIBLE_TOKEN=re.compile(r"""\[([A-Za-z_][\w-]*)(?:[^\]"']|"[^"\r\n]*"|'[^'\r\n]*')*\]""")
 def language(s):
-    if not 1<=len(s)<=1800 or s.lstrip().startswith(("&","%")) or any(c in s for c in "<>[]{}\\\x00") or re.search(r"(?i)(?:https?://|file:|data:|\.ks\b)",s):
+    if not isinstance(s,str) or not 1<=len(s)<=1800 or s.lstrip().startswith(("&","%")) or any(c in s for c in "<>[]{}\\\x00") or re.search(r"(?i)(?:https?://|file:|data:|\.ks\b)",s):
         return None
     if re.search(r"[\u3040-\u30ff\u3400-\u9fff]",s):return "ja"
     if re.search(r"[A-Za-z]",s):return "en"
@@ -205,6 +207,45 @@ def catalog_tyrano(root,scenes,assets=None):
     return {"schema":"ia-tyrano-catalog-v1","records":records,"choices":len(choices),
             "limited":limited or len(items)>TYRANO_MAX_CATALOG,"graphics":sorted(graphics),
             "items":[{"source":lang,"text":text} for lang,text in items[:TYRANO_MAX_CATALOG]]}
+
+def cached_catalog_tyrano(root,scenes,assets=None):
+    # Cache per private, verified game copy. Fingerprint all scene paths,
+    # sizes and modification times; never share across games or versions.
+    directory=root/"IA Traductora"/".local"/"Rpg"/"cache"
+    if not directory.is_dir() or directory.is_symlink() or not directory.resolve().is_relative_to(root):
+        return catalog_tyrano(root,scenes,assets)
+    cache=directory/"tyrano-catalog-v5.json"
+    fingerprint=hashlib.sha256(b"tyrano-catalog-v5-r1")
+    try:
+        for f in sorted(scenes.rglob("*.ks")):
+            relative=f.relative_to(root).as_posix()
+            info=f.stat()
+            fingerprint.update(f"{relative}\0{info.st_size}\0{info.st_mtime_ns}\n".encode("utf8"))
+        if assets is not None:
+            for name in sorted(assets):fingerprint.update(name.encode("utf8")+b"\0")
+        digest=fingerprint.hexdigest()
+        if cache.is_file() and not cache.is_symlink() and cache.stat().st_size<96*1024*1024:
+            saved=json.loads(cache.read_text("utf8"))
+            value=saved["inventory"]
+            items=value["items"];graphics=value["graphics"]
+            if (saved["fingerprint"]==digest and value["schema"]=="ia-tyrano-catalog-v1"
+                and len(items)<=TYRANO_MAX_CATALOG and len(graphics)<=12000
+                and all(isinstance(r,dict) and language(r.get("text",""))==r.get("source") and r.get("source") in ("en","ja") for r in items)
+                and all(safe_v2_name(n) and (assets is None or n in assets) for n in graphics)):
+                return value
+    except (ValueError,OSError,KeyError,TypeError,AttributeError):
+        digest=None
+    value=catalog_tyrano(root,scenes,assets)
+    if digest is not None:
+        try:
+            with tempfile.NamedTemporaryFile(dir=directory,delete=False,prefix=".tyrano-catalog-",mode="w",encoding="utf8") as stream:
+                name=Path(stream.name)
+                json.dump({"fingerprint":digest,"inventory":value},stream,ensure_ascii=False)
+            try:os.replace(name,cache)
+            finally:
+                if name.exists():name.unlink()
+        except OSError:pass
+    return value
 
 # Script is shipped as a module literal for PyInstaller (no runtime file or
 # game-owned JS is trusted as an adapter). Replaced only with session token.
@@ -333,7 +374,7 @@ function snapshot(){return {hooks,catalog,catalog_choices:catalogChoices,ready,d
 window.__iaTyranoSnapshot=snapshot;
 function refresh() {
  const box=document.getElementById("ia-tyrano-debug");
- if(box)box.textContent="IA Traductora | TYRANO | F10\nConexión nativa: "+(hooks?"activa ("+hooks+")":"buscando")+
+ if(box)box.textContent="IA Traductora | TYRANO | F10\nTYRANO V5 · Texto nativo\nConexión nativa: "+(hooks?"activa ("+hooks+")":"buscando")+
   "\nCatálogo: "+catalog+" · opciones: "+catalogChoices+"\nOPUS listas: "+ready+
   "\nDiálogos: "+dialogs+" · opciones: "+choices+"\nOriginales: "+fallback+" · errores: "+failures+"\nCaja ampliada: "+layout;
 }

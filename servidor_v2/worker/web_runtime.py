@@ -10,6 +10,7 @@ import mimetypes
 import re
 import stat
 import threading
+import time
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 from http.server import ThreadingHTTPServer
@@ -331,10 +332,11 @@ def make_web_handler(service,base_factory):
     tyrano=getattr(service,"tyrano",False)
     graphics=None
     if tyrano:
-        from tyrano_runtime import tyrano_profile, catalog_tyrano, tyrano_path, load_tyrano_assets, tyrano_known_asset, TYRANO_ADAPTER, TYRANO_CSP
+        from tyrano_runtime import tyrano_profile, cached_catalog_tyrano, tyrano_path, load_tyrano_assets, tyrano_known_asset, TYRANO_ADAPTER, TYRANO_CSP
+        start=time.monotonic()
         root,index,scenes=tyrano_profile(service.content)
         assets=load_tyrano_assets(root)
-        inventory=catalog_tyrano(root,scenes,assets)
+        inventory=cached_catalog_tyrano(root,scenes,assets)
         adapter,policy=TYRANO_ADAPTER,TYRANO_CSP
         from tyrano_ui_images import UIImageWorker
         graphics=UIImageWorker(root,assets,set(inventory.get("graphics",[])),service)
@@ -342,7 +344,7 @@ def make_web_handler(service,base_factory):
         graphics.start()
         # Prepare initial menu assets for at most 15s. Cache hits do
         # not sleep; unfinished images continue asynchronously.
-        if graphics.first:graphics.done.wait(15)
+        if graphics.first:graphics.done.wait(max(0,15-(time.monotonic()-start)))
     else:
         root,index,modules=web_profile(service.content)
         inventory=catalog(modules)

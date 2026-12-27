@@ -2,7 +2,7 @@ import tempfile, sys, unittest
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"worker"))
 from PIL import Image, ImageDraw
-from tyrano_ui_images import paint, selected_assets, group_key, UIImageWorker, font_at
+from tyrano_ui_images import paint, selected_assets, group_key, UIImageWorker, font_at, OCR, normalized
 
 class FixtureOCR:
     def __init__(self,labels):self.labels=iter(labels)
@@ -31,6 +31,9 @@ class TestUI(unittest.TestCase):
         self.assertNotEqual(im.tobytes(),out.tobytes())
         self.assertEqual(im.crop((0,0,160,8)).tobytes(),out.crop((0,0,160,8)).tobytes())
         self.assertEqual(im.crop((0,38,160,45)).tobytes(),out.crop((0,38,160,45)).tobytes())
+    def test_adjacent_icon_not_erased(self):
+        im,box=self.image();ImageDraw.Draw(im).rectangle((22,13,36,24),fill=(14,220,35,255))
+        self.assertIsNone(paint(im,box,"GUARDAR"))
     def test_pair_publish_and_reject_partial(self):
         for label2,want in [("SAVE",2),("LOAD",0)]:
             with tempfile.TemporaryDirectory() as tmp:
@@ -47,6 +50,18 @@ class TestUI(unittest.TestCase):
                 self.assertEqual(originals,{n:(root/n).read_bytes() for n in assets})
                 if want:
                     with Image.open(worker.file("data/image/button/save.png")) as rendered:self.assertEqual(rendered.size,img.size)
+    @unittest.skipUnless(sys.platform=="win32","Windows WinRT OCR")
+    def test_windows_ocr_on_synthetic_button(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            img=Image.new("RGBA",(300,75),(0,0,0,255))
+            ImageDraw.Draw(img).text((75,20),"SAVE",font=font_at(30),fill=(255,255,255,255))
+            engine=OCR()
+            try:
+                try:found=engine.recognize(img,Path(tmp))
+                except OSError:self.skipTest("Windows OCR language unavailable")
+                self.assertIsNotNone(found)
+                self.assertEqual(normalized(found[0]),"SAVE")
+            finally:engine.close()
     def test_animated_and_background_excluded(self):
         self.assertEqual(selected_assets({"data/image/button/background.png","data/image/room/door.png"},set()),[])
 if __name__=="__main__":unittest.main()

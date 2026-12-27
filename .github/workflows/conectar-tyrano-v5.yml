@@ -78,7 +78,8 @@ jobs:
           python -m unittest discover -s tests -p test_tyrano_ui_images.py -v
           python -m unittest discover -s tests -p test_tyrano_catalog_v5.py -v
           python -m unittest discover -s tests -p test_tyrano_runtime.py -v
-          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name IATraductoraTyrano --distpath dist-tyrano-v5 --workpath build-tyrano-v5 --specpath spec-tyrano-v5 --hidden-import tyrano_runtime --hidden-import tyrano_ui_images --add-data "worker/tyrano_ui_ocr.ps1;." --collect-all ctranslate2 --collect-all sentencepiece worker/IATraductora.py
+          $ocr=(Resolve-Path worker/tyrano_ui_ocr.ps1).Path
+          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name IATraductoraTyrano --distpath dist-tyrano-v5 --workpath build-tyrano-v5 --specpath spec-tyrano-v5 --hidden-import tyrano_runtime --hidden-import tyrano_ui_images --add-data "$ocr;." --collect-all ctranslate2 --collect-all sentencepiece worker/IATraductora.py
           "TYRANO_V5_WORKER=$(Resolve-Path dist-tyrano-v5/IATraductoraTyrano.exe)" >> $env:GITHUB_ENV
       - name: Compilar Servidor.exe con 27 motores
         working-directory: servidor_v2

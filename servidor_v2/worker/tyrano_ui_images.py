@@ -134,7 +134,12 @@ def paint(img,box,translation):
         f=(y-t+1)/(b-t+1)
         for x in range(l,r):
             bg=tuple(round(a*(1-f)+z*f) for a,z in zip(top[x-l],bottom[x-l]))
-            orig=pixels[x,y];out[x,y]=bg
+            orig=pixels[x,y]
+            # Enlarging the label must not erase an icon, border, or
+            # separate lettering beside it. Abort if the extra region
+            # differs substantially from its inferred native background.
+            if (x<x0-pad or x>=x1+pad) and delta(orig,bg)>48:return None
+            out[x,y]=bg
             if x0<=x<x1 and y0<=y<y1 and orig[3]>=100 and delta(orig,bg)>=65:
                 colors.append(orig);residual.append(delta(orig,bg))
     if len(colors)<max(5,(x1-x0)*(y1-y0)*.045):return None
