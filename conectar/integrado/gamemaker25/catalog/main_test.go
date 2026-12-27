@@ -8,7 +8,7 @@ import (
  "testing"
  "pgmm-catalog/internal/twofish"
 )
-var fixture=[]byte(`{"version":"1.0.5","gameInformation":{"mainLanguage":"en_US","language":["en_US"]},"textList":[{"id":99,"folder":true,"name":"tutorial","children":[{"id":1,"fontId":2,"text":{"en_US":"Hello traveller\nNext","ja_JP":"こんにちは"}},{"id":2,"fontId":2,"text":{"en_US":"Save"}}]}],"fontList":[{"id":2,"imageFontFlag":false,"letterLayout":""}],"objectList":[{"script":"not display text"}]}`)
+var fixture=[]byte(`{"version":"1.0.5","gameInformation":{"mainLanguage":"en_US","language":["en_US"]},"textList":[{"id":99,"folder":true,"name":"tutorial","children":[{"id":1,"fontId":2,"text":{"en_US":"Hello traveller\nNext","ja_JP":"こんにちは"}},{"id":2,"fontId":2,"text":{"en_US":"Save"}}]}],"fontList":[{"id":2,"imageFontFlag":false,"letterLayout":""}],"objectList":[{"messageShow":{"textFlag":true,"textId":1,"windowWidth":500,"windowHeight":160,"leftRightMargin":10,"topBottomMargin":8},"script":"not display text"}]}`)
 func weakEncrypt(a []byte)[]byte{
  out:=make([]byte,len(a));prev:=iv
  for i:=0;i<len(a);i+=16{for j,k:=range inverse{out[i+k]=a[i+j]^prev[j]};prev=out[i:i+16]}
@@ -26,7 +26,7 @@ func encrypted(k []byte)[]byte{
 }
 func TestScan(t *testing.T){
  for _,k:=range [][]byte{nil,[]byte("abcde"),[]byte("neutrallongkey!"),[]byte("longer-neutral-test-key")}{raw,info:=fixture,[]byte(nil);if k!=nil{raw=encrypted(k);info=infoKey(k)}
- r,e:=scan(raw,info);if e!=nil||len(r.Rows)!=3||r.Rows[0].Group!="tutorial"||r.Rows[0].Text!="Hello traveller\nNext"||r.Fonts!=1||r.BitmapFonts!=0{t.Fatalf("scan %d: %v %#v",len(k),e,r)}
+ r,e:=scan(raw,info);if e!=nil||len(r.Rows)!=3||r.Rows[0].Group!="tutorial"||r.Rows[0].Text!="Hello traveller\nNext"||r.Fonts!=1||r.BitmapFonts!=0||r.Rows[0].Width!=480||r.Rows[0].Height!=144{t.Fatalf("scan %d: %v %#v",len(k),e,r)}
  }
 }
 func TestInvalid(t *testing.T){

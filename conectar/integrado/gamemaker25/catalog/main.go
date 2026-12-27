@@ -40,18 +40,21 @@ func decode(raw,info []byte)([]byte,string,error){
  }
  return bytes.TrimPrefix(out[:n],[]byte{0xef,0xbb,0xbf}),kind,nil
 }
-type textNode struct{ID int `json:"id"`;Name string `json:"name"`;Folder bool `json:"folder"`;FontID int `json:"fontId"`;Children []textNode `json:"children"`;Text map[string]string `json:"text"`}
-type fontNode struct{ID int `json:"id"`;Folder bool `json:"folder"`;Children []fontNode `json:"children"`;Image bool `json:"imageFontFlag"`;Letter string `json:"letterLayout"`;TTF string `json:"ttfName"`}
-type row struct{ID int `json:"id"`;FontID int `json:"font_id"`;Name string `json:"name"`;Group string `json:"group"`;Locale string `json:"locale"`;Text string `json:"text"`}
-type result struct{Schema string `json:"schema"`;Version string `json:"version"`;Format string `json:"format"`;Main string `json:"main"`;Rows []row `json:"rows"`;Fonts int `json:"fonts"`;BitmapFonts int `json:"bitmap_fonts"`;Layouts int `json:"letter_layouts"`}
+type textNode struct{LetterSpacing int `json:"letterSpacing"`;LineSpacing int `json:"lineSpacing"`;ID int `json:"id"`;Name string `json:"name"`;Folder bool `json:"folder"`;FontID int `json:"fontId"`;Children []textNode `json:"children"`;Text map[string]string `json:"text"`}
+type fontSpec struct{Name string `json:"name"`;Size int `json:"size"`;Image bool `json:"image"`}
+type fontSetting struct{Name string `json:"fontName"`;Size int `json:"fontSize"`;Image bool `json:"imageFontFlag"`;Letter string `json:"letterLayout"`}
+type fontNode struct{Name string `json:"fontName"`;Size int `json:"fontSize"`;Locale map[string]fontSetting `json:"localeSettings"`;ID int `json:"id"`;Folder bool `json:"folder"`;Children []fontNode `json:"children"`;Image bool `json:"imageFontFlag"`;Letter string `json:"letterLayout"`;TTF string `json:"ttfName"`}
+type row struct{Width int `json:"width,omitempty"`;Height int `json:"height,omitempty"`;LetterSpacing int `json:"letter_spacing"`;LineSpacing int `json:"line_spacing"`;ID int `json:"id"`;FontID int `json:"font_id"`;Name string `json:"name"`;Group string `json:"group"`;Locale string `json:"locale"`;Text string `json:"text"`}
+type result struct{ScreenWidth int `json:"screen_width"`;ScreenHeight int `json:"screen_height"`;FontSpecs map[int]fontSpec `json:"font_specs"`;Schema string `json:"schema"`;Version string `json:"version"`;Format string `json:"format"`;Main string `json:"main"`;Rows []row `json:"rows"`;Fonts int `json:"fonts"`;BitmapFonts int `json:"bitmap_fonts"`;Layouts int `json:"letter_layouts"`}
 func scan(raw,info []byte)(result,error){
- out:=result{Schema:"ia-pgmm-text-v1",Rows:[]row{}}
+ out:=result{Schema:"ia-pgmm-text-v2",Rows:[]row{},FontSpecs:map[int]fontSpec{}}
  d,fmt_,e:=decode(raw,info);if e!=nil{return out,e};out.Format=fmt_
- var p struct{Version string `json:"version"`;GameInformation struct{Main string `json:"mainLanguage"`;Languages []string `json:"language"`} `json:"gameInformation"`;Texts []textNode `json:"textList"`;Fonts []fontNode `json:"fontList"`}
+ var p struct{ScreenWidth int `json:"screenWidth"`;ScreenHeight int `json:"screenHeight"`;Version string `json:"version"`;GameInformation struct{Main string `json:"mainLanguage"`;Languages []string `json:"language"`} `json:"gameInformation"`;Texts []textNode `json:"textList"`;Fonts []fontNode `json:"fontList"`}
  if len(d)==0||d[0]!='{'&&d[0]!=' '&&d[0]!='\n'&&d[0]!='\r'&&d[0]!='\t'{return out,errors.New("PGMM_PROJECT_SIGNATURE")}
  if e=json.Unmarshal(d,&p);e!=nil{return out,errors.New("PGMM_PROJECT_JSON")}
  if p.Version==""||p.Texts==nil||len(p.Fonts)==0||p.GameInformation.Main=="" {return out,errors.New("PGMM_PROJECT_SCHEMA")}
- out.Version=p.Version;out.Main=p.GameInformation.Main
+ out.Version=p.Version;out.Main=p.GameInformation.Main;out.ScreenWidth=p.ScreenWidth;out.ScreenHeight=p.ScreenHeight
+ limits:=messageLimits(d)
  seen:=map[string]bool{}
  var visit func([]textNode,string,int)error
  visit=func(a []textNode,group string,depth int)error{if depth>32{return errors.New("PGMM_DEPTH")};for _,v:=range a{
@@ -59,15 +62,28 @@ func scan(raw,info []byte)(result,error){
   if v.ID<0||len(v.Text)>24{return errors.New("PGMM_TEXT_SCHEMA")}
   for _,locale:=range []string{"en_US","ja_JP"}{s,ok:=v.Text[locale];if !ok||strings.TrimSpace(s)==""{continue};if len(s)>65536||!utf8.ValidString(s)||strings.ContainsRune(s,0){return errors.New("PGMM_TEXT_LIMIT")}
    k:=fmt.Sprintf("%d/%s",v.ID,locale);if seen[k]{return errors.New("PGMM_TEXT_DUPLICATE")};seen[k]=true
-   out.Rows=append(out.Rows,row{v.ID,v.FontID,v.Name,group,locale,s});if len(out.Rows)>50000{return errors.New("PGMM_TEXT_COUNT")}
+   q:=limits[v.ID];out.Rows=append(out.Rows,row{Width:q[0],Height:q[1],LetterSpacing:v.LetterSpacing,LineSpacing:v.LineSpacing,ID:v.ID,FontID:v.FontID,Name:v.Name,Group:group,Locale:locale,Text:s});if len(out.Rows)>50000{return errors.New("PGMM_TEXT_COUNT")}
   }
  };return nil}
  if e=visit(p.Texts,"",0);e!=nil{return out,e}
  var fonts func([]fontNode,int)
- fonts=func(a []fontNode,depth int){if depth>32{return};for _,v:=range a{if v.Folder{fonts(v.Children,depth+1);continue};out.Fonts++;if v.Image{out.BitmapFonts++};if v.Letter!=""{out.Layouts++}}}
+ fonts=func(a []fontNode,depth int){if depth>32{return};for _,v:=range a{if v.Folder{fonts(v.Children,depth+1);continue};out.Fonts++;f:=fontSetting{Name:v.Name,Size:v.Size,Image:v.Image,Letter:v.Letter};if local,ok:=v.Locale[p.GameInformation.Main];ok{f=local};out.FontSpecs[v.ID]=fontSpec{f.Name,f.Size,f.Image};if f.Image{out.BitmapFonts++};if f.Letter!=""{out.Layouts++}}}
  fonts(p.Fonts,0)
  if len(out.Rows)==0{return out,errors.New("PGMM_NO_SUPPORTED_TEXT")}
  return out,nil
+}
+// Native messageShow configurations provide actual window limits. The JSON
+// document is already validated; decode only matching object values, without
+// materializing huge unrelated scene/animation resources.
+func messageLimits(d []byte)map[int][2]int{
+ out:=map[int][2]int{};key:=[]byte(`"messageShow"`);at:=0
+ for at<len(d){p:=bytes.Index(d[at:],key);if p<0{break};at+=p+len(key)
+  b:=bytes.TrimLeft(d[at:]," \r\n\t");if len(b)==0||b[0]!=':'{continue};b=bytes.TrimLeft(b[1:]," \r\n\t");if len(b)==0||b[0]!='{'{continue}
+  var m struct{ID int `json:"textId"`;Flag bool `json:"textFlag"`;W int `json:"windowWidth"`;H int `json:"windowHeight"`;LR int `json:"leftRightMargin"`;TB int `json:"topBottomMargin"`}
+  if json.NewDecoder(bytes.NewReader(b)).Decode(&m)!=nil||!m.Flag||m.ID<0||m.W<=0||m.H<=0{continue}
+  w,h:=m.W-2*m.LR,m.H-2*m.TB;if w<40||h<20||w>8192||h>8192{continue}
+  q:=out[m.ID];if q[0]==0||w<q[0]{q[0]=w};if q[1]==0||h<q[1]{q[1]=h};out[m.ID]=q
+ };return out
 }
 func read(path string,max int64)([]byte,error){f,e:=os.Open(path);if e!=nil{return nil,e};defer f.Close();s,e:=f.Stat();if e!=nil||!s.Mode().IsRegular()||s.Size()>max{return nil,errors.New("PGMM_RESOURCE_LIMIT")};b,e:=io.ReadAll(io.LimitReader(f,max+1));if e!=nil||int64(len(b))>max{return nil,errors.New("PGMM_READ")};return b,nil}
 func main(){if len(os.Args)!=2{fmt.Fprintln(os.Stderr,"PGMM_SCAN_ARGS");os.Exit(2)}

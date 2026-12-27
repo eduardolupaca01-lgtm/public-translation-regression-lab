@@ -21,7 +21,7 @@ import (
 var gamemakerLauncherBytes []byte
 const pgEntry="Game Maker IA.exe"
 const pgReceipt=".ia-gamemaker-install-v1"
-const pgRevision="gamemaker-v0.1"
+const pgRevision="gamemaker-v0.2"
 type pgInfo struct{Format string; Bytes int64}
 func pgProbe(game string)(pgInfo,error){
  var r pgInfo
@@ -40,7 +40,7 @@ func pgProbe(game string)(pgInfo,error){
  if bytes.HasPrefix(b,[]byte("enc")){r.Format="enc"}else if bytes.HasPrefix(b,[]byte("{")){r.Format="JSON"}else{return r,errors.New("IA_GAME_MAKER_FORMATO")}
  r.Bytes=s.Size();return r,nil
 }
-func pgSummary(r pgInfo)string{return fmt.Sprintf("Game Maker · Pixel Game Maker MV x86, TextData nativo · %s · %.1f MiB. V0.1. OPUS local, sin modificar el proyecto ni el ejecutable.",r.Format,float64(r.Bytes)/(1024*1024))}
+func pgSummary(r pgInfo)string{return fmt.Sprintf("Game Maker · Pixel Game Maker MV x86, TextData nativo · %s · %.1f MiB. V0.2. Glifos ES y ajuste por palabras. OPUS local, originales intactos.",r.Format,float64(r.Bytes)/(1024*1024))}
 func pgSide(root string,create bool)(string,error){
  for _,n:=range []string{"IA Traductora",".local","GAMEMAKER"}{
   root=filepath.Join(root,n);if create{if e:=os.Mkdir(root,0700);e!=nil&&!os.IsExist(e){return "",e}}
@@ -60,16 +60,32 @@ func pgInstall(game string)(string,error){
  for k,p:=range map[string]string{"game_sha256":game,"cocos_sha256":filepath.Join(root,"libcocos2d.dll"),"project_sha256":filepath.Join(root,"Resources","data","project.json"),"info_sha256":filepath.Join(root,"Resources","data","info.json")}{
   v:=chimeFileHash(p);if v==""{return "",errors.New("IA_GAME_MAKER_HASH")};rec[k]=v
  }
- expected,e:=json.Marshal(rec);if e!=nil{return "",e};pp:=filepath.Join(root,pgEntry);rp:=filepath.Join(root,pgReceipt);installed:=false
- if _,x:=os.Lstat(pp);x==nil{if !chimeRegular(pp)||chimeFileHash(pp)!=rec["launcher_sha256"]{return "",errors.New("IA_GAME_MAKER_ENTRADA_AJENA")};installed=true}else if !os.IsNotExist(x){return "",x}
- if _,x:=os.Lstat(rp);x==nil{if !installed||!chimeRegular(rp)||chimeFileHash(rp)!=chimeSHA(expected){return "",errors.New("IA_GAME_MAKER_RECIBO_AJENO")}}else if !os.IsNotExist(x)||installed{return "",errors.New("IA_GAME_MAKER_RECIBO_INCOMPLETO")}
+ expected,e:=json.Marshal(rec);if e!=nil{return "",e};pp:=filepath.Join(root,pgEntry);rp:=filepath.Join(root,pgReceipt);installed,upgrade:=false,false
+ oldRec:=map[string]any{};for k,v:=range rec{oldRec[k]=v};oldRec["revision"]="gamemaker-v0.1";oldRec["launcher_sha256"]=pgV01SHA
+ previous,e:=json.Marshal(oldRec);if e!=nil{return "",e}
+ if _,x:=os.Lstat(pp);x==nil{
+  if !chimeRegular(pp){return "",errors.New("IA_GAME_MAKER_ENTRADA_AJENA")}
+  got:=chimeFileHash(pp);if got==rec["launcher_sha256"]{installed=true}else if got==pgV01SHA{upgrade=true}else{return "",errors.New("IA_GAME_MAKER_ENTRADA_AJENA")}
+ }else if !os.IsNotExist(x){return "",x}
+ if _,x:=os.Lstat(rp);x==nil{
+  if !chimeRegular(rp){return "",errors.New("IA_GAME_MAKER_RECIBO_AJENO")}
+  got:=chimeFileHash(rp);if (installed&&got!=chimeSHA(expected))||(upgrade&&got!=chimeSHA(previous))||(!installed&&!upgrade){return "",errors.New("IA_GAME_MAKER_RECIBO_AJENO")}
+ }else if !os.IsNotExist(x)||installed||upgrade{return "",errors.New("IA_GAME_MAKER_RECIBO_INCOMPLETO")}
  side,e:=pgSide(root,true);if e!=nil{return "",e}
  self,e:=os.Executable();if e!=nil{return "",e};pkg,e:=readPackage(self);if e!=nil{return "",e};defer pkg.Close()
  if e=chimeInstallEngine(side,pkg);e!=nil{return "",e}
  if !installed{
   if e=kiriClosed(game);e!=nil{return "",errors.New("IA_GAME_MAKER_JUEGO_ABIERTO")}
-  if e=cnEscribe(pp,gamemakerLauncherBytes);e!=nil{return "",e}
-  if e=cnEscribe(rp,expected);e!=nil{if chimeFileHash(pp)==rec["launcher_sha256"]{os.Remove(pp)};return "",e}
+  if upgrade{
+   old,e:=os.ReadFile(pp);if e!=nil||chimeSHA(old)!=pgV01SHA||chimeFileHash(rp)!=chimeSHA(previous){return "",errors.New("IA_GAME_MAKER_ANTERIOR_HASH")}
+   backup:=filepath.Join(side,"GameMaker-"+pgV01SHA[:16]+".bak")
+   if _,x:=os.Lstat(backup);x==nil{if !chimeRegular(backup)||chimeFileHash(backup)!=pgV01SHA{return "",errors.New("IA_GAME_MAKER_RESPALDO_AJENO")}}else if os.IsNotExist(x){if e=cnEscribe(backup,old);e!=nil{return "",e}}else{return "",x}
+   if e=chimeAtomic(pp,gamemakerLauncherBytes);e!=nil{return "",e}
+   if e=chimeAtomic(rp,expected);e!=nil{_ = chimeAtomic(pp,old);return "",e}
+  }else{
+   if e=cnEscribe(pp,gamemakerLauncherBytes);e!=nil{return "",e}
+   if e=cnEscribe(rp,expected);e!=nil{if chimeFileHash(pp)==rec["launcher_sha256"]{os.Remove(pp)};return "",e}
+  }
  }
  // Prefetch is an independent, single-instance process. Never wait for OPUS
  // in the server UI or in the game. Closing the server leaves preparation on.
@@ -87,7 +103,7 @@ func pgReport(game string)string{
 }
 func pgStart(ui *iaUI){
  if !ui.nexasActive||ui.nexasFile==""||ui.busy{return}
- q:="Cierra el juego. Se instalará Game Maker IA.exe, OPUS local y un puente de texto nativo para Pixel Game Maker MV x86. Los originales no se modifican. La preparación se realiza en segundo plano. F10 muestra conexión y reemplazos. Shift abre el original sin puente. Si falta traducción, se conserva el texto original. V0.1 experimental: no edita imágenes. ¿Continuar?"
+ q:="Cierra el juego. Se instalará Game Maker IA.exe, OPUS local y un puente de texto nativo para Pixel Game Maker MV x86. Los originales no se modifican. La preparación se realiza en segundo plano. F10 muestra conexión y reemplazos. Shift abre el original sin puente. Si falta traducción, se conserva el texto original. V0.2 corrige los glifos españoles y ajusta palabras al ancho; conserva memoria V0.1. No edita imágenes. ¿Continuar?"
  yes,_,_:=iaUser32.NewProc("MessageBoxW").Call(ui.hwnd,uintptr(unsafe.Pointer(iaUTF16(q))),uintptr(unsafe.Pointer(iaUTF16("Servidor · GAME MAKER"))),0x24|0x100);if yes!=6{return}
  game:=ui.nexasFile;ui.busy=true;ui.nexasOutput="";iaRefreshNEXAS(ui);iaSet(ui.nexasStatus,"Verificando perfil y OPUS local...")
  go func(){

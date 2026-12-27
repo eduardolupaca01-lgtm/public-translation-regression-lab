@@ -28,3 +28,19 @@ executables are included in this source tree.
   native bridge, late cache arrival, unknown string passthrough, neutral
   encrypted JSON vectors, the 25 Win32 controls, and exact preservation
   of the previous 243-file payload plus embedded launchers.
+
+## V0.2 — typography and layout
+
+The original game font may contain cmap entries whose TrueType glyph
+outlines are empty. The adapter checks actual outlines, builds new local
+Spanish glyphs from the base letters and accent shapes, and redirects the
+exported FontData::getFontName call to a new, separately named TTF in the
+game font directory. No original font or game resource is overwritten.
+Word wrapping uses font advances, letter/line spacing, native messageShow
+geometry when present, and a conservative logical-screen estimate for
+unbounded plugin dialogues. Unknown layouts and bitmap fonts remain
+experimental. Reflow may add native size tags only for confirmed native
+messageShow boxes when necessary. Original control tokens are preserved.
+V0.1 memory and original game files are retained; upgrade only after
+verifying the previous launcher and exact receipt. The old IA entry is
+backed up separately.

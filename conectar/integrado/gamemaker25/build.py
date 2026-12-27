@@ -21,7 +21,7 @@ import menu25
 from build_server22 import launcher_bytes
 from integrar import overlay,ui,run
 from overlay22 import apply
-BASE_SHA="8d28732777263d874831f00c8ced604e8bcff278835a94b16a9bced06640f358"
+BASE_SHA="c7009e873e06330d182c601fe88b1303bb6c038b75da81e0886006c98cb84452"
 def verify_catalog(base,head):
  raw=head.read_bytes();key=b'[{"Arch":"x86","ArchiveSHA256":'
  assert raw.count(key)==1
@@ -88,6 +88,9 @@ def build():
  assert kiri[:2]==b"MZ"
  (ui/"kirikiri24.bin").write_bytes(kiri)
  print("KIRIKIRI24_BASE_WOLF41_IDENTICAL",hashlib.sha256(wolf).hexdigest(),flush=True)
+ prior_pg=launcher_bytes(head,"main.gamemakerLauncherBytes");prior_pg_sha=hashlib.sha256(prior_pg).hexdigest()
+ assert prior_pg_sha=="56a8fbc192ca6b95bb01925fde25a4086f8858d748bbfcf4b02b5a629029f033"
+ (ui/"gamemaker_v01_pin_generated.go").write_text('package main\nconst pgV01SHA = "'+prior_pg_sha+'"\n',"utf8")
  pgmm=Path(os.environ["PGMM_LAUNCHER"]).read_bytes();assert pgmm[:2]==b"MZ"
  (ui/"gamemaker25.bin").write_bytes(pgmm)
  dest=out/"Servidor.exe";run("go","build","-trimpath","-ldflags",f"-H=windowsgui -X main.flashWorkerPin={worker_pin} -X main.srpgWorkerPin={worker_pin}","-o",dest,"./cmd/servidor")
