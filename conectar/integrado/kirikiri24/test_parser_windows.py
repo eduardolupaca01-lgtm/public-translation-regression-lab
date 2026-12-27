@@ -22,8 +22,14 @@ class NeutralParser {
         return out;
     }
 }
+global.testWindow=new Window();
+global.testLayer=new Layer(global.testWindow,null);
+global.testLayer.setImageSize(480,240);
+global.testLayer.setSize(480,240);
+global.testWindow.visible=true;
 global.kag=%[conductor:new NeutralParser(),skipMode:0];
 global.checkOnce=function() {
+    ["in-timer"].save(System.exePath+"tick.txt");
     global.checkTimer.enabled=false;
     try {
         var p=global.kag.conductor;
@@ -57,7 +63,7 @@ def run(original,worker,locale=None):
                 time.sleep(.05)
             time.sleep(.15)
             diag=session.diagnostics()
-            print('KIRI_PARSER_STAGES',diag,flush=True)
+            print('KIRI_PARSER_STAGES',diag,proc.poll(),[p.name for p in root.iterdir()],flush=True)
             assert result.exists(),'KIRI_STARTUP'
             lines=decode(result.read_bytes()).splitlines()
             assert lines[0]=='OK' and lines[1]==lines[2] and lines[3]=='An unseen sentence.' and lines[4]=='1',lines
