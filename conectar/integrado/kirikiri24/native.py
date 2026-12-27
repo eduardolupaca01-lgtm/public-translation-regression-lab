@@ -251,7 +251,15 @@ class Session:
                 self.written.add(k);self.response_count+=1;self.pending.pop(k,None)
             elif time.monotonic()-started>30:self.pending.pop(k,None)
     def step(self):
-        if hasattr(self,"direct"):parser11.service(self)
+        if hasattr(self,"direct"):
+            parser11.service(self)
+            path=self.path/'direct-stats.txt'
+            if path.is_file():
+                try:
+                    v=self.read_input(path,256).splitlines()
+                    if len(v)==8 and all(x.isdigit() for x in v):
+                        self.direct_stats=dict(zip(('tag_calls','ch_tokens','renderer_bound','renderer_calls','renderer_applied','renderer_errors','late_hits','max_wait_ms'),map(int,v)))
+                except (OSError,ValueError):pass
         # Scene requests are small scripts written by engine; inputs have a
         # separate ready marker so no partial read can become a scenario.
         for p in list((self.path/'scenes').glob('sc*.src'))[:512]:
@@ -278,7 +286,7 @@ class Session:
         while not self.stop.is_set():
             try:self.step()
             except (OSError,ValueError):self.errors+=1
-            self.stop.wait(.016 if self.pending else .025)
+            self.stop.wait(.012 if hasattr(self,"direct") else .016 if self.pending else .025)
     def window_hint(self):
         try:
             p=self.path/'window.txt'
@@ -287,7 +295,7 @@ class Session:
             return int(value,0) if re.fullmatch(r'(?:[0-9]+|0[xX][0-9a-fA-F]+)',value) else 0
         except (OSError,ValueError):return 0
     def diagnostics(self):
-        return {'adapter':'parser' if hasattr(self,'direct') else 'kag','startup':(self.path/'start.ok').is_file(),'parser_loaded':(self.path/'parser.ok').is_file(),'handshake':(self.path/'bridge.ok').is_file(),'bridge_error':(self.path/'bridge.err').is_file(),'prepared':self.scene_count,'indexed':len(self.known),'responses':self.response_count,'memory_preloaded':len(self.preloaded),'prefetch':self.prefetch_count,'ipc_errors':self.errors,**self.stats}
+        return {'adapter':'parser' if hasattr(self,'direct') else 'kag','startup':(self.path/'start.ok').is_file(),'parser_loaded':(self.path/'parser.ok').is_file(),'handshake':(self.path/'bridge.ok').is_file(),'bridge_error':(self.path/'bridge.err').is_file(),'prepared':self.scene_count,'indexed':len(self.known),'responses':self.response_count,'memory_preloaded':len(self.preloaded),'prefetch':self.prefetch_count,'ipc_errors':self.errors,**self.stats,**getattr(self,'direct_stats',{}),**({'direct_pending':len(self.direct),'direct_expired':self.direct_expired} if hasattr(self,'direct') else {})}
     def close(self):
         self.stop.set()
         if hasattr(self,'thread'):self.thread.join(2)

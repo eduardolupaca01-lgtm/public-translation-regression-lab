@@ -27,9 +27,10 @@ if __name__=='__main__':
         locale=Locale(Path(os.environ['KIRIKIRI_LOCALE_ZIP']))
         try:
             live.attach(Work(side,worker))
-            live.add('Explore','choice-prefetch',high=True,urgent=True)
+            for source in ('Explore','Welcome, friend.','A new passage.'):
+                live.add(source,'choice-prefetch',high=True,urgent=True)
             for _ in range(250):
-                if live.lookup_native('Explore'):break
+                if all(live.lookup_native(source) for source in ('Explore','Welcome, friend.','A new passage.')):break
                 time.sleep(.05)
             run(Path(os.environ['KIRIKIRI_TEST_EXE']),live,locale,archive=True)
             assert live.count()['new']>=1

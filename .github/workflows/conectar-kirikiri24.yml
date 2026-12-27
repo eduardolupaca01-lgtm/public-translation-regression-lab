@@ -1,7 +1,7 @@
-name: Servidor 24 · KIRIKIRI V0.12
+name: Servidor 24 · KIRIKIRI V0.13
 on:
   push:
-    branches: [feature/kirikiri24-v012]
+    branches: [feature/kirikiri24-v013]
     paths: ['conectar/integrado/kirikiri24/**', '.github/workflows/conectar-kirikiri24.yml']
   workflow_dispatch:
 permissions:
@@ -58,7 +58,7 @@ jobs:
           "KIRIKIRI_LOCALE_ZIP=$locale" >> $env:GITHUB_ENV
           "KIRIKIRI_LOCALE_DLL=$(Join-Path $env:RUNNER_TEMP 'LECommonLibrary.dll')" >> $env:GITHUB_ENV
           "KIRIKIRI_LOCALE_PIN=$(Join-Path $env:RUNNER_TEMP 'locale-common.sha256')" >> $env:GITHUB_ENV
-      - name: Verificar exactamente Servidor 24 KIRIKIRI V0.11
+      - name: Verificar exactamente Servidor 24 KIRIKIRI V0.12
         env:
           GH_TOKEN: ${{ github.token }}
           IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
@@ -68,14 +68,14 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD)) { throw "locked" }
           $location=Join-Path $env:RUNNER_TEMP "base22-r22"
           New-Item -ItemType Directory -Path $location | Out-Null
-          gh run download 52054942795 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name Servidor-24-KIRIKIRI-V0.11-x64 --dir $location
+          gh run download 52056628011 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name Servidor-24-KIRIKIRI-V0.12-x64 --dir $location
           if ($LASTEXITCODE -ne 0) { throw "LATEST_UNITY21A_ARTIFACT_UNAVAILABLE" }
           $archive=Join-Path $location "Servidor.7z"
-          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'cf779b04980455d210945315f56a254adaff929c11f32c56594a77461700b6da') { throw "UNITY21A_ARCHIVE_HASH" }
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'a3053e7220b1e4d54e26a3342a169d42eebe83d9f7a9e55f0025df34ae8feb03') { throw "UNITY21A_ARCHIVE_HASH" }
           & "C:\Program Files\7-Zip\7z.exe" e "-p$env:IA_PASSWORD" "-o$location" -y $archive Servidor.exe | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "UNITY21A_DECRYPT" }
           $exe=Join-Path $location "Servidor.exe"
-          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne "76de470f9e6668823b68e84eb92920f10450d70e67cac66ccb7913aaa502b723") {throw "UNITY21A_EXE_HASH"}
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne "f6ec843086f8d78135572ea8460b9b878e74a05ea939ac9f1b375aa133ba8c52") {throw "UNITY21A_EXE_HASH"}
           "CN_SERVER=$exe" >> $env:GITHUB_ENV
           Write-Output "VERIFIED_EXACT22_UNITY21A_ARTIFACT"
       - name: Preparar la base para integrar Chime y Unreal y verificar los 22 motores
@@ -150,7 +150,7 @@ jobs:
           Get-FileHash Servidor.7z
       - uses: actions/upload-artifact@v4
         with:
-          name: Servidor-24-KIRIKIRI-V0.12-x64
+          name: Servidor-24-KIRIKIRI-V0.13-x64
           path: Servidor.7z
           if-no-files-found: error
           retention-days: 21

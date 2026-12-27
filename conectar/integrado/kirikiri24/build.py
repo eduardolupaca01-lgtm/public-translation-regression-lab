@@ -18,7 +18,7 @@ import menu24
 from build_server22 import launcher_bytes
 from integrar import overlay,ui,run
 from overlay22 import apply
-BASE_SHA="76de470f9e6668823b68e84eb92920f10450d70e67cac66ccb7913aaa502b723"
+BASE_SHA="f6ec843086f8d78135572ea8460b9b878e74a05ea939ac9f1b375aa133ba8c52"
 def verify_catalog(base,head):
  raw=head.read_bytes();key=b'[{"Arch":"x86","ArchiveSHA256":'
  assert raw.count(key)==1
@@ -64,8 +64,8 @@ def build():
  menu24.apply(ui)
  previous_kiri=launcher_bytes(head,"main.kirikiriLauncherBytes");assert previous_kiri[:2]==b"MZ"
  prior_kiri=hashlib.sha256(previous_kiri).hexdigest()
- (ui/"kirikiri_v11_pin_generated.go").write_text('package main\nconst kiriV04SHA = "c9381b0b65e7ef338630a61eda840a8ec7abe9c45a2f39fc47114ea4b4b0ca5d"\nconst kiriV05SHA = "66ae0c687b1285711105be12596ed8424f2187a4c59fd5e1752f649fd0aba562"\nconst kiriV06SHA = "e318b312490e10f3e16ec9ff81724c91bae592427ad85093e72bb8a66ade7fb3"\nconst kiriV07SHA = "e81eadcc955ce7d653978ffc89a91a9137f26c48672622d0123284b85eead64c"\nconst kiriV08SHA = "c070c0272d24e03974437a5a173e1204a0bb51e644b375976a542d3d63dcf526"\nconst kiriV09SHA = "c86cdfbe400954b41b1fd057115b548852e804bb24e062ff3878cdfd8ee57438"\nconst kiriV10SHA = "35fba5955756a83e1377017f4d1e2080505341d0a546c8f40c670c69efe4bf3c"\nconst kiriV11SHA = "'+prior_kiri+'"\n',"utf8")
- print("KIRIKIRI24_V11_LAUNCHER_PIN",prior_kiri,flush=True)
+ (ui/"kirikiri_v12_pin_generated.go").write_text('package main\nconst kiriV04SHA = "c9381b0b65e7ef338630a61eda840a8ec7abe9c45a2f39fc47114ea4b4b0ca5d"\nconst kiriV05SHA = "66ae0c687b1285711105be12596ed8424f2187a4c59fd5e1752f649fd0aba562"\nconst kiriV06SHA = "e318b312490e10f3e16ec9ff81724c91bae592427ad85093e72bb8a66ade7fb3"\nconst kiriV07SHA = "e81eadcc955ce7d653978ffc89a91a9137f26c48672622d0123284b85eead64c"\nconst kiriV08SHA = "c070c0272d24e03974437a5a173e1204a0bb51e644b375976a542d3d63dcf526"\nconst kiriV09SHA = "c86cdfbe400954b41b1fd057115b548852e804bb24e062ff3878cdfd8ee57438"\nconst kiriV10SHA = "35fba5955756a83e1377017f4d1e2080505341d0a546c8f40c670c69efe4bf3c"\nconst kiriV11SHA = "505560e72684afec19f8aeeac16e91d213a4e95b2d66cae65aebb7e8a39e7db1"\nconst kiriV12SHA = "'+prior_kiri+'"\n',"utf8")
+ print("KIRIKIRI24_V12_LAUNCHER_PIN",prior_kiri,flush=True)
  # Reuse previous migration pins exactly; no Unreal executable change.
  (ui/"unreal_v01_pin_generated.go").write_text('package main\nvar unrealV01LauncherSHA = "44eedd232200bb16ce524c0a845c6ae1796999a66a9d0f571f6936564fce0c0e"\nvar unrealV02LauncherSHA = "30c0275dd37b79dc088c669517545215960afeb33a0c888a9ab609c3e0507ef5"\nvar unrealV03LauncherSHA = "7acababcde75a341cfd20f2a007b5a01f9a089f03c9c48a3e8b7f85e5839aa7a"\n',"utf8")
  pins={n:h for n,h in manifest["files"].items() if n=="siglus/IATraductoraSiglus.exe" or n.startswith(("models/opus_en_es/","models/opus_ja_es/"))}
