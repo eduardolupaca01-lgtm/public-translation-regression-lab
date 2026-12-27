@@ -202,19 +202,22 @@ global.IA11Stats=function() {
     try { [global.IA13TagCalls,global.IA13Chars,global.IA13RenderBound,global.IA13RenderCalls,global.IA13RenderApplied,global.IA13RenderError,global.IA13Late,global.IA13MaxWait,global.IA14RenderMinArgs==999?0:global.IA14RenderMinArgs,global.IA14RenderMaxArgs,global.IA14RenderFailures,global.IA14VisibleRequests,global.IA14VisibleHits,global.IA14SkipRequests].save(global.IA11Path+"direct-stats.txt"); } catch(e) {}
 };
 global.IA13Poll=function(key,kind,st) {
-    // A failed storage lookup may be cached by some TVP releases. Vary only
-    // this own session path; never alter any game's storage caches.
+    // TVPGetPlacedPath caches a negative result by the RAW name before
+    // normalizing. Never visit the same raw name twice while a response is
+    // pending. Encode the probe number in harmless "./" and repeated "/"
+    // components; they normalize to this exact own session file. The path
+    // grows logarithmically rather than exhausting 12 aliases or exceeding
+    // Windows path length. Do not flush any game-wide storage cache.
     var path=global.IA11Path+"text/";
-    for(var i=0;i<st.probe%12;i++) path+="./";
-    st.probe++;
+    var n=++st.probe;
+    while(n>0) {
+        path+=(n%2==0?"./":"/");
+        n=global.Math.floor(n/2);
+    }
     var fn=path+st.name+".txt";
+    if(!global.Storages.isExistentStorage(fn)) return "";
     var a=[];
-    if(!global.Storages.isExistentStorage(fn)) {
-        var now=global.System.getTickCount();
-        if(now-st.lastRead<32) return "";
-        st.lastRead=now;
-        try { a.load(fn); } catch(e) { return ""; }
-    } else a.load(fn);
+    a.load(fn);
     if(a.count!=1 || a[0]=="~" || a[0].length==0) {
         if(a.count==1 && a[0]=="~") { st.rejected=true; global.IA11Cache[key]=""; }
         return "";
@@ -256,7 +259,7 @@ global.IA11Get=function(src,kind) {
     if(st===void) {
         if(global.IA11Serial>=30000) return global.IA14Finish("",skip,0);
         var name="r"+(++global.IA11Serial);
-        st=%[name:name,probe:0,missed:false,rejected:false,lastPoll:-1000,lastRead:-1000,lastBoost:-1000];
+        st=%[name:name,probe:0,missed:false,rejected:false,lastPoll:-1000,lastBoost:-1000];
         global.IA13Pending[key]=st;
         // Flag interactive priority separately from lookahead/skip requests.
         [""+kind,src,skip?"0":"1","END"].save(global.IA11Path+"text/"+name+".rq");
