@@ -276,8 +276,19 @@ def still_text(img,line,ref):
     other=glyph_sample(img,line)
     a=sum(mask);b=sum(other)
     if len(mask)!=len(other) or not .025*255*len(mask)<a<.58*255*len(mask):return False
-    if not .75*a<=b<=1.26*a:return False
-    return sum(abs(x-y) for x,y in zip(mask,other))<.19*(a+b)
+    if not .55*a<=b<=1.8*a or b>=.60*255*len(mask):return False
+    delta=sum(abs(x-y) for x,y in zip(mask,other))
+    if .75*a<=b<=1.26*a:return delta<.19*(a+b)
+    # On a fade the glyphs can grow at their antialiased edges. Require
+    # near-total containment and matching horizontal extent, so a new
+    # shorter sentence cannot keep the previous translation on screen.
+    if (a+b-delta)/2<=.965*min(a,b):return False
+    stride=min(180,line[3])
+    def span(values):
+        cols=[j for j in range(stride) if max(values[j::stride])>90]
+        return (cols[0],cols[-1]) if cols else None
+    old,new=span(mask),span(other)
+    return bool(old and new and max(abs(n-m) for n,m in zip(old,new))<=2)
 
 def pixel_check(observed,expected):
     # Compare letter pixels as well as the dark fill. A black empty bar

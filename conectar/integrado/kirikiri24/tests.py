@@ -199,6 +199,20 @@ class Tests(unittest.TestCase):
         ref=(signature(source,line),glyph_sample(source,line))
         self.assertTrue(still_text(frame('#383838','A new day has arrived, and we can go.'),line,ref))
         self.assertFalse(still_text(frame('#131313',''),line,ref))
+    def test_fade_preserves_shape_but_not_shortened_text(self):
+        from PIL import Image,ImageDraw
+        from visual import still_text,glyph_sample
+        line=('Neutral message.',0,0,180,30)
+        def strokes(n,thick):
+            im=Image.new('L',(180,30),0)
+            dr=ImageDraw.Draw(im)
+            for x in range(3,n,10):
+                dr.rectangle((x,5,x+thick,24),fill=255)
+            return im
+        orig=strokes(175,1)
+        ref=(signature(orig,line),glyph_sample(orig,line))
+        self.assertTrue(still_text(strokes(175,2),line,ref))
+        self.assertFalse(still_text(strokes(110,1),line,ref))
     def test_live_separation_and_frozen_results(self):
         from visual import Visual
         from unittest.mock import Mock
