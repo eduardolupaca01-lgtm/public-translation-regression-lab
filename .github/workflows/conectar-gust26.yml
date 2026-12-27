@@ -91,7 +91,8 @@ jobs:
           python test_live.py
           Remove-Item Env:PYTHONPATH
           python -m pip install pyinstaller==6.11.1
-          python -m PyInstaller --clean --noconfirm --onefile --noconsole --name GustEngineIA --distpath "$bin/dist" --workpath "$bin/work" --specpath "$bin" --paths ../unreal22 --paths ../kirikiri24 --add-binary "$bin/gust_enc.exe;." --add-binary "$bin/gust-native.dll;." --add-binary "$bin/gust-launch.exe;." --add-data "../gamemaker25/native/minhook/LICENSE.txt;licenses/minhook" --add-data "$bin/gust_enc.json;." --add-data "$bin/gust_enc-source.zip;licenses/gust" --add-data "$up/LICENSE.txt;licenses/gust" launch.py
+          $mhLicense=(Resolve-Path ../gamemaker25/native/minhook/LICENSE.txt).Path
+          python -m PyInstaller --clean --noconfirm --onefile --noconsole --name GustEngineIA --distpath "$bin/dist" --workpath "$bin/work" --specpath "$bin" --paths ../unreal22 --paths ../kirikiri24 --add-binary "$bin/gust_enc.exe;." --add-binary "$bin/gust-native.dll;." --add-binary "$bin/gust-launch.exe;." --add-data "$mhLicense;licenses/minhook" --add-data "$bin/gust_enc.json;." --add-data "$bin/gust_enc-source.zip;licenses/gust" --add-data "$up/LICENSE.txt;licenses/gust" launch.py
           $launcher=Join-Path $bin 'dist/GustEngineIA.exe'
           $test=Start-Process -FilePath $launcher -ArgumentList '--self-test' -Wait -PassThru
           if ($test.ExitCode -ne 0) {throw 'GUST26_SELF_TEST'}
@@ -130,5 +131,6 @@ jobs:
           if-no-files-found: error
           retention-days: 21
           compression-level: 0
+
 
 
