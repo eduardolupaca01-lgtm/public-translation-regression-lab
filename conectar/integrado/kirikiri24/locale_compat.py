@@ -3,6 +3,7 @@ Uses an unchanged, hash-pinned official Locale Emulator release, privately.
 No system locale change, no elevation, no installer, no updater.
 """
 import hashlib,io,os,struct,tempfile,zipfile,sys,subprocess
+from xml.sax.saxutils import escape
 from pathlib import Path
 from winlaunch import clean_environment,legacy_ansi,representable,LaunchPath
 LE_HASH='808ff584426d52cc775ad6406da00622f454be95bd4c8fbca42eef4b7235ad5c'
@@ -37,6 +38,14 @@ def locale_reason(exe,raw,acp,profile=None,forced=False,disabled=False):
 def needs_locale(exe,raw,acp,forced=False,profile=None,disabled=False):
     return bool(locale_reason(exe,raw,acp,profile,forced,disabled))
 
+def profile_config(flags=()):
+    # LEProc 2.5 joins command arguments with spaces and does not quote
+    # them again. Its profile Parameter field is passed verbatim instead.
+    # Serialize the arguments once, with Windows quoting and XML escaping.
+    command=subprocess.list2cmdline(list(flags))
+    if any(c in command for c in "\x00\r\n"):raise ValueError('LOCALE_ARGUMENT')
+    return LE_CONFIG.replace('<Parameter></Parameter>','<Parameter>'+escape(command)+'</Parameter>')
+
 class Locale:
     def __init__(self,archive=None):
         src=Path(archive or Path(getattr(sys,'_MEIPASS',Path(__file__).parent))/'Locale.Emulator.2.5.0.1.zip')
@@ -59,5 +68,6 @@ class Locale:
             (self.root/'LEConfig.xml').write_text(LE_CONFIG,encoding='utf-8')
         except Exception:self.close();raise
     def spawn(self,exe,flags=()):
-        return subprocess.Popen([str(self.root/'LEProc.exe'),'-runas',LE_GUID,str(exe),*flags],cwd=str(Path(exe).parent),env=clean_environment())
+        (self.root/'LEConfig.xml').write_text(profile_config(flags),encoding='utf-8')
+        return subprocess.Popen([str(self.root/'LEProc.exe'),'-runas',LE_GUID,str(exe)],cwd=str(Path(exe).parent),env=clean_environment())
     def close(self):self.tmp.cleanup()

@@ -1,7 +1,7 @@
 """Direct, presentation-only KAG parser adapter for engines with -startup.
 No screen capture, rendering, asset changes, scenario reads or command generation.
 """
-import os, re, time
+import re, time
 from pathlib import Path
 from kag import encode, candidate, valid_target
 from resources import write, inside_regular
@@ -20,11 +20,8 @@ def argument(s):
     boot=BOOT.replace('__BASE__',s.relative)
     path=(s.path/'boot.tjs').absolute()
     write(path,encode(boot))
-    if os.name=='nt':
-        import ctypes
-        buf=ctypes.create_unicode_buffer(32768)
-        n=ctypes.windll.kernel32.GetShortPathNameW(str(path),buf,len(buf))
-        if 0<n<len(buf):path=Path(buf.value)
+    # Retain the real storage path, even on drives with 8.3 disabled.
+    # spawn_game or Locale's profile serializes this as one argument.
     return '-startup='+path.as_posix()
 
 def service(s):

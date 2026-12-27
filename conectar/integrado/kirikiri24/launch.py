@@ -1,11 +1,11 @@
-"""KIRIKIRI IA V0.11 — native KAG text and menu resources."""
+"""KIRIKIRI IA V0.12 — native KAG text and menu resources."""
 import os,sys,ctypes,time,json,hashlib,subprocess,threading
 from pathlib import Path
 import resources as res
 from kag import candidate
 import translate as opus
 from option_catalog import option_key
-REV='kirikiri-v0.11'
+REV='kirikiri-v0.12'
 RECEIPT='.ia-kirikiri-install-v1'
 
 def verify(self,root,side):
@@ -195,7 +195,7 @@ def main():
         else:
             launchpath=compatible_path(exe);proc=spawn_game(exe,flags,launchpath.actual)
         elapsed=round((time.monotonic()-start)*1000)
-        report(state='original_iniciado',startup_ms=elapsed,limite_ms=15000,limite_superado=elapsed>15000,original=True,path_mode=launchpath.mode,system_acp=acp,locale_ja=bool(locale),profile=prof,safe_mode=safe_mode,launch_flags=[v for v in flags if not v.startswith(('-ovr=','-startup='))])
+        report(state='original_iniciado',startup_ms=elapsed,limite_ms=15000,limite_superado=elapsed>15000,original=True,path_mode=launchpath.mode,system_acp=acp,locale_ja=bool(locale),profile=prof,safe_mode=safe_mode,argv_mode='locale-profile' if locale else 'windows-argv',startup_path_has_spaces=any(v.startswith('-startup=') and ' ' in v for v in flags),launch_flags=[v for v in flags if not v.startswith(('-ovr=','-startup='))])
         tracker=Tracker(exe,proc,preexisting,launchpath.actual,session.window_hint if session else None,helper=bool(locale))
         try:hud=HUD()
         except Exception as e:report(hud_error=type(e).__name__)
@@ -211,7 +211,7 @@ def main():
                     stage="conectado" if nd.get("handshake") else (
                         "inicio sin puente" if safe_mode else "error de inicio" if nd.get("bridge_error") or session is None
                         else "buscando analizador" if nd.get("parser_loaded") else "sin conexión")
-                    info=(f'KIRIKIRI V0.11 · OPUS {c["opus"]}\n'
+                    info=(f'KIRIKIRI V0.12 · OPUS {c["opus"]}\n'
                           f'Inicio {elapsed/1000:.1f}s · {"JP 932" if use_locale or acp==932 else "CP "+str(acp)}\n'
                           f'Nativo · {route} · {stage}\n'
                           f'Reemplazos {nd.get("applied",0)} · opciones {nd.get("choices",0)}\n'

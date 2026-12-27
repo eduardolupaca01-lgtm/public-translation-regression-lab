@@ -31,7 +31,7 @@ if __name__=='__main__':
             for _ in range(250):
                 if live.lookup_native('Explore'):break
                 time.sleep(.05)
-            run(Path(os.environ['KIRIKIRI_TEST_EXE']),live,locale)
+            run(Path(os.environ['KIRIKIRI_TEST_EXE']),live,locale,archive=True)
             assert live.count()['new']>=1
             print('KIRI_NATIVE_OPUS_LOCALE_OK',live.count(),flush=True)
         finally:

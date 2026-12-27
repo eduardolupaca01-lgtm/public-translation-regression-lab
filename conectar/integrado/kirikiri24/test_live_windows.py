@@ -28,4 +28,40 @@ def run():
             assert result and result[2]=='Continuar', result
             print('KIRIKIRI_REAL_GRAPHIC_WORKER_OCR_3_STATES_OK',flush=True)
     finally:ocr.close()
-if __name__=='__main__':run()
+def modal_badge():
+    import ctypes as C,time,threading,tkinter as tk
+    from ctypes import wintypes as w
+    from hud import HUD,U,ancestor,foreground
+    root=tk.Tk();root.title('Neutral game window');root.geometry('640x360+40+40')
+    root.update();root.lift();root.focus_force();root.update()
+    hwnd=ancestor(root.winfo_id(),2)
+    U.SetForegroundWindow(hwnd);root.update()
+    hud=HUD()
+    def wait_for(pred,seconds=5):
+        deadline=time.monotonic()+seconds
+        while time.monotonic()<deadline:
+            root.update()
+            if pred():return True
+            time.sleep(.025)
+        return False
+    thread=None
+    dialog=0
+    try:
+        hud.tick(os.getpid(),"Nativo · prueba")
+        assert wait_for(lambda:hud.shown),'HUD_BASELINE'
+        # An owned, real Windows error box. The badge must be hidden throughout.
+        box=U.MessageBoxW;box.argtypes=[w.HWND,w.LPCWSTR,w.LPCWSTR,w.UINT]
+        thread=threading.Thread(target=lambda:box(hwnd,'Neutral storage error','Neutral modal fixture',0x10000|0x10),daemon=True)
+        thread.start()
+        find=U.FindWindowW;find.argtypes=[w.LPCWSTR,w.LPCWSTR];find.restype=w.HWND
+        assert wait_for(lambda:bool(find('#32770','Neutral modal fixture'))),'DIALOG_MISSING'
+        dialog=find('#32770','Neutral modal fixture')
+        assert wait_for(lambda:foreground()==dialog and not hud.shown and hud.display_mode=='dialog'),'HUD_COVERS_DIALOG'
+        print('KIRIKIRI_F10_HIDDEN_DURING_MODAL_DIALOG_OK',flush=True)
+    finally:
+        if dialog:
+            post=U.PostMessageW;post.argtypes=[w.HWND,w.UINT,w.WPARAM,w.LPARAM]
+            post(dialog,0x10,0,0)
+        if thread:wait_for(lambda:not thread.is_alive(),3)
+        hud.close();root.destroy()
+if __name__=='__main__':modal_badge();run()

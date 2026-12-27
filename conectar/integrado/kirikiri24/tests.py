@@ -96,6 +96,16 @@ class Tests(unittest.TestCase):
             self.assertNotEqual(out.crop((state*300+70,19,state*300+230,40)).tobytes(),im.crop((state*300+70,19,state*300+230,40)).tobytes())
             self.assertEqual(out.getpixel((state*300+2,2)),im.getpixel((state*300+2,2)))
         self.assertIsNone(key('../asset.png'));self.assertIsNone(key('menu.ks'))
+    def test_locale_parameter_roundtrip(self):
+        from locale_compat import profile_config
+        from xml.etree import ElementTree as ET
+        from subprocess import list2cmdline
+        args=['-startup=E:/Long game folder/Nueva carpeta/IA Traductora/boot.tjs','-value=O"Brien & <test>','-name=日本語','-debugwin=no']
+        xml=profile_config(args)
+        value=ET.fromstring(xml).findtext('.//Parameter')
+        self.assertEqual(value,list2cmdline(args))
+        self.assertTrue(value.startswith('"-startup=E:/Long game folder/Nueva carpeta/IA Traductora/boot.tjs"'))
+        with self.assertRaises(ValueError):profile_config(['-example=\nfoo'])
     def test_parser_profile_strict(self):
         from parser11 import supports_startup
         raw='-startup'.encode('utf-16le')+b'"name":"startup","value":"startup.tjs"'

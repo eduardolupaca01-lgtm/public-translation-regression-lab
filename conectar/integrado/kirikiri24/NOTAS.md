@@ -1,10 +1,14 @@
-# KIRIKIRI V0.11 de prueba
+# KIRIKIRI V0.12 de prueba
 
 ## Instalar o actualizar
 
-Cierra el juego y abre Servidor.exe. Selecciona KIRIKIRI y el ejecutable original del juego. Una instalación reconocida de la V0.10 se actualiza en su misma carpeta. El instalador comprueba el recibo y guarda una copia del lanzador anterior. Se conservan la memoria local y las partidas.
+Cierra el juego y abre Servidor.exe. Selecciona KIRIKIRI y el ejecutable original del juego. Una instalación reconocida de la V0.11 se actualiza en su misma carpeta. El instalador comprueba el recibo y guarda una copia del lanzador anterior. Se conservan la memoria local y las partidas.
 
 Inicia con KiriKiri IA.exe. El lanzador inicia el original sin esperar a que se traduzca el catálogo. Cuando corresponde, solicita japonés para ese proceso. Para usar la configuración de Windows, mantén Ctrl al abrir. Para iniciar sin el puente, mantén Mayús al abrir.
+
+## Corrección del inicio con japonés
+
+El perfil temporal de Locale Emulator conserva la línea de comandos completa con sus comillas. Los nombres largos de carpetas con espacios ya no dependen de que Windows genere rutas 8.3. El lanzador conserva la ruta del archivo de inicio de KAG y el directorio de trabajo originales. F10 se oculta al aparecer cuadros de error o confirmación de Windows.
 
 ## Diálogos
 
