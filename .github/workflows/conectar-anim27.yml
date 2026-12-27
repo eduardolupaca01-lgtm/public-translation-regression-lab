@@ -24,6 +24,23 @@ jobs:
         with:
           go-version: '1.23.2'
           cache: false
+      - name: Compilar y probar ANIM V0.1
+        working-directory: conectar/integrado/anim27
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install pyinstaller==6.11.1 pillow==11.1.0 pywin32==311
+          $bin=Join-Path $env:RUNNER_TEMP 'anim27'
+          New-Item -ItemType Directory -Path $bin | Out-Null
+          python test_anim.py
+          $ocr=(Resolve-Path ocr.ps1).Path
+          $license=(Resolve-Path LICENSE-tamago.txt).Path
+          python -m PyInstaller --clean --noconfirm --onefile --noconsole --name AnimIA --distpath "$bin/dist" --workpath "$bin/work" --specpath "$bin" --paths ../unreal22 --paths ../kirikiri24 --add-data "$ocr;." --add-data "$license;licenses/tamago" launch.py
+          $launcher=Join-Path $bin 'dist/AnimIA.exe'
+          $test=Start-Process -FilePath $launcher -ArgumentList '--self-test' -Wait -PassThru
+          if ($test.ExitCode -ne 0) {throw 'ANIM27_SELF_TEST'}
+          "ANIM_LAUNCHER=$launcher" >> $env:GITHUB_ENV
       - name: Verificar exactamente Servidor 26 V0.3 y el pin de migracion de Gust V0.1
         env:
           GH_TOKEN: ${{ github.token }}
@@ -68,21 +85,6 @@ jobs:
           python ../conectar/integrado/apply_unity_414.py
           python ../conectar/integrado/apply_unity_417.py
           python tools/flash_ra_glyph_build.py
-      - name: Compilar y probar ANIM V0.1
-        working-directory: conectar/integrado/anim27
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $PSNativeCommandUseErrorActionPreference = $true
-          python -m pip install pyinstaller==6.11.1 pillow==11.1.0
-          $bin=Join-Path $env:RUNNER_TEMP 'anim27'
-          New-Item -ItemType Directory -Path $bin | Out-Null
-          python test_anim.py
-          python -m PyInstaller --clean --noconfirm --onefile --noconsole --name AnimIA --distpath "$bin/dist" --workpath "$bin/work" --specpath "$bin" --paths ../unreal22 --paths ../kirikiri24 --add-data "ocr.ps1;." --add-data "LICENSE-tamago.txt;licenses/tamago" launch.py
-          $launcher=Join-Path $bin 'dist/AnimIA.exe'
-          $test=Start-Process -FilePath $launcher -ArgumentList '--self-test' -Wait -PassThru
-          if ($test.ExitCode -ne 0) {throw 'ANIM27_SELF_TEST'}
-          "ANIM_LAUNCHER=$launcher" >> $env:GITHUB_ENV
       - name: Compilar Servidor.exe con 27 motores
         working-directory: servidor_v2
         run: python ../conectar/integrado/anim27/build.py
