@@ -275,8 +275,9 @@ global.IA11Get=function(src,kind) {
     // After a human-paced pause we renew the allowance. Bulk parser/renderer
     // traversal shares the allowance and skip never blocks.
     var limit=0;
+    var initial=global.IA14ColdWait;
     if(!skip) {
-        var allowance=global.IA14ColdWait?2500:900;
+        var allowance=initial?2500:900;
         limit=allowance-global.IA14BurstWait;
         if(limit<0) limit=0;
         if(limit>0) global.IA14ColdWait=false;
@@ -299,6 +300,13 @@ global.IA11Get=function(src,kind) {
     if(limit>0) global.IA11Wait+=waited;
     if(waited>global.IA13MaxWait) global.IA13MaxWait=waited;
     if(result=="") { st.missed=true;global.IA11Miss++; }
+    // Model initialization is an exceptional first wait, not the ordinary
+    // page/animation budget. A completed cold translation proves the worker
+    // is responsive, so the next genuine line receives the normal budget.
+    if(initial && limit>0 && result!="") {
+        global.IA14BurstWait=0;
+        return global.IA14Finish(result,skip,0);
+    }
     return global.IA14Finish(result,skip,limit>0?waited:0);
 };
 // Only the parser's current display token is changed. Keep its original cursor,
