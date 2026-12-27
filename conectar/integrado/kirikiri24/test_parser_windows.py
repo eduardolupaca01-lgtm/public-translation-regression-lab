@@ -60,8 +60,7 @@ global.checkOnce=function() {
     } catch(e) { ["FAIL",e.message].save(System.exePath+"result.txt"); }
     System.exit();
 };
-if(global.bootCount===void) global.bootCount=0;
-global.bootCount++;
+try { global.bootCount++; } catch(e) { global.bootCount=1; }
 global.checkTimer=new Timer(global.checkOnce,"");
 global.checkTimer.interval=500;
 global.checkTimer.enabled=true;

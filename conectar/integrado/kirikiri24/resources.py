@@ -69,7 +69,7 @@ class Catalog:
         self.stats['xp3']=sum(p.suffix.lower()=='.xp3' for p in self.files)
         self.stats['sueltos_ks']=sum(p.suffix.lower()=='.ks' for p in self.files)
         self.stats['tjs_preservados']=sum(p.suffix.lower()=='.tjs' for p in self.files)
-        # Signed game: no native content read or modifications; visual path only.
+        # Signed game: no catalogue reads or changes. Only the active parser can supply text.
         if self.signed:
             self.stats['perfil_firmado']=1;return
         used=0;loose=[];archive={};patch_candidates=[];blocked=set();uncertain=False
