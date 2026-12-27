@@ -4,6 +4,7 @@ No EXE, XP3, original KS/TJS, or signature is rewritten. Model output is data on
 import collections,hashlib,json,os,re,time,threading,uuid
 from pathlib import Path
 from kag import decode,parse,valid_target,is_scene,candidate,encode
+import parser11
 from xp3 import index,script
 from resources import safe,inside_regular,write
 from option_catalog import display_spans
@@ -168,6 +169,7 @@ class Session:
             self.errors+=1
             return
         self.hud_lines=tuple(lines)
+    def startup_arg(self):return parser11.argument(self)
     def argument(self,compact=False):
         if not compact:return "-ovr=Scripts.execStorage(System.exePath+'"+self.relative+"guard.tjs')"
         return "-ovr=Scripts.execStorage(System.exePath+'IA'+$(32)+'"+self.relative[3:]+"guard.tjs')"
@@ -249,6 +251,7 @@ class Session:
                 self.written.add(k);self.response_count+=1;self.pending.pop(k,None)
             elif time.monotonic()-started>30:self.pending.pop(k,None)
     def step(self):
+        if hasattr(self,"direct"):parser11.service(self)
         # Scene requests are small scripts written by engine; inputs have a
         # separate ready marker so no partial read can become a scenario.
         for p in list((self.path/'scenes').glob('sc*.src'))[:512]:
@@ -284,7 +287,7 @@ class Session:
             return int(value,0) if re.fullmatch(r'(?:[0-9]+|0[xX][0-9a-fA-F]+)',value) else 0
         except (OSError,ValueError):return 0
     def diagnostics(self):
-        return {'handshake':(self.path/'bridge.ok').is_file(),'bridge_error':(self.path/'bridge.err').is_file(),'prepared':self.scene_count,'indexed':len(self.known),'responses':self.response_count,'memory_preloaded':len(self.preloaded),'prefetch':self.prefetch_count,'ipc_errors':self.errors,**self.stats}
+        return {'adapter':'parser' if hasattr(self,'direct') else 'kag','startup':(self.path/'start.ok').is_file(),'parser_loaded':(self.path/'parser.ok').is_file(),'handshake':(self.path/'bridge.ok').is_file(),'bridge_error':(self.path/'bridge.err').is_file(),'prepared':self.scene_count,'indexed':len(self.known),'responses':self.response_count,'memory_preloaded':len(self.preloaded),'prefetch':self.prefetch_count,'ipc_errors':self.errors,**self.stats}
     def close(self):
         self.stop.set()
         if hasattr(self,'thread'):self.thread.join(2)
