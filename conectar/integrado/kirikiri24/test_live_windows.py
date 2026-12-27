@@ -56,7 +56,7 @@ def run():
                     draw.rounded_rectangle((430,yy-16,1170,yy+80),radius=10,fill='#1b1921')
                     draw.text((600,yy),label,font=italic,fill='white',stroke_width=1,stroke_fill='black')
                 focused,passes,found=scan_frame(ocr,graphic,p.parent)
-                assert passes>=1 and found>=2,(passes,found)
+                assert passes==2 and found>=2,(passes,found)
                 values=[bounds(g)[0].lower() for g in focused]
                 assert any('keep going' in v for v in values) and any('go back' in v for v in values),values
                 _,n,_,rects=render(graphic,focused,lambda _:None)

@@ -17,8 +17,25 @@ def x86(raw):
         return raw[:2]==b'MZ' and raw[p:p+4]==b'PE\0\0' and struct.unpack_from('<H',raw,p+4)[0]==0x14c
     except (struct.error,IndexError):return False
 
-def needs_locale(exe,raw,acp,forced=False):
-    return x86(raw) and (forced or legacy_ansi(raw) and not representable(exe,acp) and representable(exe,932))
+def locale_reason(exe,raw,acp,profile=None,forced=False,disabled=False):
+    """Return the reason for requesting CP932, or an empty string.
+    A Latin filename and even some Unicode imports coexist with old ANSI KAG.
+    Limit inference to legacy x86, with actual game-resource evidence.
+    """
+    if disabled or not x86(raw):return ''
+    if forced:return 'manual'
+    if acp==932:return ''
+    prof=profile or {}
+    dbcs=all(x in raw for x in (b'GetCommandLineA',b'GetModuleFileNameA',b'GetACP',b'IsDBCSLeadByte',b'MultiByteToWideChar')) and b'GetCommandLineW' not in raw
+    if (legacy_ansi(raw) or dbcs) and not representable(exe,acp) and representable(Path(exe).name,932):
+        return 'ruta-ansi'
+    if dbcs and prof.get('cp932_scripts'):return 'tjs-cp932'
+    if dbcs and prof.get('has_xp3') and not prof.get('native_verified'):
+        return 'xp3-ansi-mixto' if b'GetModuleFileNameW' in raw else 'xp3-ansi'
+    return ''
+
+def needs_locale(exe,raw,acp,forced=False,profile=None,disabled=False):
+    return bool(locale_reason(exe,raw,acp,profile,forced,disabled))
 
 class Locale:
     def __init__(self,archive=None):

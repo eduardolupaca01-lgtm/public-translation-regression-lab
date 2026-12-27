@@ -10,7 +10,7 @@ def main():
         shutil.copy2(sys.argv[1],launcher);shutil.copy2(sys.argv[2],game)
         pins={'siglus/IATraductoraSiglus.exe':'0'*64}
         pins.update({'models/opus_en_es/neutral'+str(i):'0'*64 for i in range(10)})
-        receipt={'schema':'ia-kirikiri-install-v1','motor':24,'revision':'kirikiri-v0.7','game':game.name,'game_sha256':sha(game),'launcher_sha256':sha(launcher),'opus':pins}
+        receipt={'schema':'ia-kirikiri-install-v1','motor':24,'revision':'kirikiri-v0.8','game':game.name,'game_sha256':sha(game),'launcher_sha256':sha(launcher),'opus':pins}
         (root/'.ia-kirikiri-install-v1').write_text(json.dumps(receipt,ensure_ascii=False),encoding='utf8')
         started=time.monotonic();p=subprocess.Popen([str(launcher)],cwd=root)
         try:

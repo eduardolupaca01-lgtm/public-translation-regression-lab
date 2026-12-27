@@ -1,9 +1,19 @@
-# KIRIKIRI V0.7 de prueba
+# KIRIKIRI V0.8 de prueba
 
-- El motor prepara en segundo plano diez imágenes de decisiones y cuarenta controles de menús, navegación y confirmación de dos ediciones. Valida el nombre, el tamaño y la huella de los píxeles antes de aplicar cada traducción.
-- Se conservan los tres estados de cada decisión, su canal alfa, el destino y los comandos. Los títulos transparentes redibujados se limitan a zonas de clic rectangulares. Solo se sustituye la imagen temporal de la capa viva. Los datos de guardado conservan las referencias originales.
-- Los títulos literales mostrados con ch dentro de un enlace se envían a OPUS con prioridad. Las expresiones, las acciones y los comentarios quedan fuera. Cada lectura adicional por OCR usa un archivo temporal independiente.
-- El panel usa una capa de KAG cuando la ventana ocupa el monitor o se activa la compatibilidad japonesa. La capa deja pasar el ratón y conserva el foco del juego. Windows sigue leyendo F10 y recupera el panel si deja de recibir la confirmación del motor.
-- En F10, Perfil y Menú cuentan las imágenes preparadas. Gráficos cuenta aplicaciones en las capas, incluidas las copias para transiciones. F9 controla el OCR y F8 cambia su idioma.
-- Se conserva la ruta de opciones de texto dibujadas con drawText. Se admite actualizar la instalación verificada de V0.6 y conservar la memoria por juego.
-- Las pruebas públicas usan recursos neutros. Los juegos y las partidas no se distribuyen.
+## Instalación y arranque
+
+Cierra el juego, abre Servidor.exe y selecciona KIRIKIRI. Elige el ejecutable original, también para actualizar una instalación verificada de V0.7. Abre el juego con KiriKiri IA.exe. Se mantienen la memoria por juego y las partidas.
+
+- El lanzador examina el ejecutable, los archivos XP3 y los guiones de inicio legibles. Puede solicitar CP932 para juegos antiguos de 32 bits con nombres latinos e interfaces ANSI o mixtas. Se conserva el inicio normal en perfiles modernos y no se modifica el idioma de Windows.
+- F10 indica JP 932 cuando se ha solicitado japonés o ya es el idioma del sistema. El diagnóstico registra el motivo en locale_reason. Mantén Ctrl al abrir para utilizar la configuración de Windows o Mayús para iniciar sin el puente de guiones.
+- La selección automática es una estimación. Un error de sintaxis también puede proceder del guion o de un archivo dañado. Si una ruta resulta incompatible y Windows no facilita un nombre corto equivalente, conviene usar una ruta sencilla sin tildes.
+
+## Opciones y gráficos
+
+Se reconocen enlaces numerados y se da prioridad al texto visible de las decisiones. Se mantienen las etiquetas, los destinos y el código del juego. También se conservan el manejo de drawText y los perfiles de botones verificados de V0.7.
+
+El motor consulta los nombres finales de los botones de KAG y prepara en segundo plano imágenes PNG de tres estados. Admite botones altos, rótulos centrados de dos líneas y títulos transparentes en zonas rectangulares. Los colores y el texto se aplican en la capa activa. Las imágenes originales no se sobrescriben.
+
+Los recursos firmados, protegidos, ambiguos o incompatibles pueden requerir reconocimiento en pantalla. F9 activa o desactiva el OCR de pantalla. F8 alterna inglés y japonés según los idiomas de OCR disponibles en Windows. La cobertura depende de la legibilidad, el tipo de control y el soporte del juego para el puente.
+
+El contador Gráficos informa de aplicaciones en el juego. Preparados cuenta imágenes disponibles y OCR identifica las detectadas por reconocimiento en los recursos. Las pruebas públicas usan material neutro.

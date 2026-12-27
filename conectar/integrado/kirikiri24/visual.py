@@ -5,6 +5,12 @@ from kag import candidate,valid_target
 from winlaunch import clean_environment
 
 UI_LABELS={
+ 'return to title':'Volver al inicio','back to title':'Volver al inicio','character image':'Personajes',
+ 'cg':'Galería','cg gallery':'Galería','memory':'Recuerdos','memories':'Recuerdos','credits':'Créditos',
+ 'site':'Sitio web','website':'Sitio web','start game':'Iniciar','end game':'Terminar',
+ 'セーブ':'Guardar','ロード':'Cargar','戻る':'Volver','タイトルに戻る':'Volver al inicio','設定':'Ajustes',
+ 'はじめから':'Nueva partida','つづきから':'Continuar','続きから':'Continuar','終了':'Salir','はい':'Sí','いいえ':'No',
+ 'キャンセル':'Cancelar','決定':'Confirmar','選択':'Elegir','回想':'Recuerdos','環境設定':'Ajustes','タイトル':'Inicio',
  'save':'Guardar','load':'Cargar','config':'Ajustes','settings':'Ajustes','options':'Opciones',
  'skip':'Saltar','auto':'Auto','title':'Inicio','exit':'Salir','quit':'Salir','back':'Volver',
  'return':'Volver','start':'Iniciar','new game':'Nueva partida','continue':'Continuar',
@@ -22,7 +28,10 @@ UI_LABELS={
 def label_key(s):
     # Apostrophe styles and final ellipses must not prevent a choice match.
     s=re.sub(r"[’‘`´']", '', s.strip().lower())
-    return ' '.join(re.sub(r'[^a-z0-9. ]','',s).strip(' .').split())
+    import unicodedata
+    s=unicodedata.normalize('NFKC',s).lower()
+    s=re.sub(r'(?<=[ぁ-ヿ一-鿿]) +(?=[ぁ-ヿ一-鿿])','',s)
+    return ' '.join(re.sub(r'[^a-z0-9. ぁ-ヿ一-鿿]','',s).strip(' .').split())
 def ui_label(s):return UI_LABELS.get(label_key(s))
 def combine_words(words):
     return {'text':' '.join(x['text'] for x in words),'x':min(x['x'] for x in words),'y':min(x['y'] for x in words),
@@ -125,9 +134,10 @@ def scan_frame(ocr,img,directory,cycle=0,first=None):
     lines=region_lines(rows,img.width,img.height)
     if first:first(group_lines(lines))
     focused_count=0;focus_passes=0
-    for c,box,sx,sy in focus_crops(img,cycle):
+    for i,(c,box,sx,sy) in enumerate(focus_crops(img,cycle)):
         try:
-            c.save(p);a=ocr.read(p);focus_passes+=1
+            focus=Path(directory)/f'focus-{i}.png'
+            c.save(focus);a=ocr.read(focus);focus_passes+=1
             found=region_lines(offset_rows(a['lines'],box[0],box[1],sx,sy),img.width,img.height)
             focused_count+=len(found);lines=merge_regions(lines,found)
         except Exception:continue # normal OCR result remains usable
@@ -290,7 +300,7 @@ class Visual:
         language=self.lang;ocr=self.ocr
         def task():
             try:
-                with tempfile.TemporaryDirectory(prefix='ia-kiri-ocr-') as d:
+                with tempfile.TemporaryDirectory(prefix='ia-kiri-ocr-',ignore_cleanup_errors=True) as d:
                     def deliver(groups,done,passes=0,focused=0):
                         self.response.put((epoch,box,[(g,[signature(img,line) for line in g]) for g in groups],None,passes,focused,done))
                     groups,passes,focused=scan_frame(ocr,img,d,self.scans,lambda groups:deliver(groups,False))

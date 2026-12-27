@@ -29,11 +29,19 @@ def required_flags(text):
 def profile(root):
     """Read startup and initialize only, preserving unsigned-readable limits."""
     root=Path(root);files={};signed=any(p.is_file() and p.suffix.lower()=='.sig' for p in root.iterdir())
+    xp3=any(p.suffix.casefold()=='.xp3' and inside_regular(p,root) for p in root.iterdir())
+    cp932=set()
+    def inspect_script(k,raw):
+        text=decode(raw) or ''
+        if text and not raw.startswith((b'\xff\xfe',b'\xfe\xff',b'\xfe\xfe')) and re.search('[ぁ-ヿ一-鿿]',text):
+            try:raw.decode('utf8')
+            except UnicodeError:cp932.add(k)
+        return text
     for d in (root,root/'data',root/'system',root/'data'/'system'):
         if not d.is_dir() or not safe(d):continue
         for n in ('startup.tjs','Initialize.tjs','Conductor.tjs','MainWindow.tjs'):
             p=d/n
-            if inside_regular(p,root) and p.stat().st_size<MAX_SCENE:files.setdefault(n.casefold(),decode(p.read_bytes()) or '')
+            if inside_regular(p,root) and p.stat().st_size<MAX_SCENE:files.setdefault(n.casefold(),inspect_script(n.casefold(),p.read_bytes()))
     # An ordinary readable data.xp3 may expose standard startup; don't try
     # unknown flags, failed checksums, custom archive protection, or signatures.
     if not signed:
@@ -45,12 +53,12 @@ def profile(root):
             for row in rows:
                 k=Path(row[0].replace('\\','/')).name.casefold()
                 if k not in ('startup.tjs','initialize.tjs','conductor.tjs','mainwindow.tjs') or k in files:continue
-                try:files[k]=decode(script(p,row)) or ''
+                try:files[k]=inspect_script(k,script(p,row))
                 except (ValueError,OSError,OverflowError):pass
             if all(x in files for x in ('startup.tjs','initialize.tjs','conductor.tjs','mainwindow.tjs')):break
     init=files.get('initialize.tjs','');main=files.get('mainwindow.tjs','');cond=files.get('conductor.tjs','')
     supported=all(x in init for x in ("System.getArgument('-ovr')","Scripts.eval(ovr)","global.kag","kag.process")) and 'function onConductorScenarioLoad(' in main and 'tagHandlers' in main and 'owner.onConductorScenarioLoad' in cond and 'case -5:' in cond and 'pendings.insert(0, obj)' in cond
-    return {'native_verified':supported and not signed,'signed':signed,'flags':required_flags(files.get('startup.tjs',''))}
+    return {'has_xp3':xp3,'cp932_scripts':len(cp932),'native_verified':supported and not signed,'signed':signed,'flags':required_flags(files.get('startup.tjs',''))}
 
 def conservative_spans(text):
     # Do not publish text from lines containing embedded scripts, macros or
@@ -149,7 +157,7 @@ class Session:
         self.hud_lines=()
         self.hud_serial=0
         write(self.path/'hud.txt',encode('off'))
-        self.graphics=None;self.known={};self.seen=set();self.pending={};self.written=set();self.preloaded=set();self.locations={};self.orders={};self.response_count=0;self.prefetch_count=0;self.scene_count=0;self.choices=0;self.rejected=0;self.errors=0;self.stop=threading.Event();self.stats={}
+        self.button_stamp=None;self.graphics=None;self.known={};self.seen=set();self.pending={};self.written=set();self.preloaded=set();self.locations={};self.orders={};self.response_count=0;self.prefetch_count=0;self.scene_count=0;self.choices=0;self.rejected=0;self.errors=0;self.stop=threading.Event();self.stats={}
     def set_hud(self,active,expanded,info):
         lines=['IA Traductora | KIRIKIRI | F10'] if active else []
         if active and expanded:lines.extend(v[:80] for v in info.splitlines()[:13] if v)
@@ -248,6 +256,15 @@ class Session:
             try:self.scene(p)
             except (OSError,ValueError,UnicodeError):self.errors+=1;self.seen.add(p.name)
         self.requests();self.answers()
+        buttons=self.path/'buttons.txt'
+        if self.graphics and buttons.is_file():
+            try:
+                st=buttons.stat();stamp=(st.st_mtime_ns,st.st_size)
+                if self.button_stamp!=stamp:
+                    names=self.read_input(buttons,65536).splitlines()[:128]
+                    self.graphics.add(names,urgent=True)
+                    self.button_stamp=stamp
+            except (OSError,ValueError,UnicodeError):pass
         state=self.path/'state.txt'
         if state.is_file():
             try:

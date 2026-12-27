@@ -1,5 +1,5 @@
 """Private, bounded replacement of standard KAG three-state PNG button strips.
-Only literal [button graphic=...] resources; never write original files.
+Literal or runtime KAG buttons and likely UI assets from a bounded inventory.
 """
 import io,hashlib,time,threading,re,collections,tempfile
 from pathlib import Path,PurePosixPath
@@ -14,15 +14,36 @@ def key(name):
     if len(n)>200 or PurePosixPath(n).is_absolute() or '..' in PurePosixPath(n).parts or not re.fullmatch(r'[\w /.-]+',n,re.UNICODE):return None
     return n.casefold() if n.lower().endswith('.png') else None
 
+UI_NAME=re.compile(r'(?:^|[-_ ])(?:menu|title|button|btn|bt|b|t|option|select|choice|game|save|load|config|return|exit|start|credits|system|gallery|cg|skip|auto|dialog|yes|no)(?:[-_ 0-9]|$)|選択|ボタン|タイトル|メニュー|セーブ|ロード|設定',re.I)
+
+def label_row(lines,w,h,factor,pad):
+    from visual import combine_words
+    items=[]
+    for row in lines:
+        if not candidate(row.get('text',''),True):continue
+        x,y,rw,rh=(int(row[z]) for z in ('x','y','w','h'))
+        x=max(0,round((x-pad)/factor));y=max(0,round((y-pad)/factor))
+        rw=min(w-x,round(rw/factor));rh=min(h-y,round(rh/factor))
+        if rw<4 or rh<6 or abs(x+rw/2-w/2)>w*.27:continue
+        items.append(dict(text=row['text'].strip(),x=x,y=y,w=rw,h=rh))
+    if not 1<=len(items)<=2:return
+    items.sort(key=lambda r:r['y'])
+    if len(items)==2:
+        a,b=items
+        if not a['h']*.58<=b['y']-a['y']<=a['h']*2.1:return
+        if abs(a['x']+a['w']/2-b['x']-b['w']/2)>w*.18:return
+    v=combine_words(items)
+    if v['h']<=h and candidate(v['text'],True):return v['text'],tuple(v[k] for k in ('x','y','w','h'))
+
 def strip_size(im):
     w,h=im.size
-    return w//3 if w%3==0 and 24<=h<=320 and h*1.25<=w//3<=1800 and w*h<=3000000 else 0
+    return w//3 if w%3==0 and 24<=h<=320 and max(24,h*.72)<=w//3<=1800 and w*h<=3000000 else 0
 
 def paint_strip(im,rows,target):
     """Replace only the centrally located text band; preserve alpha exactly."""
     w=strip_size(im);h=im.height
     if not w or not rows or not target:return None
-    # At least one genuine OCR region; reject edge/icon or multiline images.
+    # At least one genuine OCR region; reject edge and icon-only regions.
     if any(y<0 or x<0 or x+rw>w or y+rh>h or rh<6 or rh>h*.8 for x,y,rw,rh in rows):return None
     if any(abs(x+rw/2-w/2)>w*.24 for x,y,rw,rh in rows):return None
     l=max(0,min(min(x for x,y,rw,rh in rows)-8,round(w*.18)))
@@ -63,7 +84,10 @@ class GraphicWorker:
         with self.lock:
             for name in sorted(names):
                 k=key(name)
-                if not k or k in self.done or k in self.maps or len(self.queue)>=500:continue
+                if not k or k in self.done or k in self.maps:continue
+                if len(self.queue)>=500:
+                    if not urgent:continue
+                    self.queue.popitem(last=True)
                 self.queue[k]=name
                 if urgent:self.queue.move_to_end(k,last=False)
     def inventory(self):
@@ -111,31 +135,46 @@ class GraphicWorker:
             crop=im.crop((state*w,0,(state+1)*w,h))
             background=Image.new('RGBA',crop.size,(26,26,26,255));background.alpha_composite(crop)
             raw=background.convert('RGB')
-            # High-contrast pass helps italic/outlined image fonts.
-            for variant in (raw,ImageOps.autocontrast(ImageOps.grayscale(raw)).convert('RGB')):
-                factor=2 if h<100 else 1
+            # Pad cropped labels at the cell edge. A fresh file per pass
+            # avoids Windows OCR sharing violations on the previous bitmap.
+            gray=ImageOps.autocontrast(ImageOps.grayscale(raw))
+            best=None
+            variants=[raw,ImageOps.invert(gray).convert('RGB')]
+            if gray.getextrema()[0]!=gray.getextrema()[1] and w<=1024:
+                # Isolate lettering on textured backgrounds and outlined sprites.
+                variants.append(raw.convert('L').point(lambda x:255 if x<130 else 0).convert('RGB'))
+            for i,variant in enumerate(variants):
+                factor=2 if (h<110 or i==2) and w<=1024 else 1
+                pad=16
                 if factor>1:variant=variant.resize((w*factor,h*factor),Image.Resampling.LANCZOS)
+                variant=ImageOps.expand(variant,pad,fill='white' if i==2 else variant.getpixel((0,0)))
                 with tempfile.TemporaryDirectory(prefix="ia-kiri-state-",ignore_cleanup_errors=True) as scratch:
-                    f=Path(scratch)/'button.png'
-                    variant.save(f)
+                    f=Path(scratch)/'button.png';variant.save(f)
                     obj=ocr.read(f)
-                lines=[v for v in obj['lines'] if candidate(v.get('text',''),True)]
-                if len(lines)!=1:continue
-                row=lines[0];s=row['text'].strip()
-                xy=tuple(round(int(row[z])/factor) for z in ('x','y','w','h'))
-                if abs(xy[0]+xy[2]/2-w/2)>w*.24:continue
-                found.append((s,xy));break
+                row=label_row(obj['lines'],w,h,factor,pad)
+                if row:
+                    if not best or ui_label(row[0]):best=row
+                    if ui_label(row[0]):break
+            if best:found.append(best)
         if not found:return None
-        # A match in multiple states or a vetted UI label is required. Reject
-        # inconsistent recognized English labels rather than guess a choice.
         canonical=collections.Counter(label_key(s) for s,_ in found)
+        targets={ui_label(s) for s,_ in found if ui_label(s)}
+        if len(targets)>1:return None
         src=max(found,key=lambda v:(bool(ui_label(v[0])),canonical[label_key(v[0])],len(v[0])))[0]
-        target=ui_label(src)
-        if len(canonical)>1 and not target:return None
-        if not target and canonical[label_key(src)]<2:return None
-        return src,[q for _,q in found],target
+        target=ui_label(src);key_src=label_key(src)
+        if not key_src or len(key_src)<2:return None
+        if target:
+            if any(n>=2 and k!=key_src for k,n in canonical.items()):return None
+        elif len(canonical)!=1 or canonical[key_src]<2:return None
+        return src,[q for s,q in found if label_key(s)==key_src],target
     def publish(self,k,name,im,target,rows):
         kind=EXTRA[k][0][3] if rows is None and k in EXTRA else None
+        # Glyph-only strips need new alpha. The engine must confirm a
+        # rectangular hit area before substituting a rect- image.
+        if rows and im.height<=96:
+            w=im.width//3
+            coverage=[im.getchannel('A').crop((i*w,0,(i+1)*w,im.height)).histogram()[0]/(w*im.height) for i in range(3)]
+            if min(coverage)>.15 and max(coverage)<.96:kind='title'
         if kind:out=extra_image(im,target,kind)
         elif rows is None:out=paint_verified(im,target)
         else:out=paint_strip(im,rows,target)
@@ -175,10 +214,15 @@ class GraphicWorker:
             except Exception as e:self.failure('perfil',e)
     def loop(self):
         from visual import OCR
-        ocr=OCR('en-US');waiting={}
+        ocr=OCR('en-US');ja=OCR('ja-JP');try_ja=True;waiting={}
         try:
             self.files=self.inventory()
             self.warmup()
+            # Preload only likely UI filenames. Resolved button requests
+            # from live scenes always move ahead of this background queue.
+            candidates=[k for k in self.files if UI_NAME.search(k[:-4]) and k not in self.done and key(k)][:96]
+            self.stats['graficos_candidatos']=len(candidates)
+            self.add(candidates)
             while not self.stop.is_set():
                 with self.lock:
                     item=self.queue.popitem(last=False) if self.queue else None
@@ -192,8 +236,14 @@ class GraphicWorker:
                             if self.prepare_verified(k,im):continue
                             stage="ocr"
                             result=self.detect(im,ocr)
+                            if not result and try_ja:
+                                try:
+                                    jp=self.detect(im,ja)
+                                    if jp and re.search('[ぁ-ヿ一-鿿]',jp[0]):result=jp
+                                except (RuntimeError,OSError):try_ja=False
                             stage="publicar"
                             if result:
+                                self.stats['graficos_ocr']+=1
                                 src,rows,target=result
                                 if target:self.publish(k,name,im,target,rows)
                                 else:
@@ -211,6 +261,6 @@ class GraphicWorker:
                     elif time.monotonic()-started>60:waiting.pop(k,None)
                 if not item:self.stop.wait(.15)
         except Exception as e:self.failure('inventario',e)
-        finally:ocr.close()
+        finally:ocr.close();ja.close()
     def close(self):
         self.stop.set();self.thread.join(1)

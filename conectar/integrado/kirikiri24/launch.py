@@ -1,11 +1,11 @@
-"""KIRIKIRI IA V0.7 — original game + prioritized live OCR."""
+"""KIRIKIRI IA V0.8 — original game + prioritized live OCR."""
 import os,sys,ctypes,time,json,hashlib,subprocess,threading
 from pathlib import Path
 import resources as res
 from kag import candidate
 import translate as opus
 from option_catalog import option_key
-REV='kirikiri-v0.7'
+REV='kirikiri-v0.8'
 RECEIPT='.ia-kirikiri-install-v1'
 
 def verify(self,root,side):
@@ -104,8 +104,8 @@ def main():
     from visual import Visual
     from native import Session,profile,sync_hud
     from graphic24 import GraphicWorker
-    from winlaunch import reset_dll_directory,spawn_game,Tracker,game_running,processes,compatible_path,LaunchPath
-    from locale_compat import Locale,needs_locale
+    from winlaunch import reset_dll_directory,spawn_game,Tracker,game_running,processes,compatible_path
+    from locale_compat import Locale,locale_reason
     from PIL import Image,ImageDraw,ImageFont,ImageGrab,ImageFilter
     try:ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
     except Exception:pass
@@ -133,8 +133,15 @@ def main():
         # For a profile that uses a script to relaunch itself, apply only the
         # literal, allowlisted options already required by that game.
         flags=list(prof.get('flags',[]))
-        acp=int(ctypes.windll.kernel32.GetACP());use_locale=needs_locale(exe,exe.read_bytes(),acp,"--japanese-locale" in sys.argv)
-        if use_locale:locale=Locale()
+        acp=int(ctypes.windll.kernel32.GetACP())
+        if 'has_xp3' not in prof:prof['has_xp3']=any(p.suffix.casefold()=='.xp3' and res.inside_regular(p,root) for p in root.iterdir())
+        disabled=bool(ctypes.windll.user32.GetAsyncKeyState(0x11)&0x8000) or '--system-locale' in sys.argv
+        reason=locale_reason(exe,exe.read_bytes(),acp,prof,'--japanese-locale' in sys.argv,disabled)
+        use_locale=bool(reason)
+        report(state='preparando',system_acp=acp,locale_reason=reason or ('sistema-manual' if disabled else 'sistema'),profile=prof)
+        if use_locale:
+            launchpath=compatible_path(exe,legacy=True,acp=932)
+            locale=Locale()
         if not safe_mode:
             try:
                 session=Session(side,live,wait_enabled=bool(prof.get('native_verified')));session.start();flags.append(session.argument(compact=use_locale))
@@ -162,7 +169,7 @@ def main():
         worker_thread=threading.Thread(target=prepare,daemon=True);worker_thread.start()
         preexisting=set(processes())
         if locale:
-            launchpath=LaunchPath(exe,mode='locale-ja-JP-original');proc=locale.spawn(exe,flags)
+            launchpath.mode='locale-ja-JP-'+launchpath.mode;proc=locale.spawn(launchpath.actual,flags)
         else:
             launchpath=compatible_path(exe);proc=spawn_game(exe,flags,launchpath.actual)
         elapsed=round((time.monotonic()-start)*1000)
@@ -181,7 +188,7 @@ def main():
                 nd=session.diagnostics() if session else {}
                 if hud:
                     d=hud.diagnostics()
-                    info=f'KIRIKIRI V0.7 · OPUS {c["opus"]}\nInicio original: {elapsed/1000:.1f}s · Sin copia\nListos {c["ready"]}/{c["indexed"]} · Pend. {c["pending"]}\nNativo: {"conectado" if nd.get("handshake") else "sin conexion"} · escenas {nd.get("prepared",0)} · caché {nd.get("scene_cache_hits",0)}\nTexto nativo {nd.get("applied",0)} · opciones {nd.get("choices",0)}\nGráficos {nd.get("graphics_applied",0)} · Perfil {graphics.stats.get("graficos_perfil",0) if graphics else 0} · Menú {graphics.stats.get("graficos_menu",0) if graphics else 0}\nPanel {"KAG" if nd.get("hud_active") else "Windows"} · PID {tracker.pid}\nOCR F9: {vis.status if vis else "no disponible"}\nF8 idioma: {vis.lang if vis else "-"}\nEscaneos {vis.scans if vis else 0} · visibles {vis.applied if vis else 0}\nMostrados {vis.total if vis else 0} · no caben {vis.no_fit if vis else 0}\nOCR enfoque {vis.focus_passes if vis else 0} · líneas {vis.recognized if vis else 0}\nPend. pantalla {vis.pending_labels if vis else 0} · rótulos {catalog_info.get("choice_labels",0)}'
+                    info=f'KIRIKIRI V0.8 · OPUS {c["opus"]}\nInicio original: {elapsed/1000:.1f}s · {"JP 932" if use_locale or acp==932 else "CP "+str(acp)}\nListos {c["ready"]}/{c["indexed"]} · Pend. {c["pending"]}\nNativo: {"conectado" if nd.get("handshake") else "sin conexion"} · escenas {nd.get("prepared",0)} · caché {nd.get("scene_cache_hits",0)}\nTexto nativo {nd.get("applied",0)} · opciones {nd.get("choices",0)}\nGráficos {nd.get("graphics_applied",0)} · preparados {graphics.stats.get("graficos_preparados",0) if graphics else 0} · OCR {graphics.stats.get("graficos_ocr",0) if graphics else 0}\nPanel {"KAG" if nd.get("hud_active") else "Windows"} · PID {tracker.pid}\nOCR F9: {vis.status if vis else "no disponible"}\nF8 idioma: {vis.lang if vis else "-"}\nEscaneos {vis.scans if vis else 0} · visibles {vis.applied if vis else 0}\nMostrados {vis.total if vis else 0} · no caben {vis.no_fit if vis else 0}\nOCR enfoque {vis.focus_passes if vis else 0} · líneas {vis.recognized if vis else 0}\nPend. pantalla {vis.pending_labels if vis else 0} · rótulos {catalog_info.get("choice_labels",0)}'
                     hud.tick(tracker.pid,info)
                 report(state='jugando',opus=c,**dict(catalog_info),ocr=vis.diagnostics() if vis else {},native=nd,hud=hud.diagnostics() if hud else {},tracked=len(tracker.live),window_found=tracker.ever,game_pid=tracker.pid,window_hint_pid=tracker.hinted,graphics=dict(graphics.stats) if graphics else {})
                 last=now

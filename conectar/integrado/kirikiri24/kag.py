@@ -8,7 +8,7 @@ TAGNAME=re.compile(r'\s*([a-zA-Z_][\w-]*)')
 GRAPHIC=re.compile(r"""(?i)(?:^|\s)graphic\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s\]]+))""")
 SPEAKER=re.compile(r'^\s*[^:：]{1,36}[:：]\s*$')
 BLOCKS={'iscript':'endscript','macro':'endmacro','ignore':'endignore'}
-MENU={'link','endlink'}
+LINK=re.compile(r'link(?:_?[0-9]{1,3})?')
 @dataclass(frozen=True)
 class Span:
     start:int
@@ -77,8 +77,8 @@ def parse(text,linked_ch=False):
             if name==block:block=None
             return
         if name in BLOCKS:block=BLOCKS[name];return
-        if name=='link':choice=True
-        if name=='endlink':choice=False
+        if LINK.fullmatch(name):choice=True
+        if name=='endselect' or name.startswith('end') and LINK.fullmatch(name[3:]):choice=False
         if name=='button':
             g=GRAPHIC.search(raw)
             if g:

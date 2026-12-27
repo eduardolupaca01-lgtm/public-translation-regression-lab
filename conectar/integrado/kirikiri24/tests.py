@@ -234,6 +234,87 @@ class Tests(unittest.TestCase):
         self.assertEqual(ui_label("Let’s keep going..."),'Sigamos')
         self.assertEqual(len(group_lines([('Explore the forest',25,30,220,20),('Return home',25,55,150,20)])),2)
         self.assertEqual(len(merge_regions([('Keep',100,100,50,22)],[('Keep going',100,100,120,22)])),1)
+    def test_numbered_choice_links_keep_control_flow(self):
+        from native import transformed
+        text='[macro name=link2]\n[link target=%target]Hidden[endlink]\n[endmacro]\n[select]\n[link2 target=*one]Explore[endlink2]\n[link_10 target=*two]Return[endlink_10][endselect]\nAlice'
+        new,m,n=transformed(text)
+        self.assertEqual(n,2)
+        self.assertEqual(set(m.values()),{'Explore','Return'})
+        self.assertIn('[link2 target=*one][ia24wait',new)
+        self.assertIn('[endlink_10][endselect]\nAlice',new)
+        self.assertIn('[link target=%target]Hidden[endlink]',new)
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d)/'route.ks').write_bytes(encode(text))
+            cat=Catalog(Path(d),True)
+            self.assertEqual(cat.option_labels,{'Explore','Return'})
+    def test_japanese_core_script_detection(self):
+        from native import profile
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'startup.tjs'
+            for enc,n in [('cp932',1),('utf-8',0),('utf-16',0)]:
+                p.write_bytes('// 日本語の確認'.encode(enc))
+                self.assertEqual(profile(Path(d))['cp932_scripts'],n)
+    def test_auto_legacy_latin_mixed_and_exclusions(self):
+        import struct
+        from locale_compat import locale_reason
+        raw=bytearray(256);raw[:2]=b'MZ';struct.pack_into('<I',raw,0x3c,0x80);raw[0x80:0x84]=b'PE\0\0';struct.pack_into('<H',raw,0x84,0x14c)
+        raw+=b'GetModuleFileNameA GetCommandLineA GetACP IsDBCSLeadByte MultiByteToWideChar'
+        def reason(p,**kwargs):return locale_reason('C:/game/Latin Game.eXe',raw,1252,p,**kwargs)
+        self.assertFalse(reason({}))
+        self.assertEqual(reason({'has_xp3':True}),'xp3-ansi')
+        raw+=b' GetModuleFileNameW'
+        p={'has_xp3':True,'signed':True}
+        self.assertEqual(reason(p),'xp3-ansi-mixto')
+        self.assertFalse(reason(p,disabled=True))
+        self.assertFalse(reason(dict(p,native_verified=True)))
+        self.assertEqual(reason({'native_verified':True,'cp932_scripts':1}),'tjs-cp932')
+        self.assertFalse(locale_reason('game.exe',raw,932,p))
+        raw+=b' GetCommandLineW'
+        self.assertFalse(reason(p))
+        struct.pack_into('<H',raw,0x84,0x8664)
+        self.assertFalse(reason(p,forced=True))
+    def test_dynamic_graphics_and_two_rows(self):
+        from graphic24 import label_row,strip_size,GraphicWorker
+        from visual import ui_label
+        from PIL import Image
+        from types import SimpleNamespace
+        from native import Session
+        from unittest.mock import Mock
+        self.assertEqual(strip_size(Image.new('RGBA',(510,196))),170)
+        self.assertEqual(ui_label('セ ー ブ'),'Guardar')
+        rows=[dict(text='Return to',x=30,y=60,w=110,h=22),dict(text='Title',x=55,y=90,w=60,h=22)]
+        label,box=label_row(rows,170,196,1,0)
+        self.assertEqual(ui_label(label),'Volver al inicio')
+        self.assertEqual(box,(30,60,110,52))
+        rows[1]['y']=145
+        self.assertIsNone(label_row(rows,170,196,1,0))
+        with tempfile.TemporaryDirectory() as d:
+            sess=Session(Path(d),Worker())
+            try:
+                sess.graphics=Mock()
+                (sess.path/'buttons.txt').write_bytes(encode('neutral.png'))
+                sess.step();sess.step()
+                sess.graphics.add.assert_called_once_with(['neutral.png'],urgent=True)
+            finally:sess.close()
+    def test_conflicting_graphic_labels_and_transparent_hit_guard(self):
+        from graphic24 import GraphicWorker
+        from PIL import Image,ImageDraw
+        from types import SimpleNamespace
+        from collections import Counter
+        class Read:
+            def __init__(self,seq):self.labels=iter(seq)
+            def read(self,path):
+                return {'lines':[dict(text=next(self.labels),x=60,y=16,w=120,h=80)]}
+        im=Image.new('RGBA',(360,40),(0,0,0,0))
+        for x in (0,120,240):ImageDraw.Draw(im).rectangle((x+20,4,x+90,34),fill='white')
+        g=GraphicWorker.__new__(GraphicWorker)
+        self.assertIsNone(g.detect(im,Read(['Save','Load','Save'])))
+        src,rows,target=g.detect(im,Read(['Load']*3))
+        self.assertEqual(target,'Cargar')
+        with tempfile.TemporaryDirectory() as d:
+            g.path=Path(d);g.session=SimpleNamespace(path=g.path);g.maps={};g.stats=Counter()
+            self.assertTrue(g.publish('new.png','new.png',im,target,rows))
+            self.assertTrue(g.maps['new.png'].startswith('rect-'))
     def test_locale_only_legacy_x86(self):
         import struct
         from locale_compat import needs_locale

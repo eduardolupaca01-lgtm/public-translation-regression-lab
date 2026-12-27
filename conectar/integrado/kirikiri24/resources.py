@@ -163,6 +163,10 @@ class Catalog:
             linked={sp.text for s in self.scenes for sp in s.spans if sp.linked_ch}
             self.stats['rotulos_enlaces']=len(linked)
             self.option_labels.update(linked)
+            # Explicit choices get priority even far beyond the initial scenes.
+            for scene in self.scenes:
+                for sp in scene.spans:
+                    if sp.choice and len(self.option_labels)<4000:self.option_labels.add(sp.text)
 
     def enqueue(self,work):
         # Preserve scene order: opening candidates first, choices within scene.

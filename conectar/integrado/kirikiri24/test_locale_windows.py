@@ -3,9 +3,9 @@ import ctypes,hashlib,shutil,sys,tempfile,time
 from pathlib import Path
 from locale_compat import Locale,needs_locale,x86
 from winlaunch import Tracker,processes,window_pid
-def main():
+def check(name):
     with tempfile.TemporaryDirectory(prefix='ia-locale-test-') as d:
-        root=Path(d);p=root/'ゲーム日本語.exe';shutil.copy2(sys.argv[1],p)
+        root=Path(d);p=root/name;shutil.copy2(sys.argv[1],p)
         raw=p.read_bytes();assert x86(raw)
         assert needs_locale(p,raw,1252,forced=True)
         original=hashlib.sha256(raw).hexdigest();helper=Locale(sys.argv[2])
@@ -40,4 +40,7 @@ def main():
             assert proc.wait(timeout=10)==0
             print('KIRIKIRI_REAL_JAPANESE_CP932_ORIGINAL_ARGV_OK',round((time.monotonic()-started)*1000),flush=True)
         finally:helper.close()
-if __name__=='__main__':main()
+if __name__=='__main__':
+    check('ゲーム日本語.exe')
+    check('Latin Game.eXe')
+    print('KIRIKIRI_REAL_LATIN_FILENAME_WITH_CP932_OK',flush=True)

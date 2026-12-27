@@ -93,6 +93,8 @@ try {
  if(global.IA24HudLayer.height<=small || global.IA24HudLayer.left+global.IA24HudLayer.width>mainLayer.width) throw new Exception("hud expand");
  global.IA24PaintHud(win,["off"]);
  if(global.IA24HudLayer.visible) throw new Exception("hud hide");
+ global.IA24ApplyImage(%[],"DYNAMIC_Menu.PNG",void);
+ global.IA24ApplyImage(%[],"dynamic_menu.png",void);
  var button=%[];button.graphic="neutral.png";button.target="*route";
  if(global.kag.tagHandlers.button(button)!=7 || global.kag.seenGraphic.indexOf("graphics/")==-1 || global.kag.seenTarget!="*route" || button.graphic!="neutral.png" || global.kag.current.links[0].graphic!="neutral.png") throw new Exception("graphic handler "+global.kag.seenGraphic+" "+global.kag.seenTarget+" "+button.graphic);
  var realButton=new Layer(win,mainLayer);
@@ -146,6 +148,7 @@ System.exit();
             assert session.diagnostics()['applied']==4
             assert session.diagnostics()['graphics_applied']==11
             assert session.diagnostics()['graphics_errors']==0
+            assert decode((session.path/'buttons.txt').read_bytes()).splitlines().count('dynamic_menu.png')==1
             assert session.diagnostics()['hud_ticks']>=2
             assert session.diagnostics()['hud_errors']==0
             print('KIRIKIRI_REAL_LAYER_F10_EXPAND_HIDE_AND_PNG_OK KIRIKIRI_TOOLBAR_AND_CONFIRM_9_OK',flush=True)
