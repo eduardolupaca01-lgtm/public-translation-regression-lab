@@ -13,7 +13,7 @@ class Neutral:
         if s=='A new passage.' and self.delayed is None:self.delayed=time.monotonic()+.8
     def lookup(self,s):
         if s=='A new passage.':return 'Un nuevo pasaje.' if self.delayed and time.monotonic()>=self.delayed else None
-        return {'Welcome, friend.':'Bienvenido, amigo.','Explore':'Explorar'}.get(s)
+        return {'Welcome, friend.':'Bienvenido, amigo.','Explore':'Explorar','Explore the forest':'Explorar el bosque','Return home':'Volver a casa'}.get(s)
 def main():
     original=Path(sys.argv[1])
     with tempfile.TemporaryDirectory(prefix='ia-kag-engine-') as d:
@@ -27,6 +27,13 @@ def main():
         worker=Neutral();session=Session(side,worker,wait_enabled=True);session.start()
         text='*start\r\nWelcome, friend.[p]\r\n[link target=*next]Explore[endlink]\r\nA new passage.[p]\r\n[iscript]\r\nvar marker = "not dialogue";\r\n[endscript]\r\n*next\r\n'
         (data/'neutral.ks').write_bytes(encode(text))
+        display='[iscript]\nvar labels = ["", "1", "Explore the forest", "2", "Return home", "99", ""];\ndrawText(10, 5, labels[index+1], 0xffffff);\n[endscript]'
+        (data/'custom.ks').write_bytes(encode(display))
+        from PIL import Image
+        (session.path/'graphics').mkdir()
+        pic='a'*64+'.png'
+        Image.new('RGBA',(900,60),(30,40,60,255)).save(session.path/'graphics'/pic)
+        (session.path/'graphics.map').write_bytes(encode('neutral.png\r\n'+pic))
         k=hashlib.sha256(b'Welcome, friend.').hexdigest()
         c=hashlib.sha256(b'Explore').hexdigest()
         cold=hashlib.sha256(b'A new passage.').hexdigest()
@@ -34,8 +41,13 @@ def main():
         # TJS interpreter. An initialized KAG-like fixture has the same callback
         # contract; where KAGParser is available, exercise the actual lexer too.
         ts='''class NeutralKag {
- var tagHandlers; var skipMode=0;
- function NeutralKag() { tagHandlers=%[]; tagHandlers.ch=function(elm) { return 0; }; }
+ var tagHandlers; var skipMode=0; var seenGraphic=""; var seenTarget=""; var current; var currentWithBack=false;
+ function NeutralKag() { tagHandlers=%[]; tagHandlers.ch=function(elm) { return 0; }; current=%[numLinks:0, links:[]]; tagHandlers.button=function(elm) {
+     global.kag.seenTarget=elm.target;
+     var object=%[loadImages:function(path,key) { global.kag.seenGraphic=path; }];
+     global.kag.current.links.add(%[graphic:elm.graphic,graphickey:void,object:object,target:elm.target]);
+     global.kag.current.numLinks++;return 7;
+ }; }
  function onConductorScenarioLoad(name) { return true; }
 }
 global.kag=new NeutralKag();
@@ -64,6 +76,11 @@ try {
  while(System.getTickCount()<until) {}
  var later=global.IA24Text("KEY_COLD",0);
  if(later!="Un nuevo pasaje.") throw new Exception("late translation "+later);
+ var menu=global.kag.onConductorScenarioLoad("custom.ks");
+ if(menu.indexOf("global.IA24Display(labels[index+1])")==-1) throw new Exception("custom draw not intercepted");
+ if(global.IA24Display("Explore the forest")!="Explorar el bosque") throw new Exception("custom display text");
+ var button=%[];button.graphic="neutral.png";button.target="*route";
+ if(global.kag.tagHandlers.button(button)!=7 || global.kag.seenGraphic.indexOf("graphics/")==-1 || global.kag.seenTarget!="*route" || button.graphic!="neutral.png" || global.kag.current.links[0].graphic!="neutral.png") throw new Exception("graphic handler "+global.kag.seenGraphic+" "+global.kag.seenTarget+" "+button.graphic);
  global.IA24Stats(true);
  ["NATIVE_OK",a,b,cold,later,elapsed].save(System.exePath+"neutral-result.txt");
 } catch(e) {
@@ -88,11 +105,12 @@ System.exit();
                     if p.is_file() and p.suffix in ('.ks','.map','.txt') and p.stat().st_size<4000:
                         print('NEUTRAL_DEBUG',p.name,repr(decode(p.read_bytes())),flush=True)
             assert val and val.startswith('NATIVE_OK'),(val,session.diagnostics())
-            assert session.diagnostics()['handshake'] and session.diagnostics()['prepared']==1
-            assert session.diagnostics()['indexed']==3
+            assert session.diagnostics()['handshake'] and session.diagnostics()['prepared']==2
+            assert session.diagnostics()['indexed']==5
             assert session.diagnostics()['scene_cache_hits']==40
             assert session.diagnostics()['fallback']==1
-            assert session.diagnostics()['applied']==3
+            assert session.diagnostics()['applied']==4
+            assert session.diagnostics()['graphics_applied']==1
             assert (data/'neutral.ks').read_bytes()==encode(text)
             print('KIRIKIRI_REAL_TJS_CACHE_FAST_SKIP_FALLBACK_OK',session.diagnostics(),flush=True)
         finally:

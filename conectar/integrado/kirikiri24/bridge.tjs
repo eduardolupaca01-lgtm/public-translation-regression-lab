@@ -2,6 +2,10 @@
 // Loaded only through KAG's supported -ovr option.
 global.IA24Base = System.exePath + "__IA_SESSION_PATH__";
 global.IA24Texts = %[];
+global.IA24DisplayIDs = %[];
+global.IA24GraphicMap = %[];
+global.IA24GraphicSerial = 0;
+global.IA24GraphicApplied = 0;
 global.IA24Wait = %[];
 global.IA24Values = %[];
 global.IA24SceneCache = %[];
@@ -61,7 +65,7 @@ global.IA24Stats = function(force=false) {
         var now=System.getTickCount();
         if(!force && now-global.IA24LastStats<200) return;
         global.IA24LastStats=now;
-        [global.IA24Scene,global.IA24Prepared,global.IA24Applied,global.IA24Choices,global.IA24Fallback,global.IA24Errors,global.IA24CacheHits,global.IA24WaitMs].save(global.IA24Base+"state.txt");
+        [global.IA24Scene,global.IA24Prepared,global.IA24Applied,global.IA24Choices,global.IA24Fallback,global.IA24Errors,global.IA24CacheHits,global.IA24WaitMs,global.IA24GraphicApplied].save(global.IA24Base+"state.txt");
     } catch(e) {}
 };
 global.IA24GetValue = function(id) {
@@ -120,6 +124,63 @@ global.IA24Text = function(id, choice, originalHex="") {
     global.IA24Stats();
     return result;
 };
+// Resolve only values already registered as display text.  The script's
+// arrays and numeric action identifiers remain untouched.
+global.IA24Display = function(src) {
+    try {
+        var id=global.IA24DisplayIDs[src];
+        if(id!==void) return global.IA24Text(id,1);
+    } catch(e) {}
+    return src;
+};
+global.IA24GraphicReload = function() {
+    try {
+        var fn=global.IA24Alias(global.IA24Base+"graphics.map",global.IA24GraphicSerial++);
+        if(Storages.isExistentStorage(fn)) {
+            var list=new Array();list.load(fn);
+            if(list.count%2==0) for(var i=0;i<list.count;i+=2) global.IA24GraphicMap[list[i]]=list[i+1];
+        }
+    } catch(e) {}
+};
+global.IA24Painted=[];
+global.IA24RefreshLayer=function(layer) {
+    try {
+        if(layer===void || layer.numLinks===void || layer.links===void) return;
+        for(var i=0;i<layer.numLinks && i<128;i++) {
+            var entry=layer.links[i];
+            if(entry===void || entry.graphic===void || entry.object===void) continue;
+            var replacement=global.IA24GraphicMap[entry.graphic.toLowerCase()];
+            if(replacement===void) continue;
+            var object=entry.object;
+            var seen=false;
+            for(var j=0;j<global.IA24Painted.count;j++) if(global.IA24Painted[j]===object) {seen=true;break;}
+            if(seen) continue;
+            var path=global.IA24Base+"graphics/"+replacement;
+            if(!Storages.isExistentStorage(path)) continue;
+            // Reload exclusively the image on the already created layer.
+            // The original link record, graphic, target and save data remain
+            // original, so an old save never depends on an ephemeral image.
+            if(object.Butt_showFocusImage!==void && object.Butt_showFocusImage) continue;
+            object.loadImages(path,entry.graphickey);
+            if(global.IA24Painted.count>=256) global.IA24Painted.erase(0);
+            global.IA24Painted.add(object);
+            global.IA24GraphicApplied++;
+        }
+    } catch(e) {}
+};
+global.IA24Refresh = function() {
+    try {
+        global.IA24GraphicReload();
+        global.IA24RefreshLayer(global.kag.current);
+        if(global.kag.currentWithBack) global.IA24RefreshLayer(global.kag.current.comp);
+        global.IA24Stats();
+    } catch(e) {}
+};
+global.IA24Button = function(elm) {
+    var result=(global.IA24OriginalButton incontextof global.kag)(elm);
+    global.IA24Refresh();
+    return result;
+};
 // Keep the tag for parser compatibility with existing generated scenarios.
 // It never requeues, clears a page, or alters the game's skip state.
 global.IA24WaitTag = function(elm) { return 0; };
@@ -161,6 +222,7 @@ global.IA24Scenario = function(name) {
         if(map.count%3!=0) { global.IA24Stage="bad-map:"+map.count; return original; }
         for(var i=0;i<map.count;i+=3) {
             global.IA24Texts[map[i]]=map[i+1];
+            global.IA24DisplayIDs[map[i+1]]=map[i];
             if(map[i+2]!="~") global.IA24Values[map[i]]=map[i+2];
         }
         global.IA24Stage="read-transformed";
@@ -191,5 +253,17 @@ try {
         global.kag.tagHandlers.ia24wait=(global.IA24WaitTag incontextof global.kag);
         global.kag.onConductorScenarioLoad=(global.IA24Scenario incontextof global.kag);
         ["native-v4"].save(global.IA24Base+"bridge.ok");
+        try { if(global.kag.HWND!==void) [global.kag.HWND].save(global.IA24Base+"window.txt"); } catch(e) {}
+        try {
+            if(global.kag.tagHandlers.button!==void) {
+                global.IA24OriginalButton=global.kag.tagHandlers.button;
+                global.kag.tagHandlers.button=(global.IA24Button incontextof global.kag);
+                try {
+                    global.IA24GraphicTimer=new Timer(global.IA24Refresh,"");
+                    global.IA24GraphicTimer.interval=250;
+                    global.IA24GraphicTimer.enabled=true;
+                } catch(e) {}
+            }
+        } catch(e) {}
     }
 } catch(e) { try { ["install-error"].save(global.IA24Base+"bridge.err"); } catch(e2) {} }

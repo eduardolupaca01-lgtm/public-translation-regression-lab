@@ -1,11 +1,11 @@
-"""KIRIKIRI IA V0.5 — original game + prioritized live OCR."""
+"""KIRIKIRI IA V0.6 — original game + prioritized live OCR."""
 import os,sys,ctypes,time,json,hashlib,subprocess,threading
 from pathlib import Path
 import resources as res
 from kag import candidate
 import translate as opus
 from option_catalog import option_key
-REV='kirikiri-v0.5'
+REV='kirikiri-v0.6'
 RECEIPT='.ia-kirikiri-install-v1'
 
 def verify(self,root,side):
@@ -103,6 +103,7 @@ def main():
     from hud import HUD
     from visual import Visual
     from native import Session,profile
+    from graphic24 import GraphicWorker
     from winlaunch import reset_dll_directory,spawn_game,Tracker,game_running,processes,compatible_path,LaunchPath
     from locale_compat import Locale,needs_locale
     from PIL import Image,ImageDraw,ImageFont,ImageGrab,ImageFilter
@@ -110,7 +111,7 @@ def main():
     except Exception:pass
     self=Path(sys.executable).absolute();root=self.parent;side=root/'IA Traductora'/'.local'/'KIRIKIRI'
     if not all(res.safe(d) and d.is_dir() for d in (root,root/'IA Traductora',side.parent,side)):raise ValueError('DIRECTORIO_NO_VERIFICADO')
-    mutex=lock(root);live=LiveWork();hud=None;vis=None;proc=None;catalog_info={};worker_thread=None;session=None;prof={};profiles={};launchpath=None;tracker=None;locale=None
+    mutex=lock(root);live=LiveWork();hud=None;vis=None;proc=None;catalog_info={};worker_thread=None;session=None;prof={};profiles={};launchpath=None;tracker=None;locale=None;graphics=None
     state={'schema':'ia-kirikiri-live-v5','motor':24,'revision':REV,'copia':False,'native':{'fragmentos':0,'opciones':0},'modo':'kag-native-ipc+ocr-respaldo'}
     def report(**kwargs):
         state.update(kwargs)
@@ -137,6 +138,7 @@ def main():
         if not safe_mode:
             try:
                 session=Session(side,live,wait_enabled=bool(prof.get('native_verified')));session.start();flags.append(session.argument(compact=use_locale))
+                graphics=GraphicWorker(root,session,live);session.graphics=graphics
             except Exception as e:report(native_init_error=type(e).__name__);session=None
         def prepare():
             try:
@@ -146,6 +148,9 @@ def main():
                 catalog_info['estado']='indexando'
                 catalog=res.Catalog(root,prefetch_only=True)
                 live.register_options(catalog.option_labels)
+                if graphics:
+                    for scene in catalog.scenes:graphics.add(scene.graphics)
+                    graphics.add(catalog.graphics)
                 catalog_info.update({'estado':'prefetch','catalog':dict(catalog.stats),'signed':catalog.signed,'choice_labels':len(catalog.option_labels)})
                 for i,scene in enumerate(catalog.scenes):
                     if live.stop.is_set():return
@@ -162,7 +167,7 @@ def main():
             launchpath=compatible_path(exe);proc=spawn_game(exe,flags,launchpath.actual)
         elapsed=round((time.monotonic()-start)*1000)
         report(state='original_iniciado',startup_ms=elapsed,limite_ms=15000,limite_superado=elapsed>15000,original=True,path_mode=launchpath.mode,system_acp=acp,locale_ja=bool(locale),profile=prof,safe_mode=safe_mode,launch_flags=[v for v in flags if not v.startswith('-ovr=')])
-        tracker=Tracker(exe,proc,preexisting,launchpath.actual)
+        tracker=Tracker(exe,proc,preexisting,launchpath.actual,session.window_hint if session else None,helper=bool(locale))
         try:hud=HUD()
         except Exception as e:report(hud_error=type(e).__name__)
         if hud:
@@ -176,9 +181,9 @@ def main():
                 nd=session.diagnostics() if session else {}
                 if hud:
                     d=hud.diagnostics()
-                    info=f'KIRIKIRI V0.5 · OPUS {c["opus"]}\nInicio original: {elapsed/1000:.1f}s · Sin copia\nListos {c["ready"]}/{c["indexed"]} · Pend. {c["pending"]}\nNativo: {"conectado" if nd.get("handshake") else "sin conexion"} · escenas {nd.get("prepared",0)} · caché {nd.get("scene_cache_hits",0)}\nTexto nativo {nd.get("applied",0)} · opciones {nd.get("choices",0)}\nOCR F9: {vis.status if vis else "no disponible"}\nF8 idioma: {vis.lang if vis else "-"}\nEscaneos {vis.scans if vis else 0} · visibles {vis.applied if vis else 0}\nMostrados {vis.total if vis else 0} · no caben {vis.no_fit if vis else 0}\nOCR enfoque {vis.focus_passes if vis else 0} · líneas {vis.recognized if vis else 0}\nPend. pantalla {vis.pending_labels if vis else 0} · rótulos {catalog_info.get("choice_labels",0)}'
+                    info=f'KIRIKIRI V0.6 · OPUS {c["opus"]}\nInicio original: {elapsed/1000:.1f}s · Sin copia\nListos {c["ready"]}/{c["indexed"]} · Pend. {c["pending"]}\nNativo: {"conectado" if nd.get("handshake") else "sin conexion"} · escenas {nd.get("prepared",0)} · caché {nd.get("scene_cache_hits",0)}\nTexto nativo {nd.get("applied",0)} · opciones {nd.get("choices",0)}\nGráficos {nd.get("graphics_applied",0)}/{graphics.stats.get("graficos_preparados",0) if graphics else 0} · PID {tracker.pid}\nOCR F9: {vis.status if vis else "no disponible"}\nF8 idioma: {vis.lang if vis else "-"}\nEscaneos {vis.scans if vis else 0} · visibles {vis.applied if vis else 0}\nMostrados {vis.total if vis else 0} · no caben {vis.no_fit if vis else 0}\nOCR enfoque {vis.focus_passes if vis else 0} · líneas {vis.recognized if vis else 0}\nPend. pantalla {vis.pending_labels if vis else 0} · rótulos {catalog_info.get("choice_labels",0)}'
                     hud.tick(tracker.pid,info)
-                report(state='jugando',opus=c,**dict(catalog_info),ocr=vis.diagnostics() if vis else {},native=nd,hud=hud.diagnostics() if hud else {},tracked=len(tracker.live),window_found=tracker.ever)
+                report(state='jugando',opus=c,**dict(catalog_info),ocr=vis.diagnostics() if vis else {},native=nd,hud=hud.diagnostics() if hud else {},tracked=len(tracker.live),window_found=tracker.ever,game_pid=tracker.pid,window_hint_pid=tracker.hinted,graphics=dict(graphics.stats) if graphics else {})
                 last=now
             if hud:hud.tick(tracker.pid,hud.request[1])
             if vis:vis.tick()
@@ -193,6 +198,7 @@ def main():
             try:vis.close()
             except Exception:pass
         if hud:hud.close()
+        if graphics:graphics.close()
         if session:session.close()
         if locale:
             try:locale.close()

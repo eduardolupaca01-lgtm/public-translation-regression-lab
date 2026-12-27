@@ -1,6 +1,6 @@
-# KIRIKIRI V0.5 experimental
-- Conserva puente nativo y caché de V0.4; conserva los archivos originales y las partidas.
-- OCR: reconocimiento inicial y pasadas focalizadas centrales y laterales, con remapeo a píxeles originales. Las respuestas se verifican con la imagen actual antes de dibujarse. Separación de opciones, cola urgente, rótulos conocidos anticipados de tablas literales asociadas a drawText (solo lectura). No se reescribe ningún script de comandos.
-- Locale: exclusivamente para aplicaciones x86 ANSI con ruta incompatible y representable en CP932 (o solicitud explícita). Ejecuta el EXE original con configuración japonesa por proceso, sin cambiar idioma del sistema ni elevar privilegios. Se usa el ZIP oficial sin modificaciones (LGPL-3.0, componentes con sus respectivas licencias), fijado por SHA-256; se extraen únicamente los componentes de ejecución en una carpeta temporal privada. No se ejecuta LEInstaller ni LEUpdater.
-- Locale Emulator 2.5.0.1, fuentes y licencia: https://github.com/xupefei/Locale-Emulator/tree/v2.5.0.1 ; núcleo: https://github.com/xupefei/Locale-Emulator-Core ; distribución original: https://github.com/xupefei/Locale-Emulator/releases/tag/v2.5.0.1 . El ZIP se conserva íntegramente y su verificación es obligatoria. No modificar el sistema ni desactivar las protecciones.
-- No garantiza OCR perfecto en toda tipografía, ni compatibilidad con cada juego. La prueba en Windows neutral verifica la API ANSI/CP932 y las opciones simuladas; deben confirmarse las partidas reales.
+# KIRIKIRI V0.6 experimental
+- Seguimiento explícito del proceso real, no del helper de locale japonés.
+- Rótulos personalizados: solo argumento visual comprobado de drawText; no se cambia la tabla ni las acciones.
+- Botones PNG estándar de tres estados: OCR/OPUS local en segundo plano; sustitución solo de la imagen de la capa viva, con dimensiones y alfa intactas. Acciones, archivo original y referencias de guardado no cambian. PNG ambiguos o no compatibles conservan el original y OCR visual.
+- Inicio sin esperar catálogo; F10 muestra PID y contador gráfico; F9 OCR, F8 idioma.
+- Pruebas neutrales: recursos originales no se incluyen ni distribuyen.

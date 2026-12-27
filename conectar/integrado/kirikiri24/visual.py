@@ -16,7 +16,7 @@ UI_LABELS={
  'volume':'Volumen','music':'Música','language':'Idioma','play':'Jugar','resume':'Continuar',
  'lets keep going':'Sigamos','lets end this here':'Dejémoslo aquí','keep going':'Continuar',
  'lets continue':'Continuemos','go back':'Volver','leave':'Salir','stay':'Quedarse',
- 'accept':'Aceptar','decline':'Rechazar','wait':'Esperar','try again':'Intentar de nuevo',
+ 'accept':'Aceptar','accept his offer':'Aceptar su propuesta','reject his offer':'Rechazar su propuesta','decline':'Rechazar','wait':'Esperar','try again':'Intentar de nuevo',
  'lets go':'Vamos','give up':'Rendirse','end here':'Terminar aquí','stop here':'Parar aquí',
 }
 def label_key(s):

@@ -5,6 +5,7 @@ package main
 import (
     "os"
     "strconv"
+    "time"
     "syscall"
     "unsafe"
 )
@@ -27,4 +28,6 @@ func main() {
     for i:=uintptr(0); i<32768; i++ { v:=*(*byte)(unsafe.Pointer(cmd+i)); if v==0 {break}; args=append(args,v) }
     if err := os.WriteFile("ansi-args.txt", args, 0600); err != nil {os.Exit(7)}
     if err := os.WriteFile("ansi-started.txt", buf[:n], 0600); err != nil { os.Exit(4) }
+    if err := os.WriteFile("ansi-pid.txt", []byte(strconv.Itoa(os.Getpid())), 0600); err != nil { os.Exit(8) }
+    time.Sleep(3*time.Second)
 }

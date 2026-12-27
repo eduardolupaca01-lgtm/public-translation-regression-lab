@@ -6,6 +6,7 @@ from pathlib import Path
 from kag import decode,parse,valid_target,is_scene,candidate,encode
 from xp3 import index,script
 from resources import safe,inside_regular,write
+from option_catalog import display_spans
 
 MAX_SCENE=12<<20
 ID=re.compile(r'[0-9a-f]{64}\Z')
@@ -80,20 +81,26 @@ def conservative_spans(text):
         out.append(sp)
     return out
 
-def transformed(text):
-    spans=conservative_spans(text);parts=[];last=0;mapping={};choices=0
+def transformed(text,display_only=False):
+    spans=[] if display_only else conservative_spans(text)
+    parts=[];last=0;mapping={};choices=0;display={}
+    edits=[]
     for sp in spans:
-        # Only fixed hex IDs are interpolated into KAG/TJS syntax. Text
-        # itself is never code, and original command/tag fragments are copied.
         k=hashlib.sha256(sp.text.encode('utf8')).hexdigest()
-        parts.append(text[last:sp.start])
-        # A fixed hexadecimal encoding of the original text provides a
-        # literal fallback even if a restored parser refers to an absent map.
         raw=sp.text.encode('utf-16be').hex()
-        parts.append('[ia24wait key='+k+'][emb exp="global.IA24Text(\''+k+'\','+str(int(sp.choice))+',\''+raw+'\')"]')
-        mapping[k]=sp.text;choices+=sp.choice;last=sp.end
+        edits.append((sp.start,sp.end,'[ia24wait key='+k+'][emb exp="global.IA24Text(\''+k+'\','+str(int(sp.choice))+',\''+raw+'\')"]'))
+        mapping[k]=sp.text;choices+=sp.choice
+    for start,end,labels in display_spans(text):
+        edits.append((start,end,'global.IA24Display('+text[start:end]+')'))
+        for label in sorted(labels):
+            k=hashlib.sha256(label.encode('utf8')).hexdigest()
+            mapping[k]=label;display[k]=label
+    for start,end,replace in sorted(edits):
+        if start<last:raise ValueError('OVERLAP')
+        parts.extend((text[last:start],replace));last=end
     parts.append(text[last:])
-    return ''.join(parts),mapping,choices
+    return ''.join(parts),mapping,choices+len(display)
+
 
 class Session:
     def __init__(self,side,live,template=None,wait_enabled=True):
@@ -111,7 +118,7 @@ class Session:
         write(self.path/'bridge.tjs',encode(code))
         guard='try { Scripts.execStorage(System.exePath + "'+self.relative+'bridge.tjs"); } catch(e) { try { ["bridge-error"].save(System.exePath + "'+self.relative+'bridge.err"); } catch(e2) {} }'
         write(self.path/'guard.tjs',encode(guard))
-        self.known={};self.seen=set();self.pending={};self.written=set();self.preloaded=set();self.locations={};self.orders={};self.response_count=0;self.prefetch_count=0;self.scene_count=0;self.choices=0;self.rejected=0;self.errors=0;self.stop=threading.Event();self.stats={}
+        self.graphics=None;self.known={};self.seen=set();self.pending={};self.written=set();self.preloaded=set();self.locations={};self.orders={};self.response_count=0;self.prefetch_count=0;self.scene_count=0;self.choices=0;self.rejected=0;self.errors=0;self.stop=threading.Event();self.stats={}
     def argument(self,compact=False):
         if not compact:return "-ovr=Scripts.execStorage(System.exePath+'"+self.relative+"guard.tjs')"
         return "-ovr=Scripts.execStorage(System.exePath+'IA'+$(32)+'"+self.relative[3:]+"guard.tjs')"
@@ -137,8 +144,15 @@ class Session:
     def scene(self,p):
         t=self.read_input(p)
         n,sep,body=t.partition('\n');n=n.rstrip('\r')
-        if not sep or not is_scene(n) or len(n)>512 or '\x00' in n:raise ValueError('NATIVE_SCENE_NAME')
-        new,mapping,choices=transformed(body)
+        if not sep or not n.lower().endswith('.ks') or len(n)>512 or '\x00' in n:raise ValueError('NATIVE_SCENE_NAME')
+        display=display_spans(body)
+        if not is_scene(n) and not display:raise ValueError('NATIVE_SCENE_NAME')
+        new,mapping,choices=transformed(body,not is_scene(n))
+        if self.graphics:self.graphics.add(parse(body)[1],urgent=True)
+        if display:
+            labels={v for _,_,ls in display for v in ls}
+            if hasattr(self.live,'register_options'):self.live.register_options(labels)
+            for label in labels:self.enqueue(hashlib.sha256(label.encode('utf8')).hexdigest(),label,True)
         self.known.update(mapping)
         ordered=list(mapping)
         self.orders[n]=ordered
@@ -197,13 +211,20 @@ class Session:
         if state.is_file():
             try:
                 vals=self.read_input(state,256).splitlines()
-                if len(vals)==8 and all(x.isdigit() for x in vals):self.stats=dict(zip(('scenes','transformed','applied','choices','fallback','errors','scene_cache_hits','wait_ms'),map(int,vals)))
+                if len(vals) in (8,9) and all(x.isdigit() for x in vals):self.stats=dict(zip(('scenes','transformed','applied','choices','fallback','errors','scene_cache_hits','wait_ms','graphics_applied'),map(int,vals)))
             except (OSError,ValueError):pass
     def loop(self):
         while not self.stop.is_set():
             try:self.step()
             except (OSError,ValueError):self.errors+=1
             self.stop.wait(.016 if self.pending else .025)
+    def window_hint(self):
+        try:
+            p=self.path/'window.txt'
+            if not p.is_file():return 0
+            value=self.read_input(p,128).strip()
+            return int(value,0) if re.fullmatch(r'(?:[0-9]+|0[xX][0-9a-fA-F]+)',value) else 0
+        except (OSError,ValueError):return 0
     def diagnostics(self):
         return {'handshake':(self.path/'bridge.ok').is_file(),'bridge_error':(self.path/'bridge.err').is_file(),'prepared':self.scene_count,'indexed':len(self.known),'responses':self.response_count,'memory_preloaded':len(self.preloaded),'prefetch':self.prefetch_count,'ipc_errors':self.errors,**self.stats}
     def close(self):

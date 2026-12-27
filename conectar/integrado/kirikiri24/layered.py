@@ -11,9 +11,7 @@ class Layer:
         if not register(C.byref(wc)):raise OSError(C.get_last_error(),'VISUAL_REGISTER')
         self.hwnd=create(0x08000000|0x80|0x80000|0x20,self.cls,'IA KIRIKIRI Visual',0x80000000,0,0,1,1,None,None,self.instance,None)
         if not self.hwnd:self.unregister(self.cls,self.instance);raise OSError(C.get_last_error(),'VISUAL_CREATE')
-        try:
-            f=api(U,'SetWindowDisplayAffinity',w.BOOL,[w.HWND,w.DWORD]);f(self.hwnd,0x11)
-        except Exception:pass
+        # Normal capture visibility; GDI OCR excludes layered windows.
         H=w.HANDLE;P=C.c_void_p;I=C.c_int;D=w.DWORD
         class BI(C.Structure):
             _fields_=[('size',D),('width',I),('height',I),('planes',w.WORD),('bpp',w.WORD),('compression',D),('sizeimage',D),('x',I),('y',I),('used',D),('important',D)]

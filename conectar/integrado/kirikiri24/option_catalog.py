@@ -4,9 +4,9 @@ from kag import candidate
 ARRAY=re.compile(r'\bvar\s+([A-Za-z_]\w*)\s*=\s*\[([^\[\]]{1,32000})\]\s*;',re.S)
 TOKEN=re.compile(r'''\s*(?://[^\r\n]*|/\*.*?\*/|("(?:[^"\\\r\n]|\\["\\])*"|'(?:[^'\\\r\n]|\\['\\])*'|[0-9]+)|(,))''',re.S)
 
-def labels_from_display_tables(text):
-    if 'drawText' not in text:return set()
-    out=set()
+def display_tables(text):
+    if 'drawText' not in text:return {}
+    out={}
     for m in ARRAY.finditer(text):
         name,body=m.groups()
         # Only a table directly read by a drawText call, not database keys,
@@ -34,8 +34,25 @@ def labels_from_display_tables(text):
             if len(labels)<2:continue
             if not all(re.fullmatch(r'\d{1,5}',v) for v in ids) or len(set(ids))!=len(ids):continue
             if not all(len(v)<=200 and candidate(v,True) for v in labels):continue
-            out.update(labels);break
+            out[name]=set(labels);break
     return out
+
+def labels_from_display_tables(text):
+    return {label for labels in display_tables(text).values() for label in labels}
+
+def display_spans(text):
+    """Only wrap the indexed value at a proven drawText call INSIDE iscript.
+    No table cells, callbacks, comparisons, file names or action IDs change."""
+    tables=display_tables(text)
+    result=[]
+    blocks=re.finditer(r'(?ims)^\s*(?:@iscript|\[iscript\])[^\r\n]*\r?\n(.*?)^\s*(?:@endscript|\[endscript\])',text)
+    for block in blocks:
+        body=block.group(1)
+        for name,labels in tables.items():
+            pattern=r'(?m)^\s*(?:[A-Za-z_]\w*\.)?drawText\s*\(\s*\d+\s*,\s*\d+\s*,\s*('+re.escape(name)+r'\s*\[\s*[A-Za-z_]\w*\s*\+\s*1\s*\])\s*,'
+            for m in re.finditer(pattern,body):
+                result.append((block.start(1)+m.start(1),block.start(1)+m.end(1),labels))
+    return sorted(result,key=lambda v:v[0])
 
 def option_key(text):
     return ' '.join(''.join(c for c in unicodedata.normalize('NFKC',text).casefold() if c.isalnum() or c.isspace()).split())

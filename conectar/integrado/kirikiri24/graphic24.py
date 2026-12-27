@@ -1,0 +1,161 @@
+"""Private, bounded replacement of standard KAG three-state PNG button strips.
+Only literal [button graphic=...] resources; never write original files.
+"""
+import io,hashlib,time,threading,re,collections
+from pathlib import Path,PurePosixPath
+from PIL import Image,ImageDraw,ImageFont,ImageStat,ImageOps
+from kag import candidate,valid_target,encode
+from resources import enumerate_files,inside_regular,write
+from xp3 import index,script
+
+def key(name):
+    n=name.replace('\\','/')
+    if len(n)>200 or PurePosixPath(n).is_absolute() or '..' in PurePosixPath(n).parts or not re.fullmatch(r'[\w /.-]+',n,re.UNICODE):return None
+    return n.casefold() if n.lower().endswith('.png') else None
+
+def strip_size(im):
+    w,h=im.size
+    return w//3 if w%3==0 and 24<=h<=320 and h*1.25<=w//3<=1800 and w*h<=3000000 else 0
+
+def paint_strip(im,rows,target):
+    """Replace only the centrally located text band; preserve alpha exactly."""
+    w=strip_size(im);h=im.height
+    if not w or not rows or not target:return None
+    # At least one genuine OCR region; reject edge/icon or multiline images.
+    if any(y<0 or x<0 or x+rw>w or y+rh>h or rh<6 or rh>h*.8 for x,y,rw,rh in rows):return None
+    if any(abs(x+rw/2-w/2)>w*.24 for x,y,rw,rh in rows):return None
+    l=max(0,min(min(x for x,y,rw,rh in rows)-8,round(w*.18)))
+    r=min(w,max(max(x+rw for x,y,rw,rh in rows)+8,round(w*.82)))
+    t=max(0,min(y for x,y,rw,rh in rows)-max(3,h//12))
+    b=min(h,max(y+rh for x,y,rw,rh in rows)+max(3,h//12))
+    if b-t>h*.86 or r-l<30:return None
+    rgb=im.convert('RGB');draw=ImageDraw.Draw(rgb)
+    import os
+    fontpath=Path(os.environ.get('WINDIR',r'C:\Windows'))/'Fonts'/'segoeui.ttf'
+    for state in range(3):
+        x0=state*w;alpha=im.getchannel("A").crop((x0+l,t,x0+r,b))
+        if sum(alpha.histogram()[1:])<alpha.width*alpha.height*.65:return None
+        region=rgb.crop((x0+l,t,x0+r,b))
+        bands=[region.crop((0,0,region.width,min(3,region.height))),region.crop((0,max(0,region.height-3),region.width,region.height))]
+        colors=[ImageStat.Stat(v).median for v in bands]
+        color=tuple(int((colors[0][i]+colors[1][i])/2) for i in range(3))
+        fg=(250,250,250) if sum(color)/3<135 else (15,15,20)
+        for size in range(min(72,b-t-4),8,-1):
+            try:f=ImageFont.truetype(str(fontpath),size)
+            except OSError:f=ImageFont.load_default(size=size)
+            box=draw.textbbox((0,0),target,font=f)
+            if box[2]-box[0]<=r-l-6 and box[3]-box[1]<=b-t-4:break
+        else:return None
+        draw.rectangle((x0+l,t,x0+r-1,b-1),fill=color)
+        draw.text((x0+(l+r-(box[2]-box[0]))/2-box[0],(t+b-(box[3]-box[1]))/2-box[1]),target,font=f,fill=fg)
+    rgb.putalpha(im.convert('RGBA').getchannel('A'))
+    return rgb
+
+class GraphicWorker:
+    def __init__(self,root,session,live):
+        self.root=Path(root);self.session=session;self.live=live;self.path=session.path/'graphics';self.path.mkdir()
+        self.queue=collections.OrderedDict();self.lock=threading.Lock();self.stop=threading.Event();self.done=set();self.maps={};self.stats=collections.Counter();self.files=None
+        self.thread=threading.Thread(target=self.loop,daemon=True);self.thread.start()
+    def add(self,names,urgent=False):
+        with self.lock:
+            for name in sorted(names):
+                k=key(name)
+                if not k or k in self.done or k in self.maps or len(self.queue)>=500:continue
+                self.queue[k]=name
+                if urgent:self.queue.move_to_end(k,last=False)
+    def inventory(self):
+        files=enumerate_files(self.root,save=False);out=collections.defaultdict(list)
+        if any(p.suffix.casefold()=='.sig' for p in files):return out
+        for p in files:
+            if p.suffix.casefold()=='.png':
+                out[p.name.casefold()].append((p,None))
+            elif p.parent==self.root and p.suffix.casefold()=='.xp3':
+                try:rows,unknown=index(p)
+                except (ValueError,OSError,OverflowError):continue
+                if unknown:continue
+                for rec in rows:
+                    if not rec[1] and not rec[6] and rec[2]<=16<<20 and rec[0].lower().endswith('.png'):
+                        out[Path(rec[0].replace('\\','/')).name.casefold()].append((p,rec))
+        return out
+    def original(self,name):
+        rows=self.files.get(PurePosixPath(name).name.casefold(),[])
+        # Refuse ambiguous asset variants, except byte-identical duplicates.
+        raw=[]
+        for p,rec in rows:
+            if not inside_regular(p,self.root):continue
+            if rec:raw.append(script(p,rec))
+            elif p.stat().st_size<=16<<20:raw.append(p.read_bytes())
+        if not raw or any(v!=raw[0] for v in raw[1:]):return None
+        with Image.open(io.BytesIO(raw[0])) as source:
+            if source.format!='PNG' or not strip_size(source):return None
+            return source.convert('RGBA')
+    def detect(self,im,ocr):
+        from visual import ui_label,label_key
+        w=strip_size(im);h=im.height;found=[]
+        if not w:return None
+        f=self.path/'ocr-temp.png'
+        for state in range(3):
+            crop=im.crop((state*w,0,(state+1)*w,h))
+            background=Image.new('RGBA',crop.size,(26,26,26,255));background.alpha_composite(crop)
+            raw=background.convert('RGB')
+            # High-contrast pass helps italic/outlined image fonts.
+            for variant in (raw,ImageOps.autocontrast(ImageOps.grayscale(raw)).convert('RGB')):
+                factor=2 if h<100 else 1
+                if factor>1:variant=variant.resize((w*factor,h*factor),Image.Resampling.LANCZOS)
+                variant.save(f)
+                obj=ocr.read(f);lines=[v for v in obj['lines'] if candidate(v.get('text',''),True)]
+                if len(lines)!=1:continue
+                row=lines[0];s=row['text'].strip()
+                xy=tuple(round(int(row[z])/factor) for z in ('x','y','w','h'))
+                if abs(xy[0]+xy[2]/2-w/2)>w*.24:continue
+                found.append((s,xy));break
+        if not found:return None
+        # A match in multiple states or a vetted UI label is required. Reject
+        # inconsistent recognized English labels rather than guess a choice.
+        canonical=collections.Counter(label_key(s) for s,_ in found)
+        src=max(found,key=lambda v:(bool(ui_label(v[0])),canonical[label_key(v[0])],len(v[0])))[0]
+        target=ui_label(src)
+        if len(canonical)>1 and not target:return None
+        if not target and canonical[label_key(src)]<2:return None
+        return src,[q for _,q in found],target
+    def publish(self,k,name,im,target,rows):
+        out=paint_strip(im,rows,target)
+        if out is None:return False
+        n=hashlib.sha256(k.encode('utf8')).hexdigest()+'.png';buf=io.BytesIO();out.save(buf,format='PNG')
+        write(self.path/n,buf.getvalue());self.maps[k]=n
+        write(self.session.path/'graphics.map',encode('\r\n'.join(v for a,b in self.maps.items() for v in (a,b))))
+        self.stats['graficos_preparados']+=1;return True
+    def loop(self):
+        from visual import OCR
+        ocr=OCR('en-US');waiting={}
+        try:
+            self.files=self.inventory()
+            while not self.stop.is_set():
+                with self.lock:
+                    item=self.queue.popitem(last=False) if self.queue else None
+                if item:
+                    k,name=item;self.done.add(k);self.stats['graficos_revisados']+=1
+                    try:
+                        im=self.original(name)
+                        if im:
+                            result=self.detect(im,ocr)
+                            if result:
+                                src,rows,target=result
+                                if target:self.publish(k,name,im,target,rows)
+                                else:
+                                    self.live.add(src,'choice-graphic',high=True,urgent=True)
+                                    if len(waiting)<32:waiting[k]=(name,src,rows,time.monotonic())
+                    except Exception:self.stats['graficos_fallos']+=1
+                for k,(name,src,rows,started) in list(waiting.items()):
+                    target=self.live.lookup_native(src)
+                    if valid_target(src,target):
+                        try:
+                            im=self.original(name)
+                            if im:self.publish(k,name,im,target,rows)
+                        except Exception:self.stats['graficos_fallos']+=1
+                        waiting.pop(k,None)
+                    elif time.monotonic()-started>60:waiting.pop(k,None)
+                if not item:self.stop.wait(.15)
+        finally:ocr.close()
+    def close(self):
+        self.stop.set();self.thread.join(1)

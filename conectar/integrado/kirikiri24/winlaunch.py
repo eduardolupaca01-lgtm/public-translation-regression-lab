@@ -112,6 +112,11 @@ if os.name=='nt':
             buf=C.create_unicode_buffer(32768);n=w.DWORD(len(buf))
             return Path(buf.value) if image(h,0,buf,C.byref(n)) else None
         finally:close(h)
+    iswindow=api(U,'IsWindow',w.BOOL,[w.HWND])
+    def window_pid(h):
+        p=w.DWORD()
+        if h and iswindow(h):pidof(h,C.byref(p))
+        return p.value
     def fg_pid():
         h=foreground();p=w.DWORD()
         if h:pidof(h,C.byref(p))
@@ -121,26 +126,36 @@ if os.name=='nt':
         return bool(h and windowclass(h,b,len(b)) and b.value=='#32770')
     def norm(p):return os.path.normcase(os.path.abspath(p))
     class Tracker:
-        def __init__(self,exe,proc,preexisting=None,actual=None):
-            self.actual=Path(actual or exe);self.exe=exe;self.root=exe.parent;self.proc=proc;self.known={proc.pid};self.live={proc.pid};self.last=0;self.last_alive=time.monotonic();self.ever=False;self.pid=proc.pid
+        def __init__(self,exe,proc,preexisting=None,actual=None,window_hint=None,helper=False):
+            self.actual=Path(actual or exe);self.exe=Path(exe);self.root=self.exe.parent;self.proc=proc
+            self.known={proc.pid};self.live=set();self.last=0;self.last_alive=time.monotonic();self.ever=False;self.pid=0
             self.preexisting=set(preexisting or ())-{proc.pid}
+            self.window_hint=window_hint;self.helper=helper;self.hinted=0
         def tick(self):
-            now=time.monotonic()
-            if now-self.last>=.5:
-                self.last=now;rows=processes();new=set()
+            now=time.monotonic();active=fg_pid()
+            if now-self.last>=.25 or active not in self.live:
+                self.last=now;rows=processes();new=set();hint=0
+                try:hint=window_pid(self.window_hint()) if self.window_hint else 0
+                except (OSError,ValueError):pass
+                self.hinted=hint
                 for pid,(parent,name) in rows.items():
-                    if pid in self.preexisting or (pid not in self.known and parent not in self.known and name.casefold() not in (self.exe.name.casefold(),self.actual.name.casefold())):continue
+                    if pid in self.preexisting or self.helper and pid==self.proc.pid:continue
+                    exact_name=name.casefold() in (self.exe.name.casefold(),self.actual.name.casefold())
+                    if not (pid==active or pid==hint or pid in self.known or parent in self.known or exact_name):continue
                     path=pathof(pid)
-                    if not path:continue
-                    exact=same_file(path,self.exe)
-                    descendant=parent in self.known and norm(path.parent)==norm(self.root) and not name.casefold().endswith(' ia.exe')
-                    if exact or descendant or pid==self.proc.pid and exact:new.add(pid)
+                    if path:
+                        exact=same_file(path,self.exe)
+                        descendant=parent in self.known and norm(path.parent)==norm(self.root) and not name.casefold().endswith(' ia.exe')
+                        if exact or descendant:new.add(pid)
+                    elif pid==hint and exact_name:
+                        # Fresh nonce-specific native HWND, plus the expected
+                        # executable name, when the OS refuses path queries.
+                        new.add(pid)
                 self.known.update(new);self.live=new
-                if self.proc.poll() is None:self.live.add(self.proc.pid)
+                if not self.helper and self.proc.poll() is None:self.live.add(self.proc.pid)
                 if self.live:self.last_alive=now
-            active=fg_pid()
             if active in self.live and not fg_is_dialog():self.pid=active;self.ever=True
-            elif self.pid not in self.live:self.pid=min(self.live,default=0)
-            return bool(self.live) or now-self.last_alive<(5 if self.ever else 25)
+            elif self.pid not in self.live:self.pid=self.hinted if self.hinted in self.live else min(self.live,default=0)
+            return bool(self.live) or self.proc.poll() is None or now-self.last_alive<(5 if self.ever else 25)
     def game_running(exe):
         return any((p:=pathof(pid)) and same_file(p,exe) for pid,(_,name) in processes().items() if name.casefold()==exe.name.casefold() or name.casefold().startswith('ia_kiri_') or '~' in name)

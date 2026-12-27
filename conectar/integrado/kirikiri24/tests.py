@@ -88,6 +88,29 @@ class Tests(unittest.TestCase):
             root=Path(d);p=root/'plugin_ks';p.mkdir();f=p/'display.ks';f.write_text(s)
             before=f.read_bytes();c=Catalog(root,prefetch_only=True)
             self.assertEqual(len(c.option_labels),2);self.assertEqual(f.read_bytes(),before)
+    def test_native_custom_menu_draw_only(self):
+        from native import transformed
+        text='[iscript]\nvar labels = ["", "1", "Explore the forest", "2", "Return home", "99", ""];\nclass Choice {\nfunction paint() {\n drawText(10, 5, labels[index+1], 0xffffff);\n if (labels[index] == 1) jump();\n}\n}\n[endscript]'
+        new,mp,n=transformed(text,True)
+        self.assertEqual(set(mp.values()),{'Explore the forest','Return home'})
+        self.assertEqual(n,2)
+        self.assertEqual(new.replace('global.IA24Display(labels[index+1])','labels[index+1]'),text)
+        self.assertEqual(transformed(text.replace('drawText','jump'),True)[0],text.replace('drawText','jump'))
+    def test_graphic_three_states_preserve_alpha_and_geometry(self):
+        from graphic24 import paint_strip,key
+        from PIL import Image,ImageDraw
+        im=Image.new('RGBA',(900,60),(30,40,60,255));d=ImageDraw.Draw(im)
+        for state in range(3):
+            d.rectangle((state*300+70,19,state*300+230,40),fill=(220,220,220,240))
+        before=im.tobytes();out=paint_strip(im,[(70,19,160,22)],'Explorar')
+        self.assertIsNotNone(out)
+        self.assertEqual(out.size,im.size)
+        self.assertEqual(out.getchannel('A').tobytes(),im.getchannel('A').tobytes())
+        self.assertEqual(im.tobytes(),before)
+        for state in range(3):
+            self.assertNotEqual(out.crop((state*300+70,19,state*300+230,40)).tobytes(),im.crop((state*300+70,19,state*300+230,40)).tobytes())
+            self.assertEqual(out.getpixel((state*300+2,2)),im.getpixel((state*300+2,2)))
+        self.assertIsNone(key('../asset.png'));self.assertIsNone(key('menu.ks'))
     def test_focused_choices_independent_and_mapped(self):
         from PIL import Image
         from visual import focus_crops,offset_rows,merge_regions,ui_label
