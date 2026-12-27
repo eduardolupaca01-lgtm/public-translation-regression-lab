@@ -1,10 +1,10 @@
-"""Game Maker IA V0.2 — Pixel Game Maker MV, native TextData only."""
+"""Game Maker IA V0.3 — Pixel Game Maker MV, native TextData only."""
 import ctypes, hashlib, json, os, secrets, stat, struct, subprocess, sys, time
 from pathlib import Path
 import translate as opus
 import fontfix,layout
 
-REV = 'gamemaker-v0.2'
+REV = 'gamemaker-v0.3'
 RECEIPT = '.ia-gamemaker-install-v1'
 BUNDLE = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
 FLAG = 0x08000000 if os.name == 'nt' else 0
@@ -56,15 +56,15 @@ def release(h):
     if h:
         ctypes.windll.kernel32.ReleaseMutex(ctypes.c_void_p(h));ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(h))
 def catalogue(root,side,r):
-    f=side/'catalog-v2.json'
+    f=side/'catalog-v3.json'
     try:
         c=read_json(f)
-        if c.get('project_sha256')==r['project_sha256'] and c.get('schema')=='ia-pgmm-text-v2':return c
+        if c.get('project_sha256')==r['project_sha256'] and c.get('schema')=='ia-pgmm-text-v3':return c
     except (OSError,ValueError):pass
     job=subprocess.run([str(BUNDLE/'pgmm-scan.exe'),str(root)],stdout=subprocess.PIPE,stderr=subprocess.PIPE,creationflags=FLAG,timeout=120)
     if job.returncode:raise ValueError('SCAN_'+job.stderr.decode('ascii','replace').strip()[:70])
     c=json.loads(job.stdout)
-    if c.get('schema')!='ia-pgmm-text-v2' or not c.get('rows'):raise ValueError('CATALOG_SCHEMA')
+    if c.get('schema')!='ia-pgmm-text-v3' or not c.get('rows'):raise ValueError('CATALOG_SCHEMA')
     c['project_sha256']=r['project_sha256'];opus.atomic(f,json.dumps(c,ensure_ascii=False).encode());return c
 def catalog_rows(c):
     # Each unique original text gets one stable ID. Include both supported
@@ -80,7 +80,7 @@ def priority(row):
     g=row[2].lower()
     return 0 if any(s in g for s in ('menu','tutorial','popup','option','stage','save','設定','メニュー','選択','ステージセレクト','操作説明','セーブ','タイトル','op_','prologue','intro')) else 1 if 'adv' in g else 2
 def map_data(rows,work,c,fonts):
-    buf=bytearray(b'IAPG1\0\0\0'+struct.pack('<I',len(rows)));ready=0;resolved=0;wrapped=0;overflow=0
+    buf=bytearray(b'IAPG1\0\0\0'+struct.pack('<I',len(rows)));ready=0;resolved=0;wrapped=0;overflow=0;normalized=0
     for i,src,_,contexts in rows:
         targets=list(opus.fragments(src))
         complete=all(work.lookup(t) is not None for t in targets)
@@ -88,24 +88,30 @@ def map_data(rows,work,c,fonts):
         if complete:resolved+=1
         if dst==src or not dst.strip() or opus.CONTROL.findall(src)!=opus.CONTROL.findall(dst):dst=''
         if dst:
-            dst,modified,over=layout.format_text(src,dst,contexts,c,fonts)
-            wrapped+=modified;overflow+=over;ready+=1
+            dst,modified,over,folded=layout.format_text(src,dst,contexts,c,fonts)
+            wrapped+=modified;overflow+=over;normalized+=folded;ready+=1
         a=src.encode('utf8');b=dst.encode('utf8')
         if len(b)>65536:b=b''
         buf.extend(struct.pack('<III',i,len(a),len(b))+a+b)
     if len(buf)>32<<20:raise ValueError('MAP_LIMIT')
-    return bytes(buf),ready,resolved,wrapped,overflow
+    return bytes(buf),ready,resolved,wrapped,overflow,normalized
 def safe_fonts(root,side):
-    try:return fontfix.ensure(root,side)
+    try:return fontfix.original_metrics(root,side)
     except Exception:return {},0,1
 def prep(root,side,r):
     h=acquire(root,True)
+    # An installer may already be preparing this exact version. Avoid a
+    # second worker; if upgrading while the old prep is still active, let
+    # it finish before the new display map is written.
+    deadline=time.monotonic()+120
+    while not h and not (side/"map-v3.bin").is_file() and time.monotonic()<deadline:
+        time.sleep(.5);h=acquire(root,True)
     if not h:return
     w=None
     p=side/'diagnostico-prep.json'
     try:
         report(p,state='indexando')
-        fonts,repaired,fontfails=safe_fonts(root,side)
+        fonts,missing_glyphs,fontfails=safe_fonts(root,side)
         c=catalogue(root,side,r);rows=catalog_rows(c)
         w=opus.Work(side,worker(side,r['opus']))
         for row in sorted(rows,key=priority):w.add(row[1],'textList',high=priority(row)==0)
@@ -119,11 +125,11 @@ def prep(root,side,r):
                 b=b[:len(b)//4*4];offsets[f]=at+len(b)
                 for (i,) in struct.iter_unpack('<I',b):
                     if i in by:w.add(by[i],'visible',high=True,urgent=True)
-            raw,ready,resolved,wrapped,overflow=map_data(rows,w,c,fonts)
+            raw,ready,resolved,wrapped,overflow,normalized=map_data(rows,w,c,fonts)
             hsh=hashlib.sha256(raw).digest()
-            if hsh!=last:opus.atomic(side/'map-v2.bin',raw);last=hsh
+            if hsh!=last:opus.atomic(side/'map-v3.bin',raw);last=hsh
             n=w.count()
-            report(p,state='preparando' if n['pending'] else 'listo',entries=len(c['rows']),unique=len(rows),translated_rows=ready,resolved_rows=resolved,format=c['format'],engine_version=c['version'],fonts=c['fonts'],bitmap_fonts=c['bitmap_fonts'],letter_layouts=c['letter_layouts'],wrapped=wrapped,layout_overflow=overflow,font_glyphs=repaired,font_failures=fontfails,opus=n)
+            report(p,state='preparando' if n['pending'] else 'listo',entries=len(c['rows']),unique=len(rows),translated_rows=ready,resolved_rows=resolved,format=c['format'],engine_version=c['version'],fonts=c['fonts'],bitmap_fonts=c['bitmap_fonts'],letter_layouts=c['letter_layouts'],wrapped=wrapped,layout_overflow=overflow,font_glyphs_missing=missing_glyphs,font_failures=fontfails,normalized_rows=normalized,plugin_geometry_rows=sum(bool(x.get("plugin_width")) for x in c["rows"]),opus=n)
             if not n['pending'] or n['opus'].startswith('worker-error'):return
             time.sleep(.24)
     except Exception as e:
@@ -141,12 +147,11 @@ def run_game(root,exe,side,r):
         if game_running(exe):raise ValueError('El juego ya está abierto. Ciérralo primero.')
         if ctypes.windll.user32.GetAsyncKeyState(0x10)&0x8000:
             subprocess.Popen([str(exe)],cwd=root);return
-        # Font fallback is ready before the original process starts.
-        fonts,repaired,fontfails=safe_fonts(root,side)
+        # Use only the V0.3 display map. No stale V0.2 glyph fallback.
         env=clean_environment()
         subprocess.Popen([sys.executable,'--prepare'],cwd=root,env=env,creationflags=FLAG)
-        until=time.monotonic()+1.5
-        while not (side/'map-v2.bin').is_file() and time.monotonic()<until:time.sleep(.10)
+        until=time.monotonic()+4.0
+        while not (side/'map-v3.bin').is_file() and time.monotonic()<until:time.sleep(.10)
         token=secrets.token_hex(16);env=dict(clean_environment(),IA_PGMM_SIDE=str(side),IA_PGMM_TOKEN=token)
         reset_dll_directory()
         t=time.monotonic()
@@ -160,14 +165,14 @@ def run_game(root,exe,side,r):
             try:p=read_json(side/'diagnostico-prep.json',65536)
             except (OSError,ValueError):p={}
             o=p.get('opus',{})
-            info=(f'GAME MAKER V0.2 · OPUS {o.get("opus","preparando")}\n'
+            info=(f'GAME MAKER V0.3 · OPUS {o.get("opus","preparando")}\n'
                   f'Inicio original: {elapsed}s · x86\n'
                   f'Nativo: {n.get("hook","esperando" if start["attach"]==0 else "sin conexión")} · PID {pid}\n'
                   f'Textos: {p.get("translated_rows",0)}/{p.get("unique",0)} · preparados {p.get("resolved_rows",0)}\n'
                   f'Reemplazos nativos {n.get("applied",0)} · pendientes {o.get("pending",0)}\n'
                   f'Leídos {n.get("seen",0)} · sin caché {n.get("missing",0)}\n'
-                  f'Fuentes: {n.get("font_hook","esperando")} · glifos ES {repaired}\n'
-                  f'Reflujo {p.get("wrapped",0)} · revisar espacio {p.get("layout_overflow",0)}\n'
+                  f'Caracteres compatibles: {p.get("normalized_rows",0)} textos · glifos faltantes {p.get("font_glyphs_missing",0)}\n'
+                  f'Reflujo {p.get("wrapped",0)} · geometria {p.get("plugin_geometry_rows",0)} · revisar {p.get("layout_overflow",0)}\n'
                   f'Recursos {p.get("format","escaneando")} · imágenes no modificadas')
             hud.tick(pid,info)
             report(side/'diagnostico.json',state='jugando',start=start,launch_seconds=elapsed,native=n,preparation=p,hud=hud.diagnostics())

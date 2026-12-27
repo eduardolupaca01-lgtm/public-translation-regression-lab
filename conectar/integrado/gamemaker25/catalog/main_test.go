@@ -32,3 +32,8 @@ func TestScan(t *testing.T){
 func TestInvalid(t *testing.T){
  for _,b:=range [][]byte{[]byte("enc\xffbad"),[]byte(`{"textList":[]}`),[]byte{1,2,3,4},encrypted([]byte("neutrallongkey!"))}{if _,e:=scan(b,infoKey([]byte("otherlongkey!")));e==nil{t.Fatal("accepted invalid resource")}}
 }
+
+func TestActionTextWidth(t *testing.T){
+ fixture:=[]byte(`{"version":"1.0.5","screenWidth":1280,"screenHeight":720,"gameInformation":{"mainLanguage":"en_US"},"fontList":[{"id":2}],"textList":[{"id":9,"fontId":2,"text":{"en_US":"A neutral dialogue"}}],"pluginList":[{"id":5,"name":"Action Text","enabled":true}],"sceneList":[{"horzScreenCount":1,"scenePartList":[{"x":640,"actionCommandListObject":{"1":[{"commandType":1500,"custom":{"customId":1,"valueJson":"[{\"id\":1,\"value\":9},{\"id\":6,\"value\":1},{\"id\":8,\"value\":-380},{\"id\":10,\"value\":1},{\"id\":25,\"value\":1}]"}}]}}]}]}`)
+ r,e:=scan(fixture,nil);if e!=nil||len(r.Rows)!=1||r.Rows[0].PluginWidth!=982{t.Fatalf("plugin geometry: %v %#v",e,r)}
+}

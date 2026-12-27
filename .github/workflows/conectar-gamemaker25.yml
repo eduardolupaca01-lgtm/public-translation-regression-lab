@@ -1,7 +1,7 @@
-name: Servidor 25 · GAME MAKER V0.2
+name: Servidor 25 · GAME MAKER V0.3
 on:
   push:
-    branches: [fix/gamemaker25-v02-glyph-layout]
+    branches: [fix/gamemaker25-v03-visible-glyphs]
     paths: ['conectar/integrado/gamemaker25/**', '.github/workflows/conectar-gamemaker25.yml']
   workflow_dispatch:
 permissions:
@@ -24,7 +24,7 @@ jobs:
         with:
           go-version: '1.23.2'
           cache: false
-      - name: Verificar exactamente Servidor 25 GAME MAKER V0.1
+      - name: Verificar exactamente Servidor 25 GAME MAKER V0.2
         env:
           GH_TOKEN: ${{ github.token }}
           IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
@@ -34,14 +34,14 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD)) { throw "locked" }
           $location=Join-Path $env:RUNNER_TEMP "base22-r22"
           New-Item -ItemType Directory -Path $location | Out-Null
-          gh run download 52137662563 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name Servidor-25-GAME-MAKER-V0.1-x64 --dir $location
+          gh run download 52140653613 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name Servidor-25-GAME-MAKER-V0.2-x64 --dir $location
           if ($LASTEXITCODE -ne 0) { throw "LATEST_UNITY21A_ARTIFACT_UNAVAILABLE" }
           $archive=Join-Path $location "Servidor.7z"
-          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'e13d8faa113a8e128bdbaffd02a773390b1b966bd0130c183415b93f238ac14a') { throw "UNITY21A_ARCHIVE_HASH" }
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '35d033bb5b955d6337ba3c411606175107e1cac1d2ec72c92ff37af2436f3c57') { throw "UNITY21A_ARCHIVE_HASH" }
           & "C:\Program Files\7-Zip\7z.exe" e "-p$env:IA_PASSWORD" "-o$location" -y $archive Servidor.exe | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "UNITY21A_DECRYPT" }
           $exe=Join-Path $location "Servidor.exe"
-          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne "c7009e873e06330d182c601fe88b1303bb6c038b75da81e0886006c98cb84452") {throw "UNITY21A_EXE_HASH"}
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne "2b1be7ddcb930c0475b4c37bdbffefa2ec0f141bd98b041fe678d9cb046a0bf7") {throw "UNITY21A_EXE_HASH"}
           "CN_SERVER=$exe" >> $env:GITHUB_ENV
           Write-Output "VERIFIED_EXACT22_UNITY21A_ARTIFACT"
       - name: Preparar la base para integrar Chime y Unreal y verificar los 22 motores
@@ -116,7 +116,7 @@ jobs:
           Get-FileHash Servidor.7z
       - uses: actions/upload-artifact@v4
         with:
-          name: Servidor-25-GAME-MAKER-V0.2-x64
+          name: Servidor-25-GAME-MAKER-V0.3-x64
           path: Servidor.7z
           if-no-files-found: error
           retention-days: 21

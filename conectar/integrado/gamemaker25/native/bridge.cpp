@@ -1,4 +1,4 @@
-// GAME MAKER V0.2: local, game-owned TextData ABI only. No frame capture,
+// GAME MAKER V0.3: local, game-owned TextData ABI only. No frame capture,
 // no mutation of the game files, and never enqueue arbitrary screen strings.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -16,11 +16,6 @@
 namespace {
 using Original=const char* (__thiscall*)(void*,const char*);
 Original original=nullptr;
-using FontOriginal=const char* (__thiscall*)(void*);
-FontOriginal originalFont=nullptr;
-std::unordered_map<std::string,std::string> fonts;
-std::atomic<unsigned> fontCalls{0};
-const char* fontPhase="none";
 struct Entry {uint32_t id;std::unique_ptr<std::string> target;};
 std::mutex gate;
 std::unordered_map<std::string,Entry> catalog;
@@ -40,42 +35,12 @@ bool readFile(const std::wstring& p,std::vector<unsigned char>& bytes,FILETIME& 
  CloseHandle(h);return ok;
 }
 bool readU(const std::vector<unsigned char>& b,size_t& i,uint32_t& x){if(i>b.size()||b.size()-i<4)return false;memcpy(&x,b.data()+i,4);i+=4;return true;}
-bool fontKey(const std::string& s){
- if(s.empty()||s.size()>100)return false;
- for(unsigned char c:s)if(!(c==' '||c=='_'||c=='-'||c=='.'||(c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')))return false;
- return s!="."&&s!="..";
-}
-bool fontAlias(const std::string& s){
- if(s.size()!=34||s.compare(0,10,"IA_GM_V02_")!=0)return false;
- for(size_t i=10;i<s.size();i++)if(!((s[i]>='0'&&s[i]<='9')||(s[i]>='a'&&s[i]<='f')))return false;
- return true;
-}
-bool loadFonts(){
- std::vector<unsigned char> data;FILETIME ft{};
- if(!readFile(path(L"fontmap-v2.bin"),data,ft)||memcmp(data.data(),"IAPGF2\0\0",8)!=0)return false;
- uint32_t count;size_t pos=8;if(!readU(data,pos,count)||count>256)return false;
- wchar_t exePath[32768];DWORD length=GetModuleFileNameW(nullptr,exePath,32768);if(!length||length>=32768)return false;
- std::wstring dir(exePath,length);size_t slash=dir.find_last_of(L"\\/");if(slash==std::wstring::npos)return false;dir.resize(slash);dir+=L"\\Resources\\fonts\\";
- std::unordered_map<std::string,std::string> tmp;
- for(uint32_t i=0;i<count;i++){uint32_t n,m;if(!readU(data,pos,n)||!readU(data,pos,m)||!n||n>100||!m||m>100||pos>data.size()||n+m>data.size()-pos)return false;
- std::string a((const char*)data.data()+pos,n),b((const char*)data.data()+pos+n,m);pos+=n+m;
- if(!fontKey(a)||!fontAlias(b))return false;
- std::wstring fp=dir+std::wstring(b.begin(),b.end())+L".ttf";DWORD attr=GetFileAttributesW(fp.c_str());
- if(attr==INVALID_FILE_ATTRIBUTES||(attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))continue;
- if(!tmp.emplace(a,b).second)return false;
- }if(pos!=data.size())return false;fonts.swap(tmp);return true;
-}
-const char* __fastcall fontName(void* self,void*){
- const char* source=originalFont(self);if(!source)return source;
- try{auto i=fonts.find(source);if(i!=fonts.end()){fontCalls++;return i->second.c_str();}}catch(...){errors++;}
- return source;
-}
 struct Row{uint32_t id;std::string src,dst;};
 bool load(){
  std::vector<unsigned char> data;FILETIME ft{};
  // Check timestamp before reading the catalogue, to keep steady-state I/O small.
  WIN32_FILE_ATTRIBUTE_DATA a{};
- auto p=path(L"map-v2.bin");if(!GetFileAttributesExW(p.c_str(),GetFileExInfoStandard,&a))return false;
+ auto p=path(L"map-v3.bin");if(!GetFileAttributesExW(p.c_str(),GetFileExInfoStandard,&a))return false;
  if(initialized&&CompareFileTime(&a.ftLastWriteTime,&current)==0)return true;
  if(!readFile(p,data,ft)||memcmp(data.data(),"IAPG1\0\0\0",8)!=0)return false;
  size_t pos=8;uint32_t count=0;if(!readU(data,pos,count)||count>50000)return false;
@@ -104,7 +69,7 @@ void flushRequests(){
 }
 void report(){
  unsigned total=0;{std::lock_guard<std::mutex> hold(gate);total=(unsigned)catalog.size();}
- char msg[768];int n=snprintf(msg,sizeof(msg),"{\"schema\":\"ia-pgmm-native-v1\",\"pid\":%lu,\"hook\":\"%s\",\"catalog\":%u,\"ready\":%u,\"seen\":%u,\"applied\":%u,\"missing\":%u,\"errors\":%u,\"font_hook\":\"%s\",\"font_aliases\":%u,\"font_calls\":%u}\n",GetCurrentProcessId(),phase,total,ready.load(),seen.load(),applied.load(),missed.load(),errors.load(),fontPhase,(unsigned)fonts.size(),fontCalls.load());
+ char msg[768];int n=snprintf(msg,sizeof(msg),"{\"schema\":\"ia-pgmm-native-v1\",\"pid\":%lu,\"hook\":\"%s\",\"catalog\":%u,\"ready\":%u,\"seen\":%u,\"applied\":%u,\"missing\":%u,\"errors\":%u}\n",GetCurrentProcessId(),phase,total,ready.load(),seen.load(),applied.load(),missed.load(),errors.load());
  if(n<=0||n>=sizeof(msg))return;
  auto f=path((L"native-"+token+L".json").c_str()),tmp=f+L".tmp";
  HANDLE h=CreateFileW(tmp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);if(h==INVALID_HANDLE_VALUE)return;DWORD w;WriteFile(h,msg,n,&w,nullptr);CloseHandle(h);
@@ -129,10 +94,6 @@ DWORD WINAPI run(void*){
   auto target=GetProcAddress(exe,"?getText@TextData@data@agtk@@QAEPBDPBD@Z");
   if(!target){phase="unsupported-abi";report();return 0;}
   if(MH_Initialize()!=MH_OK){phase="hook-init-error";report();return 0;}
-  if(loadFonts()&&!fonts.empty()){
-   auto fp=GetProcAddress(exe,"?getFontName@FontData@data@agtk@@QAEPBDXZ");
-   if(fp&&MH_CreateHook((LPVOID)fp,(LPVOID)&fontName,(LPVOID*)&originalFont)==MH_OK&&MH_EnableHook((LPVOID)fp)==MH_OK)fontPhase="connected";else fontPhase="unsupported";
-  }
   if(MH_CreateHook((LPVOID)target,(LPVOID)&translate,(LPVOID*)&original)!=MH_OK||MH_EnableHook((LPVOID)target)!=MH_OK){phase="hook-install-error";report();return 0;}
   phase="connected";report();
   for(;;){Sleep(220);try{load();flushRequests();report();}catch(...){errors++;}}

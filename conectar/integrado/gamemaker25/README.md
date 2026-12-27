@@ -44,3 +44,18 @@ messageShow boxes when necessary. Original control tokens are preserved.
 V0.1 memory and original game files are retained; upgrade only after
 verifying the previous launcher and exact receipt. The old IA entry is
 backed up separately.
+
+## V0.3 — visible letters and fuller dialogue lines
+
+The previous runtime font hook was not necessarily called by plug-ins. This
+revision does not depend on font redirection: it checks the original font's
+outlines and uses visible ASCII equivalents only for missing Spanish glyphs
+(unknown or bitmap fonts use conservative equivalents). Normal Spanish remains
+in translation memory. An independent versioned display map prevents a stale
+V0.2 map from entering the game. No original resources or fonts are written.
+Single soft line breaks in dialogue are recalculated; blank paragraph breaks
+and non-newline control codes are retained. For recognized Action Text
+plug-in left-aligned static objects in one-screen scenes, use initial scene X
+plus text offset to estimate usable width with a small edge inset. A custom
+drawn dialogue box is not guaranteed to extend to that inset. Stock native
+box geometry remains preferred. V0.1 and V0.2 verified receipts can upgrade.

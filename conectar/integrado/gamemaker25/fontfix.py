@@ -151,3 +151,22 @@ def ensure(root,side):
         x=a.encode('ascii');y=z.encode('ascii');b.extend(struct.pack('<II',len(x),len(y))+x+y)
     publish(side/'fontmap-v2.bin',b)
     return out,total,fails
+
+def original_metrics(root,side):
+    """Read actual original font coverage, never assume a derived font is used.
+    Cached Spanish text remains untouched; fallback is a display-only step."""
+    folder=root/'Resources'/'fonts';cache=side/'font-original-v3.json'
+    if not folder.is_dir() or folder.is_symlink() or getattr(folder.lstat(),'st_file_attributes',0)&0x400:return {},0,0
+    try:old=json.loads(cache.read_bytes()) if safe_regular(cache) and cache.stat().st_size<4<<20 else {}
+    except (OSError,ValueError):old={}
+    fresh={};out={};unsupported=0;fails=0
+    for p in sorted(folder.iterdir()):
+        if p.suffix.lower() not in ('.ttf','.otf') or not safe_regular(p) or p.stem.startswith('IA_GM_') or p.stat().st_size>40<<20:continue
+        try:
+            sha=digest(p);r=old.get(p.stem,{})
+            if r.get('source_sha256')!=sha or r.get('revision')!='original-coverage-v3':
+                r={'source_sha256':sha,'revision':'original-coverage-v3','metrics':metrics(p)}
+            fresh[p.stem]=r;out[p.stem]=r['metrics'];unsupported+=len(r['metrics']['missing'])
+        except Exception:fails+=1
+    publish(cache,json.dumps(fresh,ensure_ascii=False).encode())
+    return out,unsupported,fails

@@ -20,7 +20,7 @@ def apply(ui):
         b=one(b,'case 318,319,320,321,322,323,324: '+tail,'case 318,319,320,321,322,323,324,325: '+tail)
     c=p.read_text('utf8')
     c=one(c,'22:"LANCARSE",23:"KIRIKIRI"}\nfunc cnHuella','22:"LANCARSE",23:"KIRIKIRI",24:"GAME MAKER"}\nfunc cnHuella')
-    c=one(c,'func cnDescription(i int)string{','func cnDescription(i int)string{\n if i==24{return "[IA_GAME_MAKER] Motor 25 · Game Maker V0.2. Glifos españoles y líneas ajustadas. Pixel Game Maker MV x86, detección TextData nativa. Instala Game Maker IA.exe. OPUS local, preparación en segundo plano y F10. Sin cuadros de texto externos; originales intactos."}')
+    c=one(c,'func cnDescription(i int)string{','func cnDescription(i int)string{\n if i==24{return "[IA_GAME_MAKER] Motor 25 · Game Maker V0.3. Letras compatibles y mejor ancho de diálogo. Pixel Game Maker MV x86, detección TextData nativa. Instala Game Maker IA.exe. OPUS local, preparación en segundo plano y F10. Sin cuadros de texto externos; originales intactos."}')
     c=one(c,'info:=cnDetecta(p,ui.cnPage)','''if ui.cnPage==24{
  if info,e:=pgProbe(p);e!=nil{iaNEXASLog(ui,"[IA_GAME_MAKER_NO_VERIFICADO] "+iaSafeInstallCode(e.Error()));iaSet(ui.nexasStatus,"No se verificó Game Maker.");return}else{ui.nexasFile=p;ui.cnTab[8].status="Perfil GAME MAKER detectado. Instala Game Maker IA.exe.";iaNEXASLog(ui,"[IA_GAME_MAKER_DETECTADO] "+pgSummary(info));iaSet(ui.nexasStatus,ui.cnTab[8].status);return}
  }
