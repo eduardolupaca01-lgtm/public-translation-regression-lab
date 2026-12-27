@@ -111,6 +111,62 @@ class Tests(unittest.TestCase):
             self.assertNotEqual(out.crop((state*300+70,19,state*300+230,40)).tobytes(),im.crop((state*300+70,19,state*300+230,40)).tobytes())
             self.assertEqual(out.getpixel((state*300+2,2)),im.getpixel((state*300+2,2)))
         self.assertIsNone(key('../asset.png'));self.assertIsNone(key('menu.ks'))
+    def test_engine_hud_focus_heartbeat_and_f10(self):
+        from native import Session,sync_hud
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as d:
+            sess=Session(Path(d),Worker())
+            h=SimpleNamespace(window=1,expanded=False,request=(42,"panel"),geometry={'client':[0,0,1920,1080],'monitor':[0,0,1920,1080]})
+            sync_hud(h,sess,False,1.0)
+            out=sess.path/'hud.txt'
+            self.assertIn("KIRIKIRI | F10",decode(out.read_bytes()))
+            self.assertNotIn("panel",decode(out.read_bytes()))
+            self.assertEqual(h.native_until,0)
+            sess.stats=dict(hud_active=1,hud_ticks=1,hud_w=260,hud_h=36,screen_w=1024,screen_h=576)
+            h.expanded=True
+            sync_hud(h,sess,False,2.0)
+            self.assertIn("panel",decode(out.read_bytes()))
+            self.assertGreater(h.native_until,2.)
+            self.assertEqual(h.native_rect[2],1920)
+            sync_hud(h,sess,False,5.)
+            self.assertLess(h.native_until,5.)
+            h.geometry['client']=[100,40,900,640]
+            sync_hud(h,sess,False,6.)
+            self.assertEqual(decode(out.read_bytes()),'off')
+            sync_hud(h,sess,True,7.)
+            self.assertIn("KIRIKIRI | F10",decode(out.read_bytes()))
+    def test_verified_graphic_no_ocr(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from graphic24 import GraphicWorker
+        from verified24 import PROFILES,identify
+        from PIL import Image
+        import time
+        with tempfile.TemporaryDirectory(prefix="prueba con espacios ") as d:
+            root=Path(d);side=root/"IA Traductora";side.mkdir()
+            path=root/'test.png'
+            im=Image.new('RGBA',(1728,60),(55,65,75,255));im.save(path)
+            before=path.read_bytes()
+            profile=(im.size,hashlib.sha256(im.tobytes()).hexdigest(),"Seguir")
+            with patch.dict(PROFILES,{'test.png':profile}),patch("visual.OCR.read",side_effect=AssertionError) as read:
+                worker=GraphicWorker(root,SimpleNamespace(path=side),Worker())
+                try:
+                    worker.add(['test.png'],True)
+                    end=time.monotonic()+4
+                    while not worker.stats['graficos_perfil'] and time.monotonic()<end:time.sleep(.01)
+                    self.assertEqual(worker.stats['graficos_perfil'],1)
+                    self.assertEqual(worker.stats['graficos_fallos'],0)
+                    read.assert_not_called()
+                    self.assertEqual(path.read_bytes(),before)
+                    with Image.open(worker.path/worker.maps['test.png']) as out:
+                        self.assertEqual(out.size,im.size)
+                        self.assertEqual(out.getchannel('A').tobytes(),im.getchannel('A').tobytes())
+                        for i in range(3):
+                            box=(576*i,0,576*(i+1),60)
+                            self.assertNotEqual(out.crop(box).tobytes(),im.crop(box).tobytes())
+                    im.putpixel((0,0),(0,0,0,0))
+                    self.assertIsNone(identify('test.png',im))
+                finally:worker.close()
     def test_standard_patch_button_precedence(self):
         from graphic24 import GraphicWorker
         from PIL import Image

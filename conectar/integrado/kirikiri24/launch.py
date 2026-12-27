@@ -1,11 +1,11 @@
-"""KIRIKIRI IA V0.6 — original game + prioritized live OCR."""
+"""KIRIKIRI IA V0.7 — original game + prioritized live OCR."""
 import os,sys,ctypes,time,json,hashlib,subprocess,threading
 from pathlib import Path
 import resources as res
 from kag import candidate
 import translate as opus
 from option_catalog import option_key
-REV='kirikiri-v0.6'
+REV='kirikiri-v0.7'
 RECEIPT='.ia-kirikiri-install-v1'
 
 def verify(self,root,side):
@@ -102,7 +102,7 @@ def main():
     start=time.monotonic()
     from hud import HUD
     from visual import Visual
-    from native import Session,profile
+    from native import Session,profile,sync_hud
     from graphic24 import GraphicWorker
     from winlaunch import reset_dll_directory,spawn_game,Tracker,game_running,processes,compatible_path,LaunchPath
     from locale_compat import Locale,needs_locale
@@ -181,11 +181,12 @@ def main():
                 nd=session.diagnostics() if session else {}
                 if hud:
                     d=hud.diagnostics()
-                    info=f'KIRIKIRI V0.6 · OPUS {c["opus"]}\nInicio original: {elapsed/1000:.1f}s · Sin copia\nListos {c["ready"]}/{c["indexed"]} · Pend. {c["pending"]}\nNativo: {"conectado" if nd.get("handshake") else "sin conexion"} · escenas {nd.get("prepared",0)} · caché {nd.get("scene_cache_hits",0)}\nTexto nativo {nd.get("applied",0)} · opciones {nd.get("choices",0)}\nGráficos {nd.get("graphics_applied",0)}/{graphics.stats.get("graficos_preparados",0) if graphics else 0} · PID {tracker.pid}\nOCR F9: {vis.status if vis else "no disponible"}\nF8 idioma: {vis.lang if vis else "-"}\nEscaneos {vis.scans if vis else 0} · visibles {vis.applied if vis else 0}\nMostrados {vis.total if vis else 0} · no caben {vis.no_fit if vis else 0}\nOCR enfoque {vis.focus_passes if vis else 0} · líneas {vis.recognized if vis else 0}\nPend. pantalla {vis.pending_labels if vis else 0} · rótulos {catalog_info.get("choice_labels",0)}'
+                    info=f'KIRIKIRI V0.7 · OPUS {c["opus"]}\nInicio original: {elapsed/1000:.1f}s · Sin copia\nListos {c["ready"]}/{c["indexed"]} · Pend. {c["pending"]}\nNativo: {"conectado" if nd.get("handshake") else "sin conexion"} · escenas {nd.get("prepared",0)} · caché {nd.get("scene_cache_hits",0)}\nTexto nativo {nd.get("applied",0)} · opciones {nd.get("choices",0)}\nGráficos aplicados {nd.get("graphics_applied",0)} · Perfil {graphics.stats.get("graficos_perfil",0) if graphics else 0}\nPanel {"KAG" if nd.get("hud_active") else "Windows"} · PID {tracker.pid}\nOCR F9: {vis.status if vis else "no disponible"}\nF8 idioma: {vis.lang if vis else "-"}\nEscaneos {vis.scans if vis else 0} · visibles {vis.applied if vis else 0}\nMostrados {vis.total if vis else 0} · no caben {vis.no_fit if vis else 0}\nOCR enfoque {vis.focus_passes if vis else 0} · líneas {vis.recognized if vis else 0}\nPend. pantalla {vis.pending_labels if vis else 0} · rótulos {catalog_info.get("choice_labels",0)}'
                     hud.tick(tracker.pid,info)
                 report(state='jugando',opus=c,**dict(catalog_info),ocr=vis.diagnostics() if vis else {},native=nd,hud=hud.diagnostics() if hud else {},tracked=len(tracker.live),window_found=tracker.ever,game_pid=tracker.pid,window_hint_pid=tracker.hinted,graphics=dict(graphics.stats) if graphics else {})
                 last=now
             if hud:hud.tick(tracker.pid,hud.request[1])
+            if hud and session:sync_hud(hud,session,use_locale,now)
             if vis:vis.tick()
             time.sleep(.07)
         report(state='cerrado',opus=live.count(),exit_code=proc.poll(),native=session.diagnostics() if session else {},ocr=vis.diagnostics() if vis else {},hud=hud.diagnostics() if hud else {})

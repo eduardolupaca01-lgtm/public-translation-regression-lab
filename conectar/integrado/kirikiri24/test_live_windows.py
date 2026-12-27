@@ -62,6 +62,16 @@ def run():
                 _,n,_,rects=render(graphic,focused,lambda _:None)
                 assert n>=2
                 print('KIRIKIRI_REAL_FOCUSED_ITALIC_OPTIONS_OK',passes,found,flush=True)
+                from graphic24 import GraphicWorker
+                detector=GraphicWorker.__new__(GraphicWorker)
+                detector.path=p.parent/'IA Traductora'/'.local'/'native-v4'/'graphics'
+                detector.path.mkdir(parents=True)
+                strip=Image.new('RGBA',(1728,60),(20,20,20,255))
+                dr=ImageDraw.Draw(strip)
+                for i in range(3):dr.text((576*i+219,8),'Continue',font=f,fill='white')
+                result=detector.detect(strip,ocr)
+                assert result and result[2]=='Continuar', result
+                print('KIRIKIRI_REAL_GRAPHIC_WORKER_OCR_3_STATES_OK',flush=True)
         finally:ocr.close()
     finally:layer.close();root.destroy()
 if __name__=='__main__':run()

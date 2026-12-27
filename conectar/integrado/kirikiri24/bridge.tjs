@@ -4,7 +4,14 @@ global.IA24Base = System.exePath + "__IA_SESSION_PATH__";
 global.IA24Texts = %[];
 global.IA24DisplayIDs = %[];
 global.IA24GraphicMap = %[];
-global.IA24GraphicSerial = 0;
+global.IA24GraphicErrors = 0;
+global.IA24GraphicMatched = 0;
+global.IA24HudLayer = void;
+global.IA24HudState = 0;
+global.IA24HudErrors = 0;
+global.IA24HudToken = "";
+global.IA24HudTicks = 0;
+global.IA24HudSize = [0,0,0,0];
 global.IA24GraphicApplied = 0;
 global.IA24Wait = %[];
 global.IA24Values = %[];
@@ -65,7 +72,7 @@ global.IA24Stats = function(force=false) {
         var now=System.getTickCount();
         if(!force && now-global.IA24LastStats<200) return;
         global.IA24LastStats=now;
-        [global.IA24Scene,global.IA24Prepared,global.IA24Applied,global.IA24Choices,global.IA24Fallback,global.IA24Errors,global.IA24CacheHits,global.IA24WaitMs,global.IA24GraphicApplied].save(global.IA24Base+"state.txt");
+        [global.IA24Scene,global.IA24Prepared,global.IA24Applied,global.IA24Choices,global.IA24Fallback,global.IA24Errors,global.IA24CacheHits,global.IA24WaitMs,global.IA24GraphicApplied,global.IA24GraphicMatched,global.IA24GraphicErrors,global.IA24HudState,global.IA24HudErrors,global.IA24HudTicks,global.IA24HudSize[0],global.IA24HudSize[1],global.IA24HudSize[2],global.IA24HudSize[3]].save(global.IA24Base+"state.txt");
     } catch(e) {}
 };
 global.IA24GetValue = function(id) {
@@ -135,18 +142,83 @@ global.IA24Display = function(src) {
 };
 global.IA24GraphicReload = function() {
     try {
-        var fn=global.IA24Alias(global.IA24Base+"graphics.map",global.IA24GraphicSerial++);
+        var fn=global.IA24Base+"graphics.map";
         if(Storages.isExistentStorage(fn)) {
             var list=new Array();list.load(fn);
             if(list.count%2==0) for(var i=0;i<list.count;i+=2) global.IA24GraphicMap[list[i]]=list[i+1];
         }
-    } catch(e) {}
+    } catch(e) { global.IA24GraphicErrors++; }
+};
+// One non-interactive overlay parented to the engine's own primary layer.
+// Reading lines as data keeps the status independent of scenario evaluation.
+global.IA24PaintHud=function(win,lines) {
+    var layer=global.IA24HudLayer;
+    if(lines.count<2 || lines[0]=="off") {
+        if(layer!==void && global.IA24HudState) layer.visible=false;
+        global.IA24HudToken="";
+        global.IA24HudState=0;
+        return;
+    }
+    var root=win.primaryLayer;
+    if(root===void || root===null || root.width<240 || root.height<120) return;
+    var token=lines[0]+"-"+root.width+"-"+root.height;
+    if(layer===void) {
+        layer=new Layer(win,root);
+        global.IA24HudLayer=layer;
+        layer.hitThreshold=256;
+        layer.focusable=false;
+    }
+    if(global.IA24HudToken!=token) {
+        var size=14;
+        if(root.width>=1200) size=16;
+        if(root.width>=1600) size=19;
+        if(root.width<800) size=12;
+        var rows=lines.count-1;
+        if(rows>14) rows=14;
+        while(rows*(size+4)+16>root.height && rows>1) rows--;
+        layer.font.face="Segoe UI";
+        layer.font.height=size;
+        var w=0;
+        for(var i=1;i<=rows;i++) {
+            var tw=layer.font.getTextWidth(lines[i]);
+            if(w<tw) w=tw;
+        }
+        w+=24;
+        if(w>root.width-12) w=root.width-12;
+        var h=rows*(size+4)+10;
+        layer.setImageSize(w,h);
+        layer.setSize(w,h);
+        layer.setPos(root.width-w-6,6);
+        layer.fillRect(0,0,w,h,0xf321172d);
+        layer.fillRect(0,0,3,h,0xffbf83ef);
+        for(var i=1;i<=rows;i++) layer.drawText(11,5+(i-1)*(size+4),lines[i],i==1 ? 0xead3ff : 0xffffff,255,true);
+        global.IA24HudSize=[w,h,root.width,root.height];
+        global.IA24HudToken=token;
+    }
+    layer.visible=true;
+    layer.bringToFront();
+    global.IA24HudState=1;
+    global.IA24HudTicks++;
+};
+global.IA24UpdateHud=function() {
+    try {
+        var lines=new Array();
+        lines.load(global.IA24Base+"hud.txt");
+        global.IA24PaintHud(global.kag,lines);
+    } catch(e) {
+        global.IA24HudErrors++;
+        global.IA24HudState=0;
+        global.IA24HudToken="";
+        try { if(global.IA24HudLayer!==void) global.IA24HudLayer.visible=false; } catch(e2) {}
+        global.IA24HudLayer=void;
+    }
 };
 global.IA24Painted=[];
 global.IA24RefreshLayer=function(layer) {
     try {
         if(layer===void || layer.numLinks===void || layer.links===void) return;
         for(var i=0;i<layer.numLinks && i<128;i++) {
+            try {
             var entry=layer.links[i];
             if(entry===void || entry.graphic===void || entry.object===void) continue;
             var replacement=global.IA24GraphicMap[entry.graphic.toLowerCase()];
@@ -155,20 +227,25 @@ global.IA24RefreshLayer=function(layer) {
             var seen=false;
             for(var j=0;j<global.IA24Painted.count;j++) if(global.IA24Painted[j]===object) {seen=true;break;}
             if(seen) continue;
+            global.IA24GraphicMatched++;
             var path=global.IA24Base+"graphics/"+replacement;
             if(!Storages.isExistentStorage(path)) continue;
             // Reload exclusively the image on the already created layer.
             // The original link record, graphic, target and save data remain
             // original, so an old save never depends on an ephemeral image.
-            if(object.Butt_showFocusImage!==void && object.Butt_showFocusImage) continue;
+            var four=false;
+            try { four=object.Butt_showFocusImage; } catch(ignore) {}
+            if(four) continue;
             object.loadImages(path,entry.graphickey);
             if(global.IA24Painted.count>=256) global.IA24Painted.erase(0);
             global.IA24Painted.add(object);
             global.IA24GraphicApplied++;
+            } catch(e) { global.IA24GraphicErrors++; }
         }
-    } catch(e) {}
+    } catch(e) { global.IA24GraphicErrors++; }
 };
 global.IA24Refresh = function() {
+    global.IA24UpdateHud();
     try {
         global.IA24GraphicReload();
         global.IA24RefreshLayer(global.kag.current);
@@ -258,12 +335,12 @@ try {
             if(global.kag.tagHandlers.button!==void) {
                 global.IA24OriginalButton=global.kag.tagHandlers.button;
                 global.kag.tagHandlers.button=(global.IA24Button incontextof global.kag);
-                try {
-                    global.IA24GraphicTimer=new Timer(global.IA24Refresh,"");
-                    global.IA24GraphicTimer.interval=250;
-                    global.IA24GraphicTimer.enabled=true;
-                } catch(e) {}
             }
         } catch(e) {}
+        try {
+            global.IA24GraphicTimer=new Timer(global.IA24Refresh,"");
+            global.IA24GraphicTimer.interval=200;
+            global.IA24GraphicTimer.enabled=true;
+        } catch(e) { global.IA24HudErrors++; }
     }
 } catch(e) { try { ["install-error"].save(global.IA24Base+"bridge.err"); } catch(e2) {} }

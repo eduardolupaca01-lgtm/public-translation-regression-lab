@@ -1,6 +1,8 @@
-# KIRIKIRI V0.6 experimental
-- Seguimiento explícito del proceso real, no del helper de locale japonés.
-- Rótulos personalizados: solo argumento visual comprobado de drawText; no se cambia la tabla ni las acciones.
-- Botones PNG estándar de tres estados: OCR/OPUS local en segundo plano; sustitución solo de la imagen de la capa viva, con dimensiones y alfa intactas. Acciones, archivo original y referencias de guardado no cambian. PNG ambiguos o no compatibles conservan el original y OCR visual.
-- Inicio sin esperar catálogo; F10 muestra PID y contador gráfico; F9 OCR, F8 idioma.
-- Pruebas neutrales: recursos originales no se incluyen ni distribuyen.
+# KIRIKIRI V0.7 de prueba
+
+- Las diez imágenes de decisiones verificadas se preparan en segundo plano antes del OCR. Se valida el nombre, el tamaño y la huella de todos los píxeles. Las demás imágenes siguen la ruta de reconocimiento habitual.
+- Cada decisión conserva los tres estados y el canal alfa. KAG carga la imagen temporal en la capa del botón existente. El destino, los comandos y las referencias de guardado siguen apuntando a los originales.
+- El panel de diagnóstico usa una capa propia de KAG cuando la ventana ocupa el monitor o se activa la compatibilidad japonesa. La capa deja pasar el ratón y no toma el foco. Windows sigue leyendo F10 y vuelve a mostrar el panel externo si pierde la confirmación del motor.
+- Los contadores de perfil miden imágenes preparadas, los de aplicación cuentan cargas en las capas. F9 controla el OCR y F8 cambia su idioma.
+- Se conservan la ruta de opciones dibujadas mediante texto, el arranque del original y la memoria por juego. Se admite actualizar la instalación verificada de V0.6.
+- Las pruebas públicas usan recursos neutros. Los juegos y las partidas no se distribuyen.

@@ -7,6 +7,7 @@ from PIL import Image,ImageDraw,ImageFont,ImageStat,ImageOps
 from kag import candidate,valid_target,encode,decode
 from resources import enumerate_files,inside_regular,write
 from xp3 import index,script
+from verified24 import PROFILES,identify,paint_verified
 
 def key(name):
     n=name.replace('\\','/')
@@ -131,47 +132,78 @@ class GraphicWorker:
         if not target and canonical[label_key(src)]<2:return None
         return src,[q for _,q in found],target
     def publish(self,k,name,im,target,rows):
-        out=paint_strip(im,rows,target)
-        if out is None:return False
+        out=paint_verified(im,target) if rows is None else paint_strip(im,rows,target)
+        if out is None:self.stats['graficos_sin_espacio']+=1;return False
         n=hashlib.sha256(k.encode('utf8')).hexdigest()+'.png';buf=io.BytesIO();out.save(buf,format='PNG')
-        write(self.path/n,buf.getvalue());self.maps[k]=n
-        payload=encode('\r\n'.join(v for a,b in self.maps.items() for v in (a,b)))
+        write(self.path/n,buf.getvalue());updated={**self.maps,k:n}
+        payload=encode('\r\n'.join(v for a,b in updated.items() for v in (a,b)))
         for attempt in range(5):
             try:write(self.session.path/'graphics.map',payload);break
             except PermissionError:
                 if self.stop.wait(.035) or attempt==4:raise
+        self.maps=updated
         self.stats['graficos_preparados']+=1;return True
+    def failure(self,stage,e):
+        self.stats['graficos_fallos']+=1
+        self.stats['fallo_'+stage+'_'+type(e).__name__]+=1
+    def prepare_verified(self,k,im):
+        label=identify(k,im)
+        if not label:return False
+        if self.publish(k,k,im,label,None):
+            self.stats['graficos_perfil']+=1
+            return True
+        return False
+    def warmup(self):
+        # Only exact pixel matches. This pass runs before any potentially
+        # slow OCR request and does not block the original game process.
+        for k in PROFILES:
+            if self.stop.is_set():return
+            if k not in self.files:continue
+            try:
+                im=self.original(k)
+                if im and self.prepare_verified(k,im):
+                    with self.lock:
+                        self.done.add(k);self.queue.pop(k,None)
+                    self.stats['graficos_revisados']+=1
+            except Exception as e:self.failure('perfil',e)
     def loop(self):
         from visual import OCR
         ocr=OCR('en-US');waiting={}
         try:
             self.files=self.inventory()
+            self.warmup()
             while not self.stop.is_set():
                 with self.lock:
                     item=self.queue.popitem(last=False) if self.queue else None
                 if item:
                     k,name=item;self.done.add(k);self.stats['graficos_revisados']+=1
+                    stage="lectura"
                     try:
                         im=self.original(name)
                         if im:
+                            stage="perfil"
+                            if self.prepare_verified(k,im):continue
+                            stage="ocr"
                             result=self.detect(im,ocr)
+                            stage="publicar"
                             if result:
                                 src,rows,target=result
                                 if target:self.publish(k,name,im,target,rows)
                                 else:
                                     self.live.add(src,'choice-graphic',high=True,urgent=True)
                                     if len(waiting)<32:waiting[k]=(name,src,rows,time.monotonic())
-                    except Exception:self.stats['graficos_fallos']+=1
+                    except Exception as e:self.failure(stage,e)
                 for k,(name,src,rows,started) in list(waiting.items()):
                     target=self.live.lookup_native(src)
                     if valid_target(src,target):
                         try:
                             im=self.original(name)
                             if im:self.publish(k,name,im,target,rows)
-                        except Exception:self.stats['graficos_fallos']+=1
+                        except Exception as e:self.failure('publicar',e)
                         waiting.pop(k,None)
                     elif time.monotonic()-started>60:waiting.pop(k,None)
                 if not item:self.stop.wait(.15)
+        except Exception as e:self.failure('inventario',e)
         finally:ocr.close()
     def close(self):
         self.stop.set();self.thread.join(1)

@@ -282,6 +282,9 @@ class Visual:
         from PIL import ImageGrab
         if not self.fg():return
         img=ImageGrab.grab(bbox=tuple(b),all_screens=True,include_layered_windows=False)
+        rect=getattr(self.hud,'native_rect',None)
+        if rect and time.monotonic()<getattr(self.hud,'native_until',0):
+            img.paste((20,16,30),rect)
         return img if self.fg() else None
     def scan(self,img,box,epoch):
         language=self.lang;ocr=self.ocr

@@ -18,7 +18,7 @@ import menu24
 from build_server22 import launcher_bytes
 from integrar import overlay,ui,run
 from overlay22 import apply
-BASE_SHA="ed9b55c11a5913a72c46ee2ce46e47e66ef0b3616182c35ca07a0df8db8a9796"
+BASE_SHA="dcd2316e991629279ddaca87c47b84e66e1562c22b57c03ca4c8e7c6a054d56c"
 def verify_catalog(base,head):
  raw=head.read_bytes();key=b'[{"Arch":"x86","ArchiveSHA256":'
  assert raw.count(key)==1
@@ -64,8 +64,8 @@ def build():
  menu24.apply(ui)
  previous_kiri=launcher_bytes(head,"main.kirikiriLauncherBytes");assert previous_kiri[:2]==b"MZ"
  prior_kiri=hashlib.sha256(previous_kiri).hexdigest()
- (ui/"kirikiri_v05_pin_generated.go").write_text('package main\nconst kiriV04SHA = "c9381b0b65e7ef338630a61eda840a8ec7abe9c45a2f39fc47114ea4b4b0ca5d"\nconst kiriV05SHA = "'+prior_kiri+'"\n',"utf8")
- print("KIRIKIRI24_V05_LAUNCHER_PIN",prior_kiri,flush=True)
+ (ui/"kirikiri_v06_pin_generated.go").write_text('package main\nconst kiriV04SHA = "c9381b0b65e7ef338630a61eda840a8ec7abe9c45a2f39fc47114ea4b4b0ca5d"\nconst kiriV05SHA = "66ae0c687b1285711105be12596ed8424f2187a4c59fd5e1752f649fd0aba562"\nconst kiriV06SHA = "'+prior_kiri+'"\n',"utf8")
+ print("KIRIKIRI24_V06_LAUNCHER_PIN",prior_kiri,flush=True)
  # Reuse previous migration pins exactly; no Unreal executable change.
  (ui/"unreal_v01_pin_generated.go").write_text('package main\nvar unrealV01LauncherSHA = "44eedd232200bb16ce524c0a845c6ae1796999a66a9d0f571f6936564fce0c0e"\nvar unrealV02LauncherSHA = "30c0275dd37b79dc088c669517545215960afeb33a0c888a9ab609c3e0507ef5"\nvar unrealV03LauncherSHA = "7acababcde75a341cfd20f2a007b5a01f9a089f03c9c48a3e8b7f85e5839aa7a"\n',"utf8")
  pins={n:h for n,h in manifest["files"].items() if n=="siglus/IATraductoraSiglus.exe" or n.startswith(("models/opus_en_es/","models/opus_ja_es/"))}

@@ -102,6 +102,29 @@ def transformed(text,display_only=False):
     return ''.join(parts),mapping,choices+len(display)
 
 
+def sync_hud(hud,session,locale,now):
+    # A borderless monitor-sized client may hide layered Win32 windows.
+    # The Japanese compatibility path also uses the in-engine layer.
+    g=hud.geometry or {}
+    client=g.get('client',[]);monitor=g.get('monitor',[])
+    full=len(client)==len(monitor)==4 and all(abs(x-y)<8 for x,y in zip(client,monitor))
+    active=bool((locale or full) and hud.window)
+    session.set_hud(active,hud.expanded,hud.request[1])
+    st=session.stats
+    ticks=st.get('hud_ticks',0)
+    if not active or not st.get('hud_active'):
+        hud.native_until=0;hud.native_rect=None
+    elif ticks!=getattr(hud,'last_native_tick',0):
+        hud.native_until=now+1.6
+        hud.last_native_tick=ticks
+        sw=st.get('screen_w',0);sh=st.get('screen_h',0)
+        if sw and sh and len(client)==4:
+            cw=client[2]-client[0];ch=client[3]-client[1]
+            scale=min(cw/sw,ch/sh)
+            right=round((cw+sw*scale)/2);top=round((ch-sh*scale)/2)
+            hud.native_rect=(max(0,right-round((st['hud_w']+8)*scale)),top,
+                             right,top+round((st['hud_h']+8)*scale))
+
 class Session:
     def __init__(self,side,live,template=None,wait_enabled=True):
         self.side=Path(side);self.live=live;self.nonce=uuid.uuid4().hex
@@ -118,7 +141,20 @@ class Session:
         write(self.path/'bridge.tjs',encode(code))
         guard='try { Scripts.execStorage(System.exePath + "'+self.relative+'bridge.tjs"); } catch(e) { try { ["bridge-error"].save(System.exePath + "'+self.relative+'bridge.err"); } catch(e2) {} }'
         write(self.path/'guard.tjs',encode(guard))
+        self.hud_lines=()
+        self.hud_serial=0
+        write(self.path/'hud.txt',encode('off'))
         self.graphics=None;self.known={};self.seen=set();self.pending={};self.written=set();self.preloaded=set();self.locations={};self.orders={};self.response_count=0;self.prefetch_count=0;self.scene_count=0;self.choices=0;self.rejected=0;self.errors=0;self.stop=threading.Event();self.stats={}
+    def set_hud(self,active,expanded,info):
+        lines=['IA Traductora | KIRIKIRI | F10'] if active else []
+        if active and expanded:lines.extend(v[:80] for v in info.splitlines()[:13] if v)
+        if tuple(lines)==self.hud_lines:return
+        self.hud_serial+=1
+        try:write(self.path/'hud.txt',encode('\r\n'.join([str(self.hud_serial)]+lines) if lines else 'off'))
+        except OSError:
+            self.errors+=1
+            return
+        self.hud_lines=tuple(lines)
     def argument(self,compact=False):
         if not compact:return "-ovr=Scripts.execStorage(System.exePath+'"+self.relative+"guard.tjs')"
         return "-ovr=Scripts.execStorage(System.exePath+'IA'+$(32)+'"+self.relative[3:]+"guard.tjs')"
@@ -211,7 +247,7 @@ class Session:
         if state.is_file():
             try:
                 vals=self.read_input(state,256).splitlines()
-                if len(vals) in (8,9) and all(x.isdigit() for x in vals):self.stats=dict(zip(('scenes','transformed','applied','choices','fallback','errors','scene_cache_hits','wait_ms','graphics_applied'),map(int,vals)))
+                if len(vals) in (8,9,14,18) and all(x.isdigit() for x in vals):self.stats=dict(zip(('scenes','transformed','applied','choices','fallback','errors','scene_cache_hits','wait_ms','graphics_applied','graphics_matched','graphics_errors','hud_active','hud_errors','hud_ticks','hud_w','hud_h','screen_w','screen_h'),map(int,vals)))
             except (OSError,ValueError):pass
     def loop(self):
         while not self.stop.is_set():

@@ -79,8 +79,25 @@ try {
  var menu=global.kag.onConductorScenarioLoad("custom.ks");
  if(menu.indexOf("global.IA24Display(labels[index+1])")==-1) throw new Exception("custom draw not intercepted");
  if(global.IA24Display("Explore the forest")!="Explorar el bosque") throw new Exception("custom display text");
+ var win=new Window();
+ var mainLayer=new Layer(win,null);
+ mainLayer.setImageSize(1024,576);
+ mainLayer.setSize(1024,576);
+ global.IA24PaintHud(win,["1","IA Traductora | KIRIKIRI | F10"]);
+ if(!global.IA24HudLayer.visible || global.IA24HudLayer.hitThreshold!=256 || global.IA24HudLayer.focusable) throw new Exception("hud badge");
+ var small=global.IA24HudLayer.height;
+ global.IA24PaintHud(win,["2","IA Traductora | KIRIKIRI | F10","Scene 1","Native 2"]);
+ if(global.IA24HudLayer.height<=small || global.IA24HudLayer.left+global.IA24HudLayer.width>mainLayer.width) throw new Exception("hud expand");
+ global.IA24PaintHud(win,["off"]);
+ if(global.IA24HudLayer.visible) throw new Exception("hud hide");
  var button=%[];button.graphic="neutral.png";button.target="*route";
  if(global.kag.tagHandlers.button(button)!=7 || global.kag.seenGraphic.indexOf("graphics/")==-1 || global.kag.seenTarget!="*route" || button.graphic!="neutral.png" || global.kag.current.links[0].graphic!="neutral.png") throw new Exception("graphic handler "+global.kag.seenGraphic+" "+global.kag.seenTarget+" "+button.graphic);
+ var realButton=new Layer(win,mainLayer);
+ realButton.hitThreshold=64;
+ global.kag.current.links[0].object=realButton;
+ global.IA24RefreshLayer(global.kag.current);
+ global.IA24RefreshLayer(global.kag.current);
+ if(realButton.imageWidth!=900 || realButton.imageHeight!=60 || realButton.hitThreshold!=64 || global.kag.current.links[0].target!="*route" || global.IA24GraphicApplied!=2) throw new Exception("native pixels "+realButton.imageWidth+" "+global.IA24GraphicErrors);
  global.IA24Stats(true);
  ["NATIVE_OK",a,b,cold,later,elapsed].save(System.exePath+"neutral-result.txt");
 } catch(e) {
@@ -110,7 +127,11 @@ System.exit();
             assert session.diagnostics()['scene_cache_hits']==40
             assert session.diagnostics()['fallback']==1
             assert session.diagnostics()['applied']==4
-            assert session.diagnostics()['graphics_applied']==1
+            assert session.diagnostics()['graphics_applied']==2
+            assert session.diagnostics()['graphics_errors']==0
+            assert session.diagnostics()['hud_ticks']>=2
+            assert session.diagnostics()['hud_errors']==0
+            print('KIRIKIRI_REAL_LAYER_F10_EXPAND_HIDE_AND_PNG_OK',flush=True)
             assert (data/'neutral.ks').read_bytes()==encode(text)
             print('KIRIKIRI_REAL_TJS_CACHE_FAST_SKIP_FALLBACK_OK',session.diagnostics(),flush=True)
         finally:
