@@ -1,5 +1,5 @@
 """ANIM-owned OPUS process. No detached preparation or global process kills."""
-import os,subprocess,queue,time,json,threading,ctypes
+import os,subprocess,queue,time,json,threading,ctypes,uuid
 from collections import Counter
 from translate import Work,good,key
 from winlaunch import clean_environment
@@ -7,7 +7,7 @@ from winlaunch import clean_environment
 class OwnedJob:
     def __init__(self):
         import win32job
-        self.api=win32job;self.handle=win32job.CreateJobObject(None,None);self.lock=threading.Lock()
+        self.api=win32job;self.handle=win32job.CreateJobObject(None, "Local\\IAAnimWorker-"+str(os.getpid())+"-"+uuid.uuid4().hex);self.lock=threading.Lock()
         info=win32job.QueryInformationJobObject(self.handle,win32job.JobObjectExtendedLimitInformation)
         info['BasicLimitInformation']['LimitFlags']|=win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
         win32job.SetInformationJobObject(self.handle,win32job.JobObjectExtendedLimitInformation,info)
@@ -21,7 +21,7 @@ class OwnedJob:
         k.CreateToolhelp32Snapshot.argtypes=[w.DWORD,w.DWORD];k.CreateToolhelp32Snapshot.restype=w.HANDLE
         k.Thread32First.argtypes=[w.HANDLE,ctypes.POINTER(TE)];k.Thread32Next.argtypes=k.Thread32First.argtypes
         k.CloseHandle.argtypes=[w.HANDLE]
-        p=subprocess.Popen(args,creationflags=0x08000004,**kw)
+        p=subprocess.Popen(args,creationflags=0x08004004,**kw)
         try:
             self.api.AssignProcessToJobObject(self.handle,int(p._handle))
             h=k.CreateToolhelp32Snapshot(4,0);t=TE();t.size=ctypes.sizeof(t);tids=[]
@@ -114,3 +114,4 @@ class AnimWork(Work):
             if self.proc:
                 try:self.proc.wait(timeout=2)
                 except subprocess.TimeoutExpired:self.proc.kill();self.proc.wait()
+
