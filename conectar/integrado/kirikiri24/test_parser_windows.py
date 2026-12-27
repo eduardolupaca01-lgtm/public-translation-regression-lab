@@ -49,6 +49,7 @@ global.checkTimer.enabled=true;
 def run(original,worker,locale=None):
     with tempfile.TemporaryDirectory(prefix='kiri-parser-') as d:
         root=Path(d)/'Parser test';root.mkdir()
+        print('PARSER_PLUGINS',[p.name for p in original.parent.rglob('*') if 'kag' in p.name.lower()],flush=True)
         exe=root/'demo.exe';shutil.copy2(original,exe)
         data=root/'data';data.mkdir()
         source=data/'startup.tjs';source.write_bytes(encode(SOURCE))
