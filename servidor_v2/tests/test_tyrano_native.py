@@ -1,0 +1,63 @@
+import sys,tempfile,json,subprocess,threading,unittest,hashlib,zipfile,struct
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"worker"))
+from tyrano_native_runtime import Archive,catalog,native_target,NativeQueue
+import tyrano_native_runtime as runtime
+
+def make_asar(path,files):
+    index={};payload=b""
+    for n,data in sorted(files.items()):
+        nodes=index;parts=n.split("/")
+        for part in parts[:-1]:nodes=nodes.setdefault(part,{"files":{}})["files"]
+        nodes[parts[-1]]={"offset":str(len(payload)),"size":len(data)}
+        payload+=data
+    raw=json.dumps({"files":index}).encode();pad=b"\0"*((-len(raw))%4)
+    path.write_bytes(struct.pack("<IIII",4,8+len(raw)+len(pad),4+len(raw)+len(pad),len(raw))+raw+pad+payload)
+
+class TestNative(unittest.TestCase):
+    def test_readonly_archive_catalog(self):
+        files={"data/scenario/first.ks":b'Hello world.\n[glink text="Choose" target="*a"]\n[button graphic="button/save.png" target="*b"]\n',
+               "data/image/button/save.png":b'fixture'}
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve()
+            for name,profile in (("game.exe","nw-exe"),("app.asar","electron-asar")):
+                p=root/name
+                if profile=="nw-exe":
+                    p.write_bytes(b"synthetic PE prefix")
+                    with zipfile.ZipFile(p,"a") as z:
+                        for n,b in files.items():z.writestr(n,b)
+                else:make_asar(p,files)
+                before=hashlib.sha256(p.read_bytes()).digest()
+                a=Archive(root,name,profile)
+                rows,refs,choices=catalog(a,threading.Event());a.close()
+                self.assertIn(("en","Choose"),rows);self.assertIn(("en","Hello world."),rows)
+                self.assertEqual(refs,{"data/image/button/save.png"})
+                self.assertEqual(choices,1)
+                self.assertEqual(before,hashlib.sha256(p.read_bytes()).digest())
+            self.assertEqual(sorted(x.name for x in root.iterdir()),["app.asar","game.exe"])
+    def test_native_target(self):
+        self.assertTrue(native_target("app://./index.html","nw-exe"))
+        self.assertTrue(native_target("file:///C:/Test/resources/app.asar/index.html","electron-asar"))
+        self.assertFalse(native_target("https://example.com/index.html","nw-exe"))
+        self.assertFalse(native_target("file:///C:/Other/index.html","electron-asar"))
+    def test_es5_native_hook(self):
+        script=(Path(runtime.__file__).parent/"tyrano_native_adapter.js").read_text("utf8")
+        harness=r"""
+const vm=require('vm');
+const fake={body:null,readyState:'loading',addEventListener(){},querySelectorAll(){return []},getElementById(){return null}};
+let drawn=[],timerId=0;
+let kag={stat:{current_scenario:'first.ks'},ftag:{current_order_index:1,master_tag:{glink:{start(pm){drawn.push(pm)}}}}};
+let ctx={document:fake,TYRANO:{kag},setInterval(){},setTimeout(){return ++timerId},clearTimeout(){},console};
+ctx.window=ctx;vm.createContext(ctx);
+vm.runInContext(SCRIPT,ctx);
+let pm={text:'Continue',target:'*choice',storage:'first.ks'};
+kag.ftag.master_tag.glink.start(pm);
+if(drawn.length!==0)throw Error('premature');
+const q=ctx.__iaNativeTyrano.drain();
+if(q.requests.length!==1)throw Error('no request');
+ctx.__iaNativeTyrano.receive([['en','Continue','Continuar']]);
+if(drawn.length!==1||drawn[0].text!=='Continuar'||drawn[0].target!=='*choice'||pm.text!=='Continue')throw Error('native fields changed');
+console.log('NATIVE_TAG_REPLACEMENT_OK');
+"""
+        subprocess.run(["node","-e","const SCRIPT="+json.dumps(script)+";"+harness],check=True)
+if __name__=="__main__":unittest.main()

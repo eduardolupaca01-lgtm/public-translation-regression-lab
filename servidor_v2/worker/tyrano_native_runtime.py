@@ -1,0 +1,424 @@
+"""Read-only native Tyrano controller. No replacement browser, no copied game.
+Native NW/Electron page connects via a temporary loopback DevTools session.
+Only verified Tyrano page evaluation; no CDP access to other processes.
+"""
+from __future__ import annotations
+import argparse, base64, collections, hashlib, io, json, os, queue, re, secrets, socket, stat, struct, subprocess, sys, tempfile, threading, time, urllib.request, urllib.parse, zipfile
+from pathlib import Path, PurePosixPath
+import psutil
+from websockets.sync.client import connect as ws_connect
+from websockets.exceptions import WebSocketException
+from IATraductora import NeuralOPUS, Service, TranslationMemory, write_startup_code
+from tyrano_runtime import TAG,LABEL,VISIBLE_TOKEN,VISIBLE_INLINE,GRAPHIC_TAG,GRAPHIC_FIELD,language,safe_v2_name
+from tyrano_ui_images import UIImageWorker, selected_assets, group_key
+
+SCHEMA="ia-tyrano-native-v6"
+LAUNCHER="TYRANO IA.exe"
+ROOT=Path(getattr(sys,"_MEIPASS",Path(__file__).parent))
+CREATE_NO_WINDOW=0x08000000 if sys.platform=="win32" else 0
+
+def ordinary(p):
+    s=p.lstat()
+    return not p.is_symlink() and not (getattr(s,"st_file_attributes",0)&0x400) and stat.S_ISREG(s.st_mode)
+def local_path(root,rel):
+    parts=PurePosixPath(rel).parts
+    if not parts or "\\" in rel or ":" in rel or rel.startswith("/") or any(x in (".","..") for x in parts):raise ValueError("RUTA_INVALIDA")
+    p=root
+    for part in parts:
+        p=p/part;s=p.lstat()
+        if p.is_symlink() or getattr(s,"st_file_attributes",0)&0x400:raise ValueError("RUTA_INVALIDA")
+    if not p.resolve().is_relative_to(root):raise ValueError("RUTA_INVALIDA")
+    return p
+
+class Archive:
+    """Minimal bounded reader: original resources are never written."""
+    def __init__(self,origin,relative,profile):
+        self.origin=origin;self.path=origin if relative=="." else local_path(origin,relative)
+        self.profile=profile;self.index={};self.z=None;self.file=None;self.base=0
+        if profile in ("nw-exe","nw-package"):
+            self.z=zipfile.ZipFile(self.path)
+            for info in self.z.infolist():
+                if not info.is_dir() and safe_v2_name(info.filename) and info.filename not in self.index:
+                    self.index[info.filename]=info.file_size
+        elif profile=="electron-asar":
+            self.file=self.path.open("rb")
+            size=self.path.stat().st_size
+            a,b,c,d=struct.unpack("<IIII",self.file.read(16))
+            self.base=8+b
+            if a!=4 or b>32*1024*1024 or d+8>b or b!=c+4 or self.base>size:raise ValueError("ASAR_HEADER")
+            raw=json.loads(self.file.read(d).decode("utf8"))
+            def walk(nodes,prefix="",depth=0):
+                if depth>64 or len(self.index)>100000:raise ValueError("ASAR_LIMIT")
+                for name,node in nodes.items():
+                    n=prefix+name
+                    if "/" in name or not safe_v2_name(n) or node.get("link") or node.get("unpacked"):continue
+                    if "files" in node:walk(node["files"],n+"/",depth+1);continue
+                    off=int(node["offset"]);length=int(node["size"])
+                    if off<0 or length<0 or self.base+off+length>size:raise ValueError("ASAR_OFFSET")
+                    self.index[n]=(off,length)
+            walk(raw["files"])
+        elif profile=="native-loose":
+            for sub in ("data","tyrano"):
+                root=self.path/sub
+                for p in root.rglob("*"):
+                    if p.is_file() and ordinary(p) and p.resolve().is_relative_to(self.path):
+                        n=p.relative_to(self.path).as_posix()
+                        if safe_v2_name(n):self.index[n]=p.stat().st_size
+        else:raise ValueError("PROFILE")
+    def names(self):return set(self.index)
+    def read(self,n,limit):
+        if n not in self.index:raise ValueError("RESOURCE")
+        info=self.index[n];length=info[1] if isinstance(info,tuple) else info
+        if length>limit:raise ValueError("RESOURCE_LIMIT")
+        if self.z:
+            with self.z.open(n) as inp:raw=inp.read(limit+1)
+        elif self.file:
+            # A single inventory worker owns this reader.
+            self.file.seek(self.base+info[0]);raw=self.file.read(length)
+        else:raw=local_path(self.path,n).read_bytes()
+        if len(raw)!=length:raise ValueError("RESOURCE_CHANGED")
+        return raw
+    def close(self):
+        if self.z:self.z.close()
+        if self.file:self.file.close()
+
+# Scan scenario files directly from the original archive. No extraction of
+# dialogue scripts; only strings needed for the in-memory preparation queue.
+def catalog(archive,stop):
+    choices={};dialogues={};graphics=set();total=0
+    paths=sorted(n for n in archive.index if n.startswith("data/scenario/") and n.lower().endswith(".ks"))
+    paths.sort(key=lambda n:(not n.lower().endswith("/first.ks"),n.lower()))
+    for name in paths[:4000]:
+        if stop.is_set() or total>=128*1024*1024:break
+        try:raw=archive.read(name,4*1024*1024);total+=len(raw);source=raw.decode("utf-8-sig")
+        except (ValueError,OSError,UnicodeError):continue
+        script=False;comment=False;macro=False
+        for line in source.splitlines():
+            if stop.is_set():break
+            line=line.strip()
+            if not line:continue
+            if line.startswith("/*"):comment=True
+            if comment:
+                if "*/" in line:comment=False
+                continue
+            if re.match(r"(?i)^\[iscript\b|^@iscript\b",line):script=True;continue
+            if re.match(r"(?i)^\[endscript\b|^@endscript\b",line):script=False;continue
+            if re.match(r"(?i)^\[macro\b|^@macro\b",line):macro=True;continue
+            if re.match(r"(?i)^\[endmacro\b|^@endmacro\b",line):macro=False;continue
+            if script or line.startswith((";","*","#")):continue
+            for gt in GRAPHIC_TAG.finditer(line):
+                for m in GRAPHIC_FIELD.finditer(gt.group(0)):
+                    val=next(v for v in m.groups() if v is not None)
+                    n=val if val.startswith("data/image/") else "data/image/"+val
+                    if n in archive.index and len(graphics)<12000:graphics.add(n)
+            for tag in TAG.finditer(line):
+                for m in LABEL.finditer(tag.group(1)):
+                    val=next(v for v in m.groups() if v is not None);lang=language(val)
+                    if lang and len(choices)<40000:choices[lang,val]=None
+            if re.match(r"(?i)^@(?:glink|button|ptext|text)\b",line):
+                for m in LABEL.finditer(line):
+                    val=next(v for v in m.groups() if v is not None);lang=language(val)
+                    if lang and len(choices)<40000:choices[lang,val]=None
+            if macro or line.startswith("@"):continue
+            tags=list(VISIBLE_TOKEN.finditer(line))
+            if any(m.group(1).lower() not in VISIBLE_INLINE for m in tags):continue
+            last=0;parts=[]
+            for m in tags:parts.append(line[last:m.start()]);last=m.end()
+            parts.append(line[last:])
+            for part in parts:
+                part=part.strip();lang=language(part)
+                if lang and len(dialogues)<40000:dialogues[lang,part]=None
+    return list(dict.fromkeys(list(choices)+list(dialogues)))[:40000],graphics,len(choices)
+
+class Translator(Service):
+    def __init__(self,private):
+        self.game=private;self.engine=private
+        self.neural=NeuralOPUS(private,pilot_threads=2)
+        self.token=secrets.token_hex(32);self.translations=0;self.failures=0;self.quality_rejected=0
+        self.cache=collections.OrderedDict();self.lock=threading.Lock();self.inference_lock=threading.RLock()
+        # Keep this engine's database under its own owned folder.
+        self.memory=TranslationMemory(private)
+
+class NativeQueue:
+    def __init__(self,translate,stop):
+        self.translator=translate;self.stop=stop
+        self.live=collections.deque();self.warm=collections.deque();self.pending=set();self.results=collections.OrderedDict();self.lock=threading.Lock()
+        self.wakeup=threading.Event()
+    def add(self,keys,live=False):
+        with self.lock:
+            for l,s in keys:
+                if language(s)!=l:continue
+                k=(l,s)
+                if k in self.results:continue
+                if k not in self.pending:
+                    self.pending.add(k);(self.live if live else self.warm).append(k)
+                elif live:self.live.appendleft(k)
+        self.wakeup.set()
+    def run(self):
+        while not self.stop.is_set():
+            with self.lock:
+                first=None
+                while self.live or self.warm:
+                    k=(self.live or self.warm).popleft()
+                    if k in self.pending:first=k;self.pending.discard(k);break
+                batch=[] if first is None else [first]
+                # One active line ahead of warm work; modest warm batches.
+                if first is not None and not self.live:
+                    while self.warm and len(batch)<3:
+                        k=self.warm[0]
+                        if k[0]!=first[0]:break
+                        self.warm.popleft()
+                        if k in self.pending:self.pending.discard(k);batch.append(k)
+            if not batch:self.wakeup.wait(.15);self.wakeup.clear();continue
+            try:outputs=self.translator.translate_batch(batch[0][0],[s for l,s in batch])
+            except (ValueError,RuntimeError,OSError):outputs=[{}]*len(batch)
+            with self.lock:
+                for (l,s),out in zip(batch,outputs):
+                    self.results[l,s]=out.get("translated")
+    def snapshot(self,keys):
+        with self.lock:return [[l,s,self.results[l,s]] for l,s in keys if (l,s) in self.results]
+
+def prepare_graphics(archive,private,refs,translator,stop,state):
+    # Only tiny UI candidates, not the game. Temporary bytes are removed
+    # when completed, and only edited UI results are retained.
+    candidates=selected_assets(archive.names(),refs)
+    cache=private/"ui-cache";cache.mkdir(exist_ok=True)
+    if cache.is_symlink() or not cache.resolve().is_relative_to(private):return
+    stamp=archive.path.stat();fingerprint=str(stamp.st_size)+":"+str(stamp.st_mtime_ns)
+    index=cache/"index.json"
+    try:
+        m=json.loads(index.read_text("utf8"))
+        if m.get("fingerprint")==fingerprint:
+            for n,filename in m.get("assets",{}).items():
+                if n not in candidates or not re.fullmatch(r"[a-f0-9]{64}\.(?:png|webp)",filename):continue
+                p=cache/filename
+                if p.is_file() and not p.is_symlink() and p.stat().st_size<=6*1024*1024 and hashlib.sha256(p.read_bytes()).hexdigest()==p.stem:
+                    state["images"][n]=p
+    except (OSError,ValueError,TypeError,AttributeError):pass
+    # A complete state group was originally published atomically. Cache
+    # hits don't need another OCR pass.
+    candidates=[n for n in candidates if n not in state["images"]]
+    with tempfile.TemporaryDirectory(prefix="ia-tyrano-ui-") as temp:
+        root=Path(temp).resolve();assets=set();total=0
+        (root/"IA Traductora/.local/Rpg").mkdir(parents=True)
+        for n in candidates:
+            if stop.is_set():return
+            try:
+                raw=archive.read(n,6*1024*1024)
+                if total+len(raw)>96*1024*1024:break
+                f=root.joinpath(*n.split("/"));f.parent.mkdir(parents=True,exist_ok=True);f.write_bytes(raw);assets.add(n);total+=len(raw)
+            except (ValueError,OSError):continue
+        worker=UIImageWorker(root,assets,refs,translator)
+        # Its temporary image tree is isolated; only the output is persistent.
+        # UIImageWorker's path check requires cache below its temporary root,
+        # so use a per-session cache then copy only individually verified outputs.
+        state["worker"]=worker
+        worker.start()
+        state["ui_count"]=len(candidates)+len(state["images"])
+        def publish():
+            for n in worker.snapshot()["assets"]:
+                if stop.is_set() or n in state["images"]:continue
+                f=worker.file(n)
+                if not f:continue
+                raw=f.read_bytes()
+                if len(raw)>6*1024*1024:continue
+                p=cache/(hashlib.sha256(raw).hexdigest()+Path(n).suffix.lower())
+                if not p.exists():p.write_bytes(raw)
+                state["images"][n]=p
+            state["ui_ready"]=len(state["images"])
+            if not stop.is_set():
+                tmp=index.with_suffix(".tmp")
+                tmp.write_text(json.dumps({"fingerprint":fingerprint,"assets":{n:p.name for n,p in state["images"].items()}}),"utf8")
+                os.replace(tmp,index)
+        while not stop.is_set():
+            publish()
+            if worker.done.wait(.25):break
+        publish()
+        worker.close()
+
+def write_status(private,**data):
+    try:
+        q=private/"status.tmp";q.write_text(json.dumps(data,ensure_ascii=False),"utf8");os.replace(q,private/"status.json")
+    except OSError:pass
+
+def free_port():
+    with socket.socket() as s:s.bind(("127.0.0.1",0));return s.getsockname()[1]
+
+def owned_listener(port,pid):
+    """Only attach to a loopback listener owned by the launched process tree."""
+    try:
+        root=psutil.Process(pid);procs=[root]+root.children(recursive=True)
+        for p in procs:
+            try:
+                for c in p.net_connections(kind="tcp"):
+                    if c.status==psutil.CONN_LISTEN and c.laddr.port==port and c.laddr.ip=="127.0.0.1":return True
+            except (psutil.NoSuchProcess,psutil.AccessDenied):continue
+    except (psutil.NoSuchProcess,psutil.AccessDenied):pass
+    return False
+
+def native_target(url,profile):
+    try:
+        p=urllib.parse.urlsplit(url)
+        path=urllib.parse.unquote(p.path).replace("\\","/").lower()
+        if p.scheme=="app" and profile.startswith("nw"):return path.endswith("/index.html")
+        if p.scheme=="file":return path.endswith("/index.html") and (profile.startswith("nw") or "/resources/app" in path or profile=="native-loose")
+    except ValueError:pass
+    return False
+
+class CDP:
+    def __init__(self,port,pid,profile):
+        self.port=port;self.pid=pid;self.profile=profile;self.ws=None;self.seq=0
+    def attach(self):
+        if not owned_listener(self.port,self.pid):return False
+        opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        for suffix in ("/json/list","/json"):
+            try:
+                with opener.open("http://127.0.0.1:"+str(self.port)+suffix,timeout=.7) as r:
+                    targets=json.loads(r.read(512*1024))
+                for t in targets:
+                    if t.get("type") not in ("page","app","webview") or not native_target(t.get("url",""),self.profile):continue
+                    ws=urllib.parse.urlsplit(t.get("webSocketDebuggerUrl",""))
+                    if ws.scheme!="ws" or ws.hostname not in ("localhost","127.0.0.1") or ws.port!=self.port or not ws.path.startswith("/devtools/"):continue
+                    # Assert numeric loopback, omit Origin for modern Chromium.
+                    self.ws=ws_connect("ws://127.0.0.1:"+str(self.port)+ws.path,open_timeout=1.5,close_timeout=.2,proxy=None,compression=None,max_size=8*1024*1024)
+                    return True
+            except (OSError,ValueError,TimeoutError,WebSocketException):continue
+        return False
+    def evaluate(self,expression):
+        self.seq+=1;seq=self.seq
+        self.ws.send(json.dumps({"id":seq,"method":"Runtime.evaluate","params":{"expression":expression,"returnByValue":True}}))
+        deadline=time.monotonic()+2
+        while time.monotonic()<deadline:
+            reply=json.loads(self.ws.recv(timeout=1.8))
+            if reply.get("id")!=seq:continue
+            if "error" in reply:return None
+            return reply.get("result",{}).get("result",{}).get("value")
+        return None
+    def close(self):
+        if self.ws:
+            try:self.ws.close()
+            except Exception:pass
+            self.ws=None
+
+def quote(v):return json.dumps(v,ensure_ascii=True,separators=(",",":"))
+def launch_native(exe,private,receipt,engine=None):
+    # Start the actual game immediately. No loading window; model preparation
+    # runs after CreateProcess, in the helper's own invisible process.
+    port=free_port()
+    flags=["--remote-debugging-address=127.0.0.1","--remote-debugging-port="+str(port)]
+    game=subprocess.Popen([str(exe),*flags],cwd=str(exe.parent))
+    stop=threading.Event();state={"images":{},"ui_ready":0,"ui_count":0,"catalog":0,"choices":0}
+    translator=None;archive=None;prep_thread=None;translation_thread=None
+    cdp=CDP(port,game.pid,receipt["profile"])
+    script=(ROOT/"tyrano_native_adapter.js").read_text("utf8")
+    pending=set();sent=set();images_sent=set();installed=False
+    write_status(private,version="V6",state="ORIGINAL_STARTED",pid=game.pid,profile=receipt["profile"])
+    try:
+        # Separate preparation thread; native game remains responsive even
+        # if the model, catalog or OCR fails.
+        holder={}
+        def prepare():
+            try:
+                tr=Translator(private);holder["translator"]=tr
+                nq=NativeQueue(tr,stop);holder["queue"]=nq
+                t=threading.Thread(target=nq.run,daemon=True);holder["thread"]=t;t.start()
+                a=Archive(exe.parent,receipt["archive"],receipt["profile"]);holder["archive"]=a
+                rows,refs,choices=catalog(a,stop);state["catalog"]=len(rows);state["choices"]=choices
+                nq.add(rows)
+                prepare_graphics(a,private,refs,tr,stop,state)
+            except Exception as exc:state["prepare_error"]=type(exc).__name__
+        prep_thread=threading.Thread(target=prepare,daemon=True);prep_thread.start()
+        deadline=time.monotonic()+35;last_status=0
+        while game.poll() is None and not stop.is_set():
+            if cdp.ws is None:
+                if time.monotonic()<deadline and cdp.attach():
+                    installed=False;pending.clear();sent.clear();images_sent.clear()
+                else:
+                    if time.monotonic()>=deadline:
+                        write_status(private,version="V6",state="NATIVO_SIN_CONEXION",profile=receipt["profile"],pid=game.pid,
+                                     note="El juego original sigue funcionando; no se sustituyó su entorno.")
+                        # Don't close or restart the real game.
+                        while game.poll() is None:time.sleep(.5)
+                        break
+                    time.sleep(.25);continue
+            try:
+                active=cdp.evaluate("typeof window.__iaNativeTyrano==='object'")
+                if not active:
+                    cdp.evaluate(script);installed=False;sent.clear();images_sent.clear();pending.clear()
+                report=cdp.evaluate("window.__iaNativeTyrano ? window.__iaNativeTyrano.drain() : null")
+                if isinstance(report,dict):
+                    installed=True
+                    for item in report.get("requests",[])[:40]:
+                        if isinstance(item,list) and len(item)==2 and language(item[1])==item[0]:pending.add(tuple(item))
+                    nq=holder.get("queue")
+                    if nq:
+                        nq.add(pending,live=True)
+                        ready=nq.snapshot(pending)
+                        # Also push prepared cache to native tags before first appearance.
+                        with nq.lock:
+                            warm=[[l,s,t] for (l,s),t in nq.results.items() if (l,s) not in sent][:80]
+                        for l,s,t in ready+warm:sent.add((l,s));pending.discard((l,s))
+                        if ready or warm:cdp.evaluate("window.__iaNativeTyrano.receive("+quote(ready+warm)+")")
+                    image_map={}
+                    for n,p in list(state["images"].items()):
+                        if n in images_sent:continue
+                        raw=p.read_bytes()
+                        if len(raw)<=2*1024*1024:
+                            mime="image/webp" if p.suffix.lower()==".webp" else "image/png"
+                            image_map[n]="data:"+mime+";base64,"+base64.b64encode(raw).decode()
+                        images_sent.add(n)
+                        if len(image_map)>=4:break
+                    if image_map:cdp.evaluate("window.__iaNativeTyrano.images("+quote(image_map)+")")
+                    if time.monotonic()-last_status>1:
+                        info={"version":"V6","state":"NATIVO_CONECTADO","profile":receipt["profile"],"pid":game.pid,
+                              "catalog":state["catalog"],"choices":state["choices"],"ready":len(sent),"ui":len(images_sent),
+                              "ui_candidates":state["ui_count"],"hooks":report.get("hooks",0),"applied":report.get("applied",0)}
+                        cdp.evaluate("window.__iaNativeTyrano.status("+quote(info)+")");write_status(private,**info);last_status=time.monotonic()
+                time.sleep(.15)
+            except (OSError,ValueError,TimeoutError,WebSocketException):
+                cdp.close();deadline=time.monotonic()+8
+        write_status(private,version="V6",state="CERRADO",profile=receipt["profile"],connected=installed)
+    finally:
+        stop.set();cdp.close()
+        if prep_thread:prep_thread.join(timeout=3)
+        t=holder.get("thread")
+        if t:t.join(timeout=3)
+        a=holder.get("archive")
+        if a and (prep_thread is None or not prep_thread.is_alive()):a.close()
+        tr=holder.get("translator")
+        if tr and (t is None or not t.is_alive()) and (prep_thread is None or not prep_thread.is_alive()):tr.close()
+
+def lock_session(root):
+    # Exclusive Windows handle means an installer can detect a live session;
+    # the OS releases the handle on crash.
+    path=root/"session.lock"
+    if sys.platform=="win32":
+        import ctypes
+        from ctypes import wintypes
+        CreateFile=ctypes.windll.kernel32.CreateFileW;CreateFile.argtypes=[wintypes.LPCWSTR,wintypes.DWORD,wintypes.DWORD,ctypes.c_void_p,wintypes.DWORD,wintypes.DWORD,wintypes.HANDLE];CreateFile.restype=wintypes.HANDLE
+        h=CreateFile(str(path),0xC0000000,0,None,4,0x80,None)
+        if h in (None,ctypes.c_void_p(-1).value):return None
+        return lambda:ctypes.windll.kernel32.CloseHandle(h)
+    return lambda:None
+
+def main():
+    if "--check-models" in sys.argv:
+        parser=argparse.ArgumentParser();parser.add_argument("--check-models",action="store_true");parser.add_argument("--diagnostic-file",type=Path);args=parser.parse_args()
+        neural=NeuralOPUS(Path(sys.executable).resolve().parent);neural.check_all();neural.check_inference();write_startup_code(args.diagnostic_file,"IA_MODELOS_REALES_CT2_LISTOS");return
+    origin=Path(sys.executable).resolve().parent
+    private=local_path(origin,"IA Traductora/TYRANO-NATIVE")
+    receipt=json.loads(local_path(private,"receipt.json").read_text("utf8"))
+    if receipt.get("schema")!=SCHEMA or Path(receipt.get("source","")).name!=receipt.get("source") or receipt.get("source","").lower()==LAUNCHER.lower():raise ValueError("RECIBO_INVALIDO")
+    exe=local_path(origin,receipt["source"])
+    if not ordinary(exe) or exe.suffix.lower()!=".exe":raise ValueError("EXE_INVALIDO")
+    # No loading screen and no potentially expensive model verification
+    # before starting the verified original executable.
+    unlock=lock_session(private)
+    if unlock is None:return
+    try:launch_native(exe,private,receipt)
+    finally:
+        unlock()
+        try:(private/"session.lock").unlink()
+        except OSError:pass
+if __name__=="__main__":
+    main()

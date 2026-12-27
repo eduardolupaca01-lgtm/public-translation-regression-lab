@@ -76,8 +76,12 @@ class OCR:
             except Exception:
                 try:p.kill();p.wait(timeout=1)
                 except Exception:pass
+            for stream in (p.stdin,p.stdout):
+                try:stream.close()
+                except Exception:pass
     def recognize(self,img,folder):
-        if self.proc is None:self.open()
+        cold=self.proc is None
+        if cold:self.open()
         scale=max(1,min(4,math.ceil(96/img.height)))
         target=folder/"ui-ocr.png"
         flat=Image.new("RGBA",img.size,(0,0,0,255));flat.alpha_composite(img)
@@ -89,7 +93,7 @@ class OCR:
         flat.convert("RGB").resize((img.width*scale,img.height*scale),Image.Resampling.LANCZOS).save(target)
         try:
             self.proc.stdin.write(json.dumps({"image":str(target)})+"\n");self.proc.stdin.flush()
-            line=self.lines.get(timeout=4);data=json.loads(line)
+            line=self.lines.get(timeout=12 if cold else 4);data=json.loads(line)
             lines=data.get("lines",[])
             if len(lines)!=1:return None
             r=lines[0]
