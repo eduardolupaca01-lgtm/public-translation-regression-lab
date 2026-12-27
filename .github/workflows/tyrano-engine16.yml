@@ -50,11 +50,12 @@ jobs:
           python tools/apply_mages_pack.py
           python tools/apply_reallive_worker.py
           python tools/apply_reallive_pack.py
-          python -m pip install cryptography==45.0.7
+          python -m pip install cryptography==45.0.7 pillow==11.3.0
       - name: TYRANO tags, loopback and WEB regressions
         run: |
           python -m unittest discover -s tests -p test_tyrano_runtime.py -v
           python -m unittest discover -s tests -p test_tyrano_catalog_v5.py -v
+          python -m unittest discover -s tests -p test_tyrano_ui_images.py -v
           python -m unittest discover -s tests -p test_web_runtime.py -v
           go test ./cmd/servidor -run 'TestTYRANO|TestEngineMenu|TestNavigation|TestR44Web' -count=1 -v -timeout=5m
           GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-H=windowsgui' -o tyrano-bootstrap.exe ./cmd/servidor

@@ -329,12 +329,20 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 
 def make_web_handler(service,base_factory):
     tyrano=getattr(service,"tyrano",False)
+    graphics=None
     if tyrano:
         from tyrano_runtime import tyrano_profile, catalog_tyrano, tyrano_path, load_tyrano_assets, tyrano_known_asset, TYRANO_ADAPTER, TYRANO_CSP
         root,index,scenes=tyrano_profile(service.content)
         assets=load_tyrano_assets(root)
         inventory=catalog_tyrano(root,scenes,assets)
         adapter,policy=TYRANO_ADAPTER,TYRANO_CSP
+        from tyrano_ui_images import UIImageWorker
+        graphics=UIImageWorker(root,assets,set(inventory.get("graphics",[])),service)
+        service.tyrano_graphics=graphics
+        graphics.start()
+        # Prepare initial menu assets for at most 15s. Cache hits do
+        # not sleep; unfinished images continue asynchronously.
+        if graphics.first:graphics.done.wait(15)
     else:
         root,index,modules=web_profile(service.content)
         inventory=catalog(modules)
@@ -405,12 +413,17 @@ def make_web_handler(service,base_factory):
                     return self.bytes_response(page,"text/html; charset=utf-8",head)
                 if route=="/__ia/adapter.js":
                     return self.bytes_response(script,"text/javascript; charset=utf-8",head)
+                if not head and route=="/__ia/tyrano-ui" and graphics is not None:
+                    if not self.allowed():return self.send(403,{"error":"IA_TOKEN_INVALIDO"})
+                    return self.send(200,graphics.snapshot())
                 if not head and route in ("/__ia/catalog","/__ia/status"):
                     if not self.allowed():return self.send(403,{"error":"IA_TOKEN_INVALIDO"})
                     if route.endswith("/catalog"):return self.send(200,inventory)
                     self.path="/status";return super().do_GET()
                 if tyrano and route.startswith("/") and not route.startswith("/__ia/"):
-                    return self.static_file(tyrano_path(root,route[1:],assets),head)
+                    original=tyrano_path(root,route[1:],assets)
+                    replacement=graphics.file(route[1:]) if graphics is not None else None
+                    return self.static_file(replacement or original,head)
                 if not tyrano and route.startswith("/assets/"):
                     return self.static_file(asset_path(root,route[1:]),head)
             except (OSError,ValueError,UnicodeError):
@@ -446,6 +459,9 @@ def run_web(service,port,no_browser,parent_pid,diagnostic_file,base_factory,moni
     finally:
         try:
             if server is not None:server.server_close()
-        finally:service.close()
+        finally:
+            graphics=getattr(service,"tyrano_graphics",None)
+            if graphics is not None:graphics.close()
+            service.close()
     write_code(diagnostic_file,"IA_WEB_CERRADO")
 

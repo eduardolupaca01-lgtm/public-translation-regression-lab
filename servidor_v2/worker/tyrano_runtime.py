@@ -122,6 +122,9 @@ TAG=re.compile(r'\[(?:glink|button|ptext|text)\b([^\]\r\n]*)\]',re.I)
 LABEL=re.compile(r'\b(?:text|val)\s*=\s*(?:"([^"\r\n]*)"|\'([^\'\r\n]*)\')',re.I)
 # The allowlist is deliberately limited to formatting / wait / link tags.
 # Unknown tags, script, executable expressions and data remain untouched.
+TYRANO_MAX_CATALOG=40000
+GRAPHIC_TAG=re.compile(r"(?i)\[button\b[^\]\r\n]*\]|^@button\b[^\r\n]*")
+GRAPHIC_FIELD=re.compile(r"""(?i)\b(?:graphic|enterimg|clickimg)\s*=\s*(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s\]\"']+))""")
 VISIBLE_INLINE={"l","p","r","br","wait","cm","ct","font","resetfont","ruby","delay","resetdelay","link","endlink","nowait","endnowait"}
 VISIBLE_TOKEN=re.compile(r"""\[([A-Za-z_][\w-]*)(?:[^\]"']|"[^"\r\n]*"|'[^'\r\n]*')*\]""")
 def language(s):
@@ -131,7 +134,7 @@ def language(s):
     if re.search(r"[A-Za-z]",s):return "en"
     return None
 def catalog_tyrano(root,scenes,assets=None):
-    choices={};dialogues={};records=0;limited=False
+    choices={};dialogues={};records=0;limited=False;graphics=set()
     # Bounded and non-evaluating scan: only literal dialogue lines and
     # quoted visible text of allowlisted tags. Never extract JS or commands.
     count=0;total=0
@@ -158,17 +161,27 @@ def catalog_tyrano(root,scenes,assets=None):
             if re.match(r"(?i)^\[macro\b|^@macro\b",line):macro=True;continue
             if re.match(r"(?i)^\[endmacro\b|^@endmacro\b",line):macro=False;continue
             if script or line.startswith((";","*","#")):continue
+            for gt in GRAPHIC_TAG.finditer(line):
+                for m in GRAPHIC_FIELD.finditer(gt.group(0)):
+                    val=next(v for v in m.groups() if v is not None)
+                    relative=val if val.startswith("data/image/") else "data/image/"+val
+                    if safe_v2_name(relative) and (assets is None or relative in assets) and len(graphics)<12000:
+                        graphics.add(relative)
             for tag in TAG.finditer(line):
                 for m in LABEL.finditer(tag.group(1)):
                     val=m.group(1) if m.group(1) is not None else m.group(2)
                     lang=language(val);records+=1
-                    if lang and len(choices)<MAX_CATALOG:choices[(lang,val)]=None
+                    if lang:
+                        if len(choices)<TYRANO_MAX_CATALOG:choices[(lang,val)]=None
+                        elif (lang,val) not in choices:limited=True
             # @glink and @button are the single-line form of the same tag.
             if re.match(r"(?i)^@(?:glink|button|ptext|text)\b",line):
                 for m in LABEL.finditer(line):
                     val=m.group(1) if m.group(1) is not None else m.group(2)
                     lang=language(val);records+=1
-                    if lang and len(choices)<MAX_CATALOG:choices[(lang,val)]=None
+                    if lang:
+                        if len(choices)<TYRANO_MAX_CATALOG:choices[(lang,val)]=None
+                        elif (lang,val) not in choices:limited=True
             # Macro bodies can contain literal choice labels, but their
             # free-form text/expressions are not pretranslated. Only the
             # explicit text/val fields above are read inside a macro.
@@ -185,11 +198,13 @@ def catalog_tyrano(root,scenes,assets=None):
             for segment in segments:
                 segment=segment.strip()
                 lang=language(segment);records+=1
-                if lang and len(dialogues)<MAX_CATALOG:dialogues[(lang,segment)]=None
+                if lang:
+                    if len(dialogues)<TYRANO_MAX_CATALOG:dialogues[(lang,segment)]=None
+                    elif (lang,segment) not in dialogues:limited=True
     items=list(dict.fromkeys(list(choices)+list(dialogues)))
     return {"schema":"ia-tyrano-catalog-v1","records":records,"choices":len(choices),
-            "limited":limited or len(items)>MAX_CATALOG,
-            "items":[{"source":lang,"text":text} for lang,text in items[:MAX_CATALOG]]}
+            "limited":limited or len(items)>TYRANO_MAX_CATALOG,"graphics":sorted(graphics),
+            "items":[{"source":lang,"text":text} for lang,text in items[:TYRANO_MAX_CATALOG]]}
 
 # Script is shipped as a module literal for PyInstaller (no runtime file or
 # game-owned JS is trusted as an adapter). Replaced only with session token.
@@ -200,6 +215,7 @@ const token=__IA_WEB_TOKEN__;
 const headers={"X-IA-Token":token,"Content-Type":"application/json"};
 const memo=new Map(), jobs=new Map(), rejected=new Set();
 const live=[], warm=[];
+let graphicState={candidates:0,processed:0,ready:0,skipped:0,errors:0};
 let busy=false, hooks=0, dialogs=0, choices=0, fallback=0, failures=0, ready=0, catalog=0, catalogChoices=0, layout=0;
 function language(s) {
  if(typeof s!=="string"||s.length<1||s.length>1800||/^\s*[&%]/.test(s)||/[<>\[\]{}\\\x00]/.test(s)||/https?:\/\/|file:|data:|\.ks\b/i.test(s))return null;
@@ -218,7 +234,7 @@ function get(l,s,active) {
   const j=jobs.get(k);if(active&&!j.active){j.active=true;live.push(j);}
   return j.promise;
  }
- if(jobs.size>=20500)return Promise.resolve(null);
+ if(jobs.size>=40500)return Promise.resolve(null);
  let done;const promise=new Promise(r=>done=r);
  const j={k,l,s,active,promise,done,inflight:false};
  jobs.set(k,j);(active?live:warm).push(j);schedule();return promise;
@@ -379,8 +395,32 @@ function ui(){
  window.addEventListener("resize",()=>{const t=window.TYRANO||window.tyrano;if(t)scheduleFit(t.kag||(t.plugin&&t.plugin.kag));});
  window.addEventListener("keydown",e=>{if(e.key==="F10"&&!e.repeat&&!e.ctrlKey&&!e.altKey){e.preventDefault();box.hidden=!box.hidden;refresh();}},true);
 }
+const changedImages=new WeakMap();
+async function refreshImages(){
+ try{
+  const response=await fetch("/__ia/tyrano-ui",{headers});
+  if(!response.ok)return;
+  graphicState=await response.json();
+  const images=graphicState.assets||{};
+  // Replace only the existing image element's resource, never create
+  // another layer or alter its dimensions, events, or target.
+  for(const el of document.querySelectorAll("img")){
+   const source=el.getAttribute("src");if(!source)continue;
+   const url=new URL(source,location.href);
+   if(url.origin!==location.origin)continue;
+   const relative=decodeURIComponent(url.pathname.slice(1)),digest=images[relative];
+   if(!digest||changedImages.get(el)===digest||url.searchParams.has("ia_ui"))continue;
+   changedImages.set(el,digest);url.searchParams.set("ia_ui",digest);el.src=url.pathname+url.search;
+  }
+  refresh();
+ }catch(_){}
+}
+let imagePoll;
 function begin(){
  find();ui();
+ if(typeof document.querySelectorAll==="function"&&typeof location!=="undefined"){
+  refreshImages();imagePoll=setInterval(refreshImages,3000);
+ }
  fetch("/__ia/catalog",{headers}).then(r=>r.json()).then(data=>{
   if(data.schema!=="ia-tyrano-catalog-v1"||!Array.isArray(data.items))return;
   catalog=data.items.length;catalogChoices=data.choices||0;
@@ -388,6 +428,6 @@ function begin(){
  }).catch(()=>{failures++;refresh();});
 }
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",begin,{once:true});else begin();
-window.addEventListener("pagehide",()=>clearInterval(watch),{once:true});
+window.addEventListener("pagehide",()=>{clearInterval(watch);clearInterval(imagePoll);},{once:true});
 })();
 """

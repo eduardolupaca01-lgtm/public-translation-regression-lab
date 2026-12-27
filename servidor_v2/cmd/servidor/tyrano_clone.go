@@ -6,6 +6,7 @@ import (
  "archive/zip"
  "bytes"
  "debug/pe"
+ "crypto/sha256"
  "encoding/json"
  "encoding/binary"
  "errors"
@@ -24,7 +25,27 @@ import (
 )
 
 const tyranoSchema="ia-tyrano-desktop-v1"
-const tyranoRevision="inplace-dialog-layout-v5-electron"
+const tyranoRevision="inplace-dialog-layout-v5-native-ui"
+ // Integrated builds populate this from a separately compiled worker.
+ // Other engine payloads and shared worker bytes stay identical.
+var tyranoV5Worker []byte
+func tyranoWorkerSHA(pkg *packageReader) string {
+ if len(tyranoV5Worker)==0{return pkg.manifest.Files["IATraductora.exe"]}
+ return fmt.Sprintf("%x",sha256.Sum256(tyranoV5Worker))
+}
+func tyranoWorkerVerified(dest string,old tyranoWebReceipt,pkg *packageReader)bool{
+ if old.EngineSHA["IATraductora.exe"]!=tyranoWorkerSHA(pkg){return false}
+ if len(tyranoV5Worker)==0{return iaCheckEngine(filepath.Join(dest,"IA Traductora"),pkg)==nil}
+ engine:=filepath.Join(dest,"IA Traductora",".local","Rpg","engine")
+ for _,n:=range iaSortedFiles(pkg){
+  if n!="IATraductora.exe"&&!strings.HasPrefix(n,"models/")&&!strings.HasPrefix(n,"webhost/"){continue}
+  want:=pkg.manifest.Files[n];if n=="IATraductora.exe"{want=tyranoWorkerSHA(pkg)}
+  f:=filepath.Join(engine,filepath.FromSlash(n))
+  if old.EngineSHA[n]!=want||!ordinary(f)||!vxaceCloneOrdinaryPath(f){return false}
+  got,e:=digestFile(f);if e!=nil||got!=want{return false}
+ }
+ return true
+}
 const tyranoInstallMode="private-inplace-v4"
 const tyranoAssetsFile="tyrano-assets-v2.json"
 const tyranoPlayer="TYRANO IA.exe"
@@ -284,8 +305,8 @@ func tyranoInstall(source string,pkg *packageReader)(string,error){
   old,e=tyranoVerifyInstall(origin);if e!=nil{return "",tyranoErr("DESTINO_EXISTENTE_NO_VERIFICADO")}
  }else if !os.IsNotExist(de)||!os.IsNotExist(le){return "",tyranoErr("DESTINO_INVALIDO")}
  sourceSHA,e:=tyranoSourceSHA(p);if e!=nil{return "",e}
- if hadOld&&sourceSHA!=""&&old.SourceSHA==sourceSHA&&old.EngineSHA["IATraductora.exe"]==pkg.manifest.Files["IATraductora.exe"]&&old.HostSHA[tyranoPlayer]==pkg.manifest.Files["webhost/"+webPlayer]{
-  if iaCheckEngine(filepath.Join(dest,"IA Traductora"),pkg)==nil{return launcher,nil}
+ if hadOld&&sourceSHA!=""&&old.SourceSHA==sourceSHA&&old.EngineSHA["IATraductora.exe"]==tyranoWorkerSHA(pkg)&&old.HostSHA[tyranoPlayer]==pkg.manifest.Files["webhost/"+webPlayer]{
+  if tyranoWorkerVerified(dest,old,pkg){return launcher,nil}
  }
  if hadOld&&old.SourceSHA!=""&&sourceSHA!=""&&old.SourceSHA!=sourceSHA{return "",tyranoErr("ORIGEN_DISTINTO")}
  if e=vxaceCheckDiskSpace(base,p.total+2*1024*1024*1024);e!=nil{return "",e}
@@ -328,6 +349,16 @@ func tyranoBuildPrivate(p *tyranoPlan,dest string,pkg *packageReader,sourceSHA s
  engine:=filepath.Join(side,".local","Rpg","engine")
  hostSHA:=map[string]string{};engineSHA:=map[string]string{}
  for _,n:=range iaSortedFiles(pkg){if n=="IATraductora.exe"||strings.HasPrefix(n,"models/")||strings.HasPrefix(n,"webhost/"){engineSHA[n]=pkg.manifest.Files[n]}}
+ if len(tyranoV5Worker)>0{
+  if !bytes.HasPrefix(tyranoV5Worker,[]byte("MZ")){return "",tyranoErr("WORKER_V5_INVALIDO")}
+  target:=filepath.Join(engine,"IATraductora.exe")
+  // Stage is private and the original shared sidecar was already verified.
+  // Do not change the package manifest or any other motor's worker.
+  if e=os.Remove(target);e!=nil{return "",e}
+  if e=createNew(target,tyranoV5Worker);e!=nil{return "",e}
+  engineSHA["IATraductora.exe"]=tyranoWorkerSHA(pkg)
+  h,e:=digestFile(target);if e!=nil||h!=engineSHA["IATraductora.exe"]{return "",tyranoErr("WORKER_V5_SHA_INVALIDO")}
+ }
  for _,name:=range webHostFiles{
   target:=name
   if name==webPlayer{target=tyranoPlayer}else if name==webPlayer+".config"{target=tyranoPlayer+".config"}
