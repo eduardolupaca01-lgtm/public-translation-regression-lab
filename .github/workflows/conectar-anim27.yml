@@ -33,6 +33,7 @@ jobs:
           python -m pip install pyinstaller==6.11.1 pillow==11.1.0 pywin32==311
           $bin=Join-Path $env:RUNNER_TEMP 'anim27'
           New-Item -ItemType Directory -Path $bin | Out-Null
+          $env:PYTHONPATH="$(Resolve-Path ../unreal22);$(Resolve-Path ../kirikiri24)"
           python test_anim.py
           $ocr=(Resolve-Path ocr.ps1).Path
           $license=(Resolve-Path LICENSE-tamago.txt).Path
@@ -119,5 +120,6 @@ jobs:
           if-no-files-found: error
           retention-days: 21
           compression-level: 0
+
 
 
