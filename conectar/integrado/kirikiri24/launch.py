@@ -78,7 +78,7 @@ class LiveWork:
                 self.urgent[s]=now
                 if len(self.urgent)>8000:self.urgent={k:v for k,v in self.urgent.items() if now-v<60}
             if self.work:self.work.add(s,origin,high,urgent)
-            elif urgent and len(self.buffer)<1000:self.buffer[s]=True
+            elif urgent and len(self.buffer)<8192:self.buffer[s]=True
     def lookup(self,s):
         with self.guard:
             src=self.choice_source(s)

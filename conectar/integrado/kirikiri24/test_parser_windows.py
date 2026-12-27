@@ -59,6 +59,8 @@ global.checkOnce=function() {
         var rend=global.renderer.render("%b1Welcome, friend.%r",1,27,99,true);
         var rendered=global.renderer.last;
         var timing=global.renderer.timing;
+        var multi=global.renderer.render("Welcome, friend.\r\nWelcome, friend.",0,15,0,false);
+        var multiOk=global.renderer.last==first+"\r\n"+first && multi;
         // A previously missed translation must be reusable without resending.
         var late=p.play("A new passage.");
         var serial=global.IA11Serial;
@@ -86,7 +88,7 @@ global.checkOnce=function() {
         for(var q=0;q<120;q++) p.play("An unseen sentence.");
         var same=global.IA11Serial==duplicate;
         global.IA13StatsTick=0;global.IA11Stats();
-        ["OK",first,repeat,untouched,global.bootCount,actual,opt,tags,global.System.getArgument("-startup"),rendered,timing,rend,late,same].save(System.exePath+"result.txt");
+        ["OK",first,repeat,untouched,global.bootCount,actual,opt,tags,global.System.getArgument("-startup"),rendered,timing,rend,late,same,multiOk].save(System.exePath+"result.txt");
     } catch(e) { ["FAIL",e.message].save(System.exePath+"result.txt"); }
     System.exit();
 };
@@ -134,9 +136,9 @@ def run(original,worker,locale=None,archive=False):
             assert lines[8]==arg.split('=',1)[1],(lines[8],arg)
             print('KIRIKIRI_STARTUP_FULL_LONG_PATH_OK',flush=True)
             assert lines[9]=='%b1'+lines[1]+'%r' and lines[10]=='1:27:99:1' and lines[11]=='1',lines
-            assert lines[12]==session.lookup('A new passage.') and lines[13]=='1',lines
-            assert diag['handshake'] and diag['applied']>=6 and diag['scene_cache_hits']>=2 and diag['errors']==0,diag
-            assert diag['choices']==1 and diag['fallback']>=1 and diag['renderer_bound']>=1 and diag['renderer_applied']==1,diag
+            assert lines[12]==session.lookup('A new passage.') and lines[13]=='1' and lines[14]=='1',lines
+            assert diag['handshake'] and diag['applied']>=7 and diag['scene_cache_hits']>=2 and diag['errors']==0,diag
+            assert diag['choices']==1 and diag['fallback']>=1 and diag['renderer_bound']>=1 and diag['renderer_applied']==2,diag
             assert diag['renderer_errors']==0 and diag['ch_tokens']>0 and diag['late_hits']>=1 and diag['max_wait_ms']<=180,diag
             print('KIRI_RENDER_NATIVE_FORMAT_TIMING_LATE_DEDUPE_OK',flush=True)
             assert hashlib.sha256(source.read_bytes()).hexdigest()==before

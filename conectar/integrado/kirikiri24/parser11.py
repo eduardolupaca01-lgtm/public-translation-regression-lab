@@ -174,6 +174,13 @@ global.IA13Poll=function(key,kind,st) {
 global.IA11Get=function(src,kind) {
     var key=kind+":"+src;
     if(global.IA13Targets[src]===true) return src;
+    if(kind==2 && src.indexOf("%")==-1 && src.indexOf("\\")==-1 && src.indexOf("$")==-1 && src.indexOf("&")==-1 && src.indexOf("#")==-1) {
+        var plain=global.IA11Cache["0:"+src];
+        if(plain!==void && plain!="" && plain.indexOf("%")==-1 && plain.indexOf("$")==-1 && plain.indexOf("&")==-1 && plain.indexOf("#")==-1) {
+            global.IA11Hits++;
+            return plain;
+        }
+    }
     if(global.IA11Cache[key]!==void) {
         global.IA11Hits++;
         return global.IA11Cache[key];
@@ -355,6 +362,18 @@ global.IA11Timer.enabled=true;
 RENDERER=r'''
 // TextRenderBase's constructor and render signature are public. Preserve all
 // other inherited methods, timing, indentation and rendering on the real layer.
+global.IA13RenderValue=function(str) {
+    var out="",start=0;
+    for(var i=0;i<=str.length;i++) {
+        var c=i==str.length?"":str.substr(i,1);
+        if(i!=str.length && c!="\r" && c!="\n" && c!="\t") continue;
+        var part=str.substr(start,i-start);
+        var dst=part.length>=2?global.IA11Get(part,2):"";
+        out+=(dst==""?part:dst)+c;
+        start=i+1;
+    }
+    return out;
+};
 class IA13TextRenderBase extends global.IA13RealRenderer {
     function IA13TextRenderBase() {
         super.TextRenderBase();
@@ -365,8 +384,8 @@ class IA13TextRenderBase extends global.IA13RealRenderer {
         global.IA13RenderCalls++;
         var value=str;
         try {
-            if(str!==void && typeof str=="String" && str.length>=2 && str.length<=1600 && str.indexOf("\r")==-1 && str.indexOf("\n")==-1 && str.indexOf("\t")==-1) {
-                var dst=global.IA11Get(str,2);
+            if(str!==void && typeof str=="String" && str.length>=2 && str.length<=1600) {
+                var dst=global.IA13RenderValue(str);
                 if(dst!="" && dst!=str) value=dst;
             }
         } catch(e) { global.IA13RenderError++; value=str; }

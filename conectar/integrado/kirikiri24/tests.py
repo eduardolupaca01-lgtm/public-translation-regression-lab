@@ -131,6 +131,43 @@ class Tests(unittest.TestCase):
                 self.assertFalse(s.diagnostics()['handshake'])
                 self.assertFalse(s.diagnostics().get('applied',0))
             finally:s.close()
+    def test_direct_late_responses_and_rich_controls(self):
+        from native import Session
+        from parser11 import render_parts
+        class Later:
+            targets={};calls=[]
+            def lookup(self,source):return self.targets.get(source)
+            def add(self,source,*args,**kwargs):self.calls.append(source)
+        with tempfile.TemporaryDirectory() as d:
+            w=Later();session=Session(Path(d),w)
+            try:
+                session.startup_arg();folder=session.path/'text'
+                texts=[f'A neutral line {n}.' for n in range(350)]
+                for i,value in enumerate(texts,1):
+                    (folder/f'r{i}.rq').write_bytes(encode('0\r\n'+value+'\r\nEND'))
+                for _ in range(12):session.step()
+                self.assertEqual(len(session.direct),350)
+                # Simulate arrival well after the old four-second deadline.
+                for k,(parts,now,rich) in list(session.direct.items()):
+                    session.direct[k]=(parts,now-20,rich)
+                w.targets.update({source:f'Una linea neutral {i}.' for i,source in enumerate(texts)})
+                for _ in range(12):session.step()
+                self.assertEqual(session.response_count,350)
+                self.assertEqual(len(session.direct),0)
+                self.assertEqual(len(w.calls),350)
+                self.assertEqual(decode((folder/'r350.txt').read_bytes()),'Una linea neutral 349.')
+                rich=r'%b1Welcome, friend.%r\n%l{go};Explore%l;'
+                w.targets.update({'Welcome, friend.':'Bienvenido, amigo.','Explore':'Explorar'})
+                (folder/'r351.rq').write_bytes(encode('2\r\n'+rich+'\r\nEND'))
+                session.step()
+                self.assertEqual(decode((folder/'r351.txt').read_bytes()),r'%b1Bienvenido, amigo.%r\n%l{go};Explorar%l;')
+                for bad in (r'[ruby,{2}]Welcome, friend.',r'%QWelcome, friend.',r'{%}Welcome, friend.'):
+                    self.assertIsNone(render_parts(bad))
+                w.targets['Welcome, friend.']='Hola %r'
+                (folder/'r352.rq').write_bytes(encode('2\r\nWelcome, friend.\r\nEND'))
+                session.step();self.assertFalse((folder/'r352.txt').exists())
+            finally:session.close()
+
     def test_engine_hud_focus_heartbeat_and_f10(self):
         from native import Session,sync_hud
         from types import SimpleNamespace
