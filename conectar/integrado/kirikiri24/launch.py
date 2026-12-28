@@ -1,11 +1,11 @@
-"""KIRIKIRI IA V0.15 — native KAG text and menu resources."""
+"""KIRIKIRI IA V0.16 — native KAG text and menu resources."""
 import os,sys,ctypes,time,json,hashlib,subprocess,threading
 from pathlib import Path
 import resources as res
 from kag import candidate
 import translate as opus
 from option_catalog import option_key
-REV='kirikiri-v0.15'
+REV='kirikiri-v0.16'
 RECEIPT='.ia-kirikiri-install-v1'
 
 def verify(self,root,side):
@@ -231,7 +231,7 @@ def main():
                     stage="conectado" if nd.get("handshake") else (
                         "inicio sin puente" if safe_mode else "error de inicio" if nd.get("bridge_error") or session is None
                         else "buscando analizador" if nd.get("parser_loaded") else "sin conexión")
-                    info=(f'KIRIKIRI V0.15 · OPUS {c["opus"]}\n'
+                    info=(f'KIRIKIRI V0.16 · OPUS {c["opus"]}\n'
                           f'Inicio {elapsed/1000:.1f}s · {"JP 932" if use_locale or acp==932 else "CP "+str(acp)}\n'
                           f'Nativo · {route} · {stage}\n'
                           f'Reemplazos {nd.get("applied",0)} · opciones {nd.get("choices",0)}\n'
@@ -270,3 +270,4 @@ if __name__=='__main__':
         sys.exit(0 if tests.run() else 1)
     try:main()
     except Exception as e:show_error(str(e))
+
