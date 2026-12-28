@@ -1,0 +1,52 @@
+name: Servidor 30 V4 · Verificación dirigida
+on:
+  push:
+    branches: [fix/engine-family-compat-30-v4-validation]
+    paths: ['.github/workflows/conectar-family-v4-targeted-tests.yml']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.23.2'
+          cache: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Test exact functions from the published V4 sources
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          @'
+          from pathlib import Path
+          import shutil
+          base=Path("conectar/integrado")
+          dst=Path("family-validation");dst.mkdir()
+          gm=(base/"gamemaker_studio25/studio_integrated_windows.go").read_text("utf8")
+          js=(base/"javascript_native/javascript_native_windows.go").read_text("utf8")
+          kiri=(base/"kirikiri24/kirikiri_integrated_windows.go").read_text("utf8")
+          cut=lambda text,a,b:text[text.index(a):text.index(b,text.index(a))]
+          code="""package main
+          import ("bytes";"crypto/sha256";"debug/pe";"encoding/binary";"encoding/hex";"encoding/json";"fmt";"io";"os";"path";"path/filepath";"regexp";"strconv";"strings";"syscall")
+          // Loose Electron branch is intentionally unavailable in this standalone ASAR test.
+          func chimeRegular(p string)bool{return nativeFamilyRegular(p)}
+          func tyranoNativePE(p string)error{return fmt.Errorf("loose profile not in fixture")}
+          """
+          code+=cut(gm,"func nativeFamilyRegular","func gmStudioCandidate")
+          code+=cut(kiri,"func kiriSafeDir","func kiriProbe")
+          code+=cut(js,"type jsTypedPlan","func jsTypedSide")
+          code+=js[js.index("type jsAsarEntry"):]
+          (dst/"production_windows.go").write_text(code,"utf8")
+          shutil.copyfile(base/"gswin30/family_fix_test_windows.go",dst/"family_fix_windows_test.go")
+          '@ | python -
+          Set-Location family-validation
+          go mod init family.validation
+          go test -v -count=1 -run '^TestNativeFamily(LargeHash|ASAR)$'
