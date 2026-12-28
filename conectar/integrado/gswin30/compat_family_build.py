@@ -22,7 +22,7 @@ import menu25,menu26,menu27
 from build_server22 import launcher_bytes
 from integrar import overlay,ui,run
 from overlay22 import apply
-BASE_SHA="0331052ae4c79ac38c4699d52b31622d10be038ee4728bc38f0e8918563a6768"
+BASE_SHA="7eda802fee3e08d9f0afca5375a7bb0c5a97ee87af4a5052ec464182d2d61196"
 sys.path.insert(0,str(HERE.parent/"javascript_native"))
 from overlay_native import apply as apply_js_native
 sys.path.insert(0,str(HERE.parent/"construct28"))
@@ -88,9 +88,14 @@ def build():
  apply_godot53(Path.cwd(),current)
  menu24.apply(ui);menu25.apply(ui);menu26.apply(ui);menu27.apply(ui);apply_js_native(ui);menu28.apply(ui);apply_studio(ui);menu29.apply(ui);menu30.apply(ui)
  previous_kiri=launcher_bytes(head,"main.kirikiriLauncherBytes");assert previous_kiri[:2]==b"MZ"
+ v15_base=Path(os.environ["KIRI_V15_BASE"]);assert b.digest(v15_base)=="0331052ae4c79ac38c4699d52b31622d10be038ee4728bc38f0e8918563a6768"
+ v15_head=b.get_head(v15_base,out/"kiri-v15-head.exe")
+ v15=launcher_bytes(v15_head,"main.kirikiriLauncherBytes");assert v15[:2]==b"MZ"
+ old_js=launcher_bytes(head,"main.jsNativeWorker");assert old_js[:2]==b"MZ"
+ (ui/"family_v3_pins_generated.go").write_text('package main\nconst kiriV16SHA = "'+hashlib.sha256(previous_kiri).hexdigest()+'"\nconst jsFamilyV2SHA = "'+hashlib.sha256(old_js).hexdigest()+'"\n',"utf8")
  prior_kiri="8a024dbdb56218483f473fbf7fdae3b73de92e05d4790c246aeba2fe709cb95a"
  (ui/"kirikiri_v14_pin_generated.go").write_text('package main\nconst kiriV04SHA = "c9381b0b65e7ef338630a61eda840a8ec7abe9c45a2f39fc47114ea4b4b0ca5d"\nconst kiriV05SHA = "66ae0c687b1285711105be12596ed8424f2187a4c59fd5e1752f649fd0aba562"\nconst kiriV06SHA = "e318b312490e10f3e16ec9ff81724c91bae592427ad85093e72bb8a66ade7fb3"\nconst kiriV07SHA = "e81eadcc955ce7d653978ffc89a91a9137f26c48672622d0123284b85eead64c"\nconst kiriV08SHA = "c070c0272d24e03974437a5a173e1204a0bb51e644b375976a542d3d63dcf526"\nconst kiriV09SHA = "c86cdfbe400954b41b1fd057115b548852e804bb24e062ff3878cdfd8ee57438"\nconst kiriV10SHA = "35fba5955756a83e1377017f4d1e2080505341d0a546c8f40c670c69efe4bf3c"\nconst kiriV11SHA = "505560e72684afec19f8aeeac16e91d213a4e95b2d66cae65aebb7e8a39e7db1"\nconst kiriV12SHA = "c9a54bb069079d956610fc1939c5a5d218f0b8b0160e069e4df2e6c8e6303685"\nconst kiriV13SHA = "16540711548fdf56f04cf56d4db5877d9d14edc5adbe0888228e74169c1336bc"\nconst kiriV14SHA = "'+prior_kiri+'"\n',"utf8")
- with (ui/"kirikiri_v14_pin_generated.go").open("a",encoding="utf8") as f:f.write('const kiriV15SHA = "'+hashlib.sha256(previous_kiri).hexdigest()+'"\n')
+ with (ui/"kirikiri_v14_pin_generated.go").open("a",encoding="utf8") as f:f.write('const kiriV15SHA = "'+hashlib.sha256(v15).hexdigest()+'"\n')
  print("KIRIKIRI24_V14_LAUNCHER_PIN",prior_kiri,flush=True)
  # Reuse previous migration pins exactly; no Unreal executable change.
  (ui/"unreal_v01_pin_generated.go").write_text('package main\nvar unrealV01LauncherSHA = "44eedd232200bb16ce524c0a845c6ae1796999a66a9d0f571f6936564fce0c0e"\nvar unrealV02LauncherSHA = "30c0275dd37b79dc088c669517545215960afeb33a0c888a9ab609c3e0507ef5"\nvar unrealV03LauncherSHA = "7acababcde75a341cfd20f2a007b5a01f9a089f03c9c48a3e8b7f85e5839aa7a"\n',"utf8")
@@ -130,7 +135,8 @@ def build():
  js=Path(os.environ["JS_NATIVE_WORKER"]).read_bytes();assert js[:2]==b"MZ"
  construct=launcher_bytes(head,"main.constructLauncherBytes");assert construct[:2]==b"MZ"
  classic=launcher_bytes(head,"main.constructClassicLauncherBytes");assert classic[:2]==b"MZ"
- studio=Path(os.environ["STUDIO_WORKER"]).read_bytes();assert studio[:2]==b"MZ"
+ studio=launcher_bytes(head,"main.gmStudioWorker");assert studio[:2]==b"MZ"
+ # This repair changes only the Studio installer hash; retain its tested worker exactly.
  dxworker=launcher_bytes(head,"main.dxlibLauncherBytes");assert dxworker[:2]==b"MZ"
  gsworker=launcher_bytes(head,"main.gswinLauncherBytes");assert gsworker[:2]==b"MZ"
  (ui/"gswin30.bin").write_bytes(gsworker)
@@ -141,6 +147,7 @@ def build():
  (ui/"javascript_native.bin").write_bytes(js)
  (ui/"tyrano_v8_worker.bin").write_bytes(dedicated)
  (ui/"tyrano_v8_worker_generated.go").write_text('package main\nimport _ "embed"\n//go:embed tyrano_v8_worker.bin\nvar tyranoNativeLauncherEmbedded []byte\nfunc init(){tyranoNativeLauncherBytes=tyranoNativeLauncherEmbedded}\n',"utf8")
+ shutil.copyfile(HERE/"family_fix_test_windows.go",ui/"family_fix_test_windows.go")
  dest=out/"Servidor.exe";run("go","build","-trimpath","-ldflags",f"-H=windowsgui -X main.flashWorkerPin={worker_pin} -X main.srpgWorkerPin={worker_pin}","-o",dest,"./cmd/servidor")
  assert b.embedded_workers(dest)==workers and launcher_bytes(dest)==unreal
  assert read_tyrano_worker(dest)==dedicated
@@ -170,4 +177,5 @@ def build():
  print("FAMILY30_ALL_243_PAYLOAD_FILES_AND_UNCHANGED_LAUNCHERS_PRESERVED",flush=True)
  print("FAMILY30_SERVER_SHA256",b.digest(dest),flush=True)
 if __name__=="__main__":build()
+
 
