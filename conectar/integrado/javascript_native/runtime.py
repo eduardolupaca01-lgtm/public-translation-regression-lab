@@ -1,12 +1,12 @@
 """Native loose Electron profile. No copying/repacking, no game resource writes."""
-import ctypes,hashlib,json,os,re,socket,stat,subprocess,sys,threading,time,urllib.request,urllib.parse
+import struct,posixpath,ctypes,hashlib,json,os,re,socket,stat,subprocess,sys,threading,time,urllib.request,urllib.parse
 from html.parser import HTMLParser
 from pathlib import Path
 import psutil
 from websockets.sync.client import connect
 import translate as opus
 ROOT=Path(getattr(sys,'_MEIPASS',Path(__file__).resolve().parent))
-REV='electron-typed-v1'; RECEIPT='.ia-javascript-install-v2'; FLAG=0x08000000 if os.name=='nt' else 0
+REV='electron-family-v2'; RECEIPT='.ia-javascript-install-v2'; FLAG=0x08000000 if os.name=='nt' else 0
 PAGES=('onlineoffline.html','index.html','wrka.html')
 def regular(p):
     try:s=p.lstat();return stat.S_ISREG(s.st_mode) and not getattr(s,'st_file_attributes',0)&0x400
@@ -55,6 +55,70 @@ def catalogue(app,scene):
                 if isinstance(s,str) and opus.visible(s.strip()):other.append(s.strip())
     uniq=lambda rows:list(dict.fromkeys(rows))
     return uniq(ui),uniq(dialog),uniq(other),scenes,entries
+class Asar:
+    def __init__(self,p):
+        self.p=p;self.files={}
+        if not regular(p):raise ValueError('ASAR_FILE')
+        size=p.stat().st_size
+        with p.open('rb') as f:
+            outer,h,inner,n=struct.unpack('<IIII',f.read(16))
+            if outer!=4 or h!=inner+4 or not 8<=h<=16<<20 or not 2<=n<=h-8 or h+8>size:raise ValueError('ASAR_HEADER')
+            tree=json.loads(f.read(n))
+        base=h+8;visited=0
+        def walk(rows,prefix='',depth=0):
+            nonlocal visited
+            if depth>32 or not isinstance(rows,dict):raise ValueError('ASAR_TREE')
+            for k,v in rows.items():
+                visited+=1
+                if visited>50000 or k in ('','.','..') or any(c in k for c in '/\\:\x00') or not isinstance(v,dict):raise ValueError('ASAR_PATH')
+                key=prefix+k
+                if 'files' in v:walk(v['files'],key+'/',depth+1);continue
+                if v.get('unpacked') or v.get('link'):continue
+                o,z=int(v['offset']),int(v['size'])
+                if o<0 or z<0 or base+o+z>size:raise ValueError('ASAR_RANGE')
+                self.files[key]=(base+o,z)
+        walk(tree['files'])
+    def get(self,k,limit=2<<20):
+        item=self.files.get(k)
+        if not item or not 0<item[1]<=limit:return b''
+        with self.p.open('rb') as f:f.seek(item[0]);return f.read(item[1])
+    def pages(self):
+        entry=posixpath.normpath(json.loads(self.get('package.json'))['main'])
+        main=self.get(entry)
+        if b'BrowserWindow' not in main or b'electron' not in main:raise ValueError('ASAR_ELECTRON')
+        result=[]
+        for n in self.files:
+            if not n.lower().endswith('.html') or posixpath.basename(n).encode() not in main or (posixpath.dirname(entry) and posixpath.dirname(n)!=posixpath.dirname(entry)):continue
+            html=self.get(n)
+            for src in re.findall(br'''<script[^>]+src\s*=\s*["']([^"']+)["']''',html,re.I):
+                src=src.decode('utf8','strict')
+                if any(c in src for c in '?&#:\\') or src.startswith('/'):continue
+                lib=self.get(posixpath.normpath(posixpath.join(posixpath.dirname(n),src)),8<<20)
+                if b'PixiJS' in lib and (b'PIXI.Text' in lib or b'BitmapText' in lib):result.append(n);break
+        if not result:raise ValueError('ASAR_PIXI')
+        return tuple(result)
+    def catalogue(self,pages):
+        ui=[];dialog=[];scenes=0
+        # Only active renderer tree; backups, libraries, code and assets are
+        # not rewritten or evaluated. Visible-field literals are warmup hints.
+        roots={posixpath.dirname(n) for n in pages}
+        for n in pages:
+            h=Page();h.feed(self.get(n).decode('utf8','replace'));ui.extend(h.rows)
+        pat=re.compile(r"""(?<![\w$])(?:["']?(?:text|dialogue|dialog|label|description|choice|message|notification|title)["']?)\s*:\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')""",re.I)
+        for n in self.files:
+            if not n.lower().endswith(('.js','.json')) or not any(not r or n.startswith(r+'/') for r in roots):continue
+            if any(x.lower() in ('node_modules','bin','vendor','lib','libs') for x in n.split('/')):continue
+            if not any(x.lower() in ('json','data','scenes','dialog','dialogs','dialogue','story','stories','locales') for x in n.split('/')[:-1]):continue
+            raw=self.get(n,2<<20).decode('utf8','replace');scenes+=1
+            for m in pat.finditer(raw):
+                v=m.group(1)
+                try:t=json.loads(v) if v.startswith('"') else v[1:-1].replace("\\'", "'").replace('\\n','\n')
+                except (ValueError,TypeError):continue
+                if opus.visible(t.strip()):dialog.append(t.strip())
+                if len(dialog)>=30000:break
+            if len(dialog)>=30000:break
+        return list(dict.fromkeys(ui)),list(dict.fromkeys(dialog)),[],scenes,len(dialog)
+
 def owned(port,pid):
     try:
         p=psutil.Process(pid)
@@ -64,21 +128,21 @@ def owned(port,pid):
             except (psutil.NoSuchProcess,psutil.AccessDenied):pass
     except (psutil.NoSuchProcess,psutil.AccessDenied):pass
     return False
-def local_url(url,app):
+def local_url(url,app,pages=PAGES):
     try:
         z=urllib.parse.urlsplit(url)
         if z.scheme!='file' or z.netloc not in ('','localhost'):return False
-        p=Path(urllib.request.url2pathname(z.path));return p.resolve().parent==app.resolve() and p.name in PAGES
+        p=Path(urllib.request.url2pathname(z.path));return any(p.resolve()==(app/name).resolve() for name in pages)
     except (ValueError,OSError):return False
 class CDP:
-    def __init__(self,port,pid,app):self.port=port;self.pid=pid;self.app=app;self.ws=None;self.seq=0
+    def __init__(self,port,pid,app,pages=PAGES):self.port=port;self.pid=pid;self.app=app;self.pages=pages;self.ws=None;self.seq=0
     def attach(self):
         if not owned(self.port,self.pid):return False
         opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
         try:
             with opener.open('http://127.0.0.1:%d/json/list'%self.port,timeout=.8) as r:rows=json.loads(r.read(512<<10))
             for t in rows:
-                if t.get('type')!='page' or not local_url(t.get('url',''),self.app):continue
+                if t.get('type')!='page' or not local_url(t.get('url',''),self.app,self.pages):continue
                 ws=urllib.parse.urlsplit(t.get('webSocketDebuggerUrl',''))
                 if ws.scheme!='ws' or ws.hostname not in ('localhost','127.0.0.1') or ws.port!=self.port or not ws.path.startswith('/devtools/page/'):continue
                 self.ws=connect('ws://127.0.0.1:%d%s'%(self.port,ws.path),proxy=None,compression=None,open_timeout=1.5,close_timeout=.2,max_size=4<<20);return True
@@ -98,16 +162,23 @@ class CDP:
         self.ws=None
 def verify():
     me=Path(sys.executable).resolve();root=me.parent;side=root/'IA Traductora'/'.local'/'JAVASCRIPT-NATIVE';app=root/'resources'/'app'
-    for p in (root,side.parent.parent,side.parent,side,app.parent,app,app/'static',app/'static'/'json'):
+    for p in (root,side.parent.parent,side.parent,side,app.parent):
         if not safe_dir(p):raise ValueError('RUTA_INVALIDA')
     r=json.loads(read(root/RECEIPT,65536));name=r.get('game');scene=r.get('scene')
     if r.get('schema')!='ia-javascript-native-v1' or r.get('revision')!=REV or r.get('launcher_sha256')!=digest(me):raise ValueError('RECIBO_INVALIDO')
     if not isinstance(name,str) or Path(name).name!=name or not name.lower().endswith('.exe') or any(c in name for c in '/\\:'):raise ValueError('EXE_INVALIDO')
-    if not isinstance(scene,str) or not re.fullmatch(r'static/json/v[0-9_]+\.json',scene):raise ValueError('CATALOGO_INVALIDO')
+    kind=r.get('kind','loose-typed');archive=None;pages=PAGES
+    if kind=='electron-pixi-asar' and scene=='app.asar':
+        app=app.parent/'app.asar';archive=Asar(app);pages=archive.pages();scene_path=app
+    elif kind=='loose-typed' and isinstance(scene,str) and re.fullmatch(r'static/json/v[0-9_]+\.json',scene):
+        for p in (app,app/'static',app/'static'/'json'):
+            if not safe_dir(p):raise ValueError('RUTA_INVALIDA')
+        scene_path=app/scene
+    else:raise ValueError('CATALOGO_INVALIDO')
     exe=root/name
     if not regular(exe) or digest(exe)!=r.get('game_sha256'):raise ValueError('ORIGINAL_CAMBIADO_REINSTALAR')
-    if digest(app/scene)!=r.get('scene_sha256'):raise ValueError('CATALOGO_CAMBIADO_REINSTALAR')
-    return root,exe,side,app,r
+    if digest(scene_path)!=r.get('scene_sha256'):raise ValueError('CATALOGO_CAMBIADO_REINSTALAR')
+    return root,exe,side,app,r,archive,pages
 
 def engine(side,pins):
     root=side/'engine'
@@ -129,7 +200,7 @@ def lock(side):
 
 def main():
     if '--self-test' in sys.argv:return 0 if (ROOT/'native_adapter.js').is_file() else 2
-    root,exe,side,app,r=verify();h=lock(side)
+    root,exe,side,app,r,archive,pages=verify();h=lock(side)
     if not h:return 0
     w=None;cdp=None;stop=threading.Event();state={};thread=None
     try:
@@ -143,10 +214,10 @@ def main():
         with socket.socket() as s:s.bind(('127.0.0.1',0));port=s.getsockname()[1]
         # The original desktop app starts immediately, never a WebView wrapper.
         game=subprocess.Popen([str(exe),'--remote-debugging-address=127.0.0.1','--remote-debugging-port='+str(port)],cwd=root)
-        cdp=CDP(port,game.pid,app);report(side,state='ORIGINAL_ABIERTO',pid=game.pid)
+        cdp=CDP(port,game.pid,app,pages);report(side,state='ORIGINAL_ABIERTO',pid=game.pid)
         def prep():
             try:
-                ui,dialogs,other,nsc,nd=catalogue(app,r['scene']);state.update(catalog=len(set(ui+dialogs+other)),scenes=nsc,dialog_entries=nd)
+                ui,dialogs,other,nsc,nd=archive.catalogue(pages) if archive else catalogue(app,r['scene']);state.update(catalog=len(set(ui+dialogs+other)),scenes=nsc,dialog_entries=nd)
                 q=opus.Work(side,engine(side,r['opus']));state['work']=q
                 for x in ui+other+dialogs[:40]:q.add(x,'inicio',high=True)
                 for x in dialogs[40:]:q.add(x,'catalogo')
@@ -154,7 +225,9 @@ def main():
                 state['sources']=list(dict.fromkeys(ui+other+dialogs))
             except Exception as e:state['error']=type(e).__name__
         thread=threading.Thread(target=prep,daemon=True);thread.start()
-        script=(ROOT/'native_adapter.js').read_text('utf8');sources=[];sent=set();pending=set();queued=set();last=0;last_report={};was=False;cursor=0
+        script=(ROOT/'native_adapter.js').read_text('utf8');
+        if archive:script=script.replace('const PIXI_FAMILY=false;','const PIXI_FAMILY=true;')
+        sources=[];sent=set();pending=set();queued=set();last=0;last_report={};was=False;cursor=0
         while game.poll() is None:
             if cdp.ws is None:
                 if not cdp.attach():time.sleep(.4);continue
@@ -162,8 +235,8 @@ def main():
             try:
                 # Guard the current renderer URL after each navigation. Never inject into remote pages.
                 url=cdp.eval('location.href')
-                if not isinstance(url,str) or not local_url(url,app):cdp.close();time.sleep(.4);continue
-                allowed=json.dumps([urllib.parse.unquote(urllib.parse.urlsplit((app/p).as_uri()).path).lower() for p in PAGES])
+                if not isinstance(url,str) or not local_url(url,app,pages):cdp.close();time.sleep(.4);continue
+                allowed=json.dumps([urllib.parse.unquote(urllib.parse.urlsplit((app/p).as_uri()).path).lower() for p in pages])
                 def local_eval(expr):
                     return cdp.eval('(function(){if(location.protocol!=="file:"||!'+allowed+'.includes(decodeURIComponent(location.pathname).toLowerCase()))return null;return ('+expr.strip().rstrip(';')+');})()')
                 if local_eval('typeof window.__iaJavascriptNative')!='object':local_eval(script);sent.clear();was=False;cursor=0
@@ -204,3 +277,4 @@ if __name__=='__main__':
     except Exception as e:
         if os.name=='nt':ctypes.windll.user32.MessageBoxW(None,str(e),'IA Traductora | JAVASCRIPT',0x10)
         sys.exit(1)
+
