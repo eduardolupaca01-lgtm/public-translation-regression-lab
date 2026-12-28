@@ -25,8 +25,17 @@ def main():
  chars=set(range(32,127));assert c.glyph_text('¿Qué día? ¡Mañana!',chars)=='Que dia? Manana!'
  with tempfile.TemporaryDirectory() as tmp:
   p=Path(tmp);q=r.opus.Work(p,p/'unused.exe');lm=r.LiveMap(q,chars,rows[:2],p/'map.bin');assert lm.refresh()==2
-  data=(p/'map.bin').read_bytes();assert data[:8]==b'IAGMS2\0\0' and b'Nueva partida' in data and b'Guardar' in data
+  data=(p/'map.bin').read_bytes();assert data[:8]==b'IAGMS3\0\0' and b'Nueva partida' in data and b'Guardar' in data
   lm.add('Exit');assert lm.refresh()==3 and b'Salir' in (p/'map.bin').read_bytes()
   assert hashlib.sha256(b).digest()==original
+ assert c.edge_family(['gml_Script_edgevn_create_text','gml_Script_edgevn_draw_text'])
+ assert not c.edge_family(['gml_Script_edgevn_create_text'])
+ assert c.edge_dialogue('This is a generic sentence.') and not c.edge_dialogue('audio/test.ogg')
+ with tempfile.TemporaryDirectory() as tmp:
+  p=Path(tmp);q=r.opus.Work(p,p/'unused.exe')
+  text='This is a generic sentence.'
+  lm=r.LiveMap(q,chars,[text,'Save','voice_file.ogg'],p/'map.bin',edge=True)
+  lm.refresh();assert lm.early==[text] and text.encode() in (p/'map.bin').read_bytes()
  print('GMS_CATALOG_GLYPHS_MAP_LIVE_REQUEST_AND_ORIGINALS_OK')
 if __name__=='__main__':main()
+
