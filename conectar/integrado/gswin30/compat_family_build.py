@@ -77,6 +77,12 @@ def read_tyrano_worker(head):
 def build():
  base=Path(os.environ["CN_SERVER"]);out=Path(os.environ["RUNNER_TEMP"]);assert b.digest(base)==BASE_SHA
  head=b.get_head(base,out/"r22-head.exe");worker_pin,count=verify_catalog(base,head)
+ latest=Path(os.environ["LATEST_V4"]);assert b.digest(latest)=="a1744afb138a0baa4dc8ac17950e83300494028d2f0303637e8043e87fa45b57"
+ latest_head=b.get_head(latest,out/"family-v4-head.exe")
+ assert b.footer(latest)[1:]==b.footer(base)[1:]
+ old_studio=launcher_bytes(latest_head,"main.gmStudioWorker")
+ assert hashlib.sha256(old_studio).hexdigest()=="967d6fec7e1b18f85624abafab545d7eb2a663218979d8412358f4d40af5574f"
+ (ui/"gm_studio_v3_pin_generated.go").write_text("package main\nconst gmStudioV3SHA = \""+hashlib.sha256(old_studio).hexdigest()+"\"\n","utf8")
  assert count==243,count
  workers=b.embedded_workers(head);unreal=launcher_bytes(head)
  lancarse=launcher_bytes(head,"main.lancarseLauncherBytes")
@@ -112,7 +118,7 @@ def build():
  assert hashlib.sha256(wolf).hexdigest()=="e7baef3f85706976bc541c225d375f60dd6922925a73c24a144b4879ae468159"
  (ui/"wolf36.bin").write_bytes(wolf)
  route_worker(ui)
- kiri=Path(os.environ["KIRIKIRI_LAUNCHER"]).read_bytes()
+ kiri=launcher_bytes(latest_head,"main.kirikiriLauncherBytes")
  assert kiri[:2]==b"MZ"
  (ui/"kirikiri24.bin").write_bytes(kiri)
  print("KIRIKIRI24_BASE_WOLF41_IDENTICAL",hashlib.sha256(wolf).hexdigest(),flush=True)
@@ -132,11 +138,10 @@ def build():
  (ui/"gust26.bin").write_bytes(gust)
  (ui/"gamemaker25.bin").write_bytes(pgmm)
  dedicated=read_tyrano_worker(head);assert len(dedicated)>1000000
- js=Path(os.environ["JS_NATIVE_WORKER"]).read_bytes();assert js[:2]==b"MZ"
+ js=launcher_bytes(latest_head,"main.jsNativeWorker");assert js[:2]==b"MZ"
  construct=launcher_bytes(head,"main.constructLauncherBytes");assert construct[:2]==b"MZ"
  classic=launcher_bytes(head,"main.constructClassicLauncherBytes");assert classic[:2]==b"MZ"
- studio=launcher_bytes(head,"main.gmStudioWorker");assert studio[:2]==b"MZ"
- # This repair changes only the Studio installer hash; retain its tested worker exactly.
+ studio=Path(os.environ["STUDIO_WORKER"]).read_bytes();assert studio[:2]==b"MZ" and studio!=old_studio
  dxworker=launcher_bytes(head,"main.dxlibLauncherBytes");assert dxworker[:2]==b"MZ"
  gsworker=launcher_bytes(head,"main.gswinLauncherBytes");assert gsworker[:2]==b"MZ"
  (ui/"gswin30.bin").write_bytes(gsworker)
@@ -167,6 +172,12 @@ def build():
  assert launcher_bytes(dest,"main.gamemakerLauncherBytes")==pgmm
  assert launcher_bytes(dest,"main.gustLauncherBytes")==gust
  assert launcher_bytes(dest,"main.animLauncherBytes")==anim
+ # Exact V4 comparison, including KiriKiri and the previous JS renderer.
+ for sym in ("main.kirikiriLauncherBytes","main.jsNativeWorker","main.constructLauncherBytes","main.constructClassicLauncherBytes","main.dxlibLauncherBytes","main.gswinLauncherBytes","main.lancarseLauncherBytes","main.yofuLauncherBytes","main.wolf36LecturaIA","main.gamemakerLauncherBytes","main.gustLauncherBytes","main.animLauncherBytes"):
+  assert launcher_bytes(dest,sym)==launcher_bytes(latest_head,sym),sym
+ assert b.embedded_workers(dest)==b.embedded_workers(latest_head)
+ assert read_tyrano_worker(dest)==read_tyrano_worker(latest_head)
+ print("FAMILY_V5_KIRIKIRI_AND_JS_NATIVE_V4_BYTE_IDENTICAL",hashlib.sha256(kiri).hexdigest(),hashlib.sha256(js).hexdigest(),flush=True)
  for name in ("godotBridge","godotBridgeModern","godotBridgeModern47"):
   assert previous_bridge(dest,"main."+name)==previous_bridge(head,"main."+name),name
  print("GODOT53_YOFU_LANCARSE_BINARY_IDENTICAL",flush=True)
@@ -177,5 +188,6 @@ def build():
  print("FAMILY30_ALL_243_PAYLOAD_FILES_AND_UNCHANGED_LAUNCHERS_PRESERVED",flush=True)
  print("FAMILY30_SERVER_SHA256",b.digest(dest),flush=True)
 if __name__=="__main__":build()
+
 
 
