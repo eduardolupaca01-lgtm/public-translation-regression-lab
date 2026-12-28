@@ -5,6 +5,8 @@ import (
  "bytes"
  _ "embed"
  "debug/pe"
+ "crypto/sha256"
+ "encoding/hex"
  "encoding/json"
  "encoding/binary"
  "io"
@@ -23,19 +25,35 @@ const gmStudioRevision="gamemaker-studio-family-v3"
 const gmStudioReceipt=".ia-gamemaker-studio-install-v2"
 const gmStudioEXE="37151bae1a6be56d304a6faf4a3434141603705ecfe000806230b3af74593711"
 const gmStudioData="638143e35ea58ed45843b5fdc03886297dbe105780d2ac2dfa35d2c582be220b"
+// Read only ordinary, non-reparse resources. Stream large inputs instead of
+// using a size-limited helper intended for manifests and launchers.
+func nativeFamilyRegular(p string)bool{
+ st,e:=os.Lstat(p);if e!=nil||!st.Mode().IsRegular()||st.Size()<1||st.Size()>int64(16)<<30{return false}
+ ptr,e:=syscall.UTF16PtrFromString(p);if e!=nil{return false}
+ a,e:=syscall.GetFileAttributes(ptr);return e==nil&&a&0x400==0
+}
+func nativeFamilyHash(p string)string{
+ if !nativeFamilyRegular(p){return ""}
+ before,e:=os.Lstat(p);if e!=nil{return ""}
+ f,e:=os.Open(p);if e!=nil{return ""};defer f.Close()
+ st,e:=f.Stat();if e!=nil||!os.SameFile(before,st)||!st.Mode().IsRegular(){return ""}
+ h:=sha256.New();n,e:=io.Copy(h,io.LimitReader(f,st.Size()+1));if e!=nil||n!=st.Size(){return ""}
+ after,e:=os.Lstat(p);if e!=nil||!nativeFamilyRegular(p)||!os.SameFile(st,after)||after.Size()!=st.Size()||!after.ModTime().Equal(st.ModTime()){return ""}
+ return hex.EncodeToString(h.Sum(nil))
+}
 func gmStudioCandidate(game string)bool{
  root:=filepath.Dir(game)
  // Pixel profiles always retain their old independent route.
  if chimeRegular(filepath.Join(root,"Resources","data","project.json")){return false}
- return chimeRegular(filepath.Join(root,"data.win"))
+ return nativeFamilyRegular(filepath.Join(root,"data.win"))
 }
 func gmStudioProbe(game string)(pgInfo,error){
  fail:=errors.New("IA_GM_STUDIO_PERFIL_NO_VERIFICADO")
  game,e:=filepath.Abs(game);if e!=nil{return pgInfo{},e};root:=filepath.Dir(game);data:=filepath.Join(root,"data.win")
- if !kiriSafeDir(root)||!chimeRegular(game)||!chimeRegular(data)||!strings.EqualFold(filepath.Ext(game),".exe")||strings.HasSuffix(strings.ToLower(filepath.Base(game))," ia.exe"){return pgInfo{},fail}
+ if !kiriSafeDir(root)||!nativeFamilyRegular(game)||!nativeFamilyRegular(data)||!strings.EqualFold(filepath.Ext(game),".exe")||strings.HasSuffix(strings.ToLower(filepath.Base(game))," ia.exe"){return pgInfo{},fail}
  f,e:=pe.Open(game);if e!=nil{return pgInfo{},fail};machine:=f.Machine;f.Close();if machine!=pe.IMAGE_FILE_MACHINE_AMD64{return pgInfo{},fail}
  st,e:=os.Stat(data);if e!=nil||!gmStudioForm(data,st.Size()){return pgInfo{},fail}
- if !gmStudioRenderFamily(game)&&!(st.Size()==11749036&&chimeFileHash(game)==gmStudioEXE&&chimeFileHash(data)==gmStudioData){return pgInfo{},fail}
+ if !gmStudioRenderFamily(game)&&!(st.Size()==11749036&&nativeFamilyHash(game)==gmStudioEXE&&nativeFamilyHash(data)==gmStudioData){return pgInfo{},fail}
  return pgInfo{Format:"STUDIO-VM17",Bytes:st.Size()},nil
 }
 func gmStudioSide(game string,create bool)(string,error){
@@ -53,8 +71,9 @@ func gmStudioInstall(game string)(string,error){
  entry:=filepath.Join(root,pgEntry);mark:=filepath.Join(root,gmStudioReceipt)
  if _,e=os.Lstat(filepath.Join(root,pgReceipt));!os.IsNotExist(e){return "",errors.New("IA_GM_STUDIO_PIXEL_INSTALACION_CONSERVADA")}
  pins,e:=chimePayloadPins();if e!=nil{return "",e}
- rec:=map[string]any{"schema":"ia-gamemaker-studio-v2","revision":gmStudioRevision,"motor":25,"game":filepath.Base(game),"launcher_sha256":chimeSHA(w),"game_sha256":chimeFileHash(game),"data_sha256":chimeFileHash(filepath.Join(root,"data.win")),"opus":pins}
- if rec["game_sha256"]==""||rec["data_sha256"]==""{return "",errors.New("IA_GM_STUDIO_HASH")}
+ rec:=map[string]any{"schema":"ia-gamemaker-studio-v2","revision":gmStudioRevision,"motor":25,"game":filepath.Base(game),"launcher_sha256":chimeSHA(w),"game_sha256":nativeFamilyHash(game),"data_sha256":nativeFamilyHash(filepath.Join(root,"data.win")),"opus":pins}
+ if rec["game_sha256"]==""{return "",errors.New("IA_GM_STUDIO_EXE_HASH")}
+ if rec["data_sha256"]==""{return "",errors.New("IA_GM_STUDIO_DATA_HASH")}
  raw,e:=json.Marshal(rec);if e!=nil{return "",e};installed:=false
  if _,e=os.Lstat(entry);e==nil{if !chimeRegular(entry)||!chimeRegular(mark)||chimeFileHash(entry)!=chimeSHA(w)||chimeFileHash(mark)!=chimeSHA(raw){return "",errors.New("IA_GM_STUDIO_ENTRADA_AJENA")};installed=true}else if !os.IsNotExist(e){return "",e}else if _,e=os.Lstat(mark);!os.IsNotExist(e){return "",errors.New("IA_GM_STUDIO_RECIBO_AJENO")}
  side,e:=gmStudioSide(game,true);if e!=nil{return "",e};self,e:=os.Executable();if e!=nil{return "",e};pkg,e:=readPackage(self);if e!=nil{return "",e};defer pkg.Close()
