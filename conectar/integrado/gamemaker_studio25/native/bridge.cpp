@@ -80,22 +80,76 @@ bool fingerprint(){
 }
 bool rel(uintptr_t a,uintptr_t b,int32_t& out){int64_t d=(int64_t)b-(int64_t)(a+5);if(d<INT32_MIN||d>INT32_MAX)return false;out=(int32_t)d;return true;}
 void* nearPage(uintptr_t x){SYSTEM_INFO si{};GetSystemInfo(&si);uintptr_t g=si.dwAllocationGranularity,base=x&~(g-1);for(uintptr_t d=g;d<0x70000000;d+=g){for(int sign:{1,-1}){if(sign<0&&d>=base)continue;uintptr_t a=sign>0?base+d:base-d;MEMORY_BASIC_INFORMATION m{};if(!VirtualQuery((void*)a,&m,sizeof(m))||m.State!=MEM_FREE)continue;void*p=VirtualAlloc((void*)a,4096,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);if(p)return p;}}return nullptr;}
+
+// Structural resolver for this Win64 VM17 runner family. Registration is
+// LEA RDX,wrapper; LEA RCX,name; CALL register, with all 12 registrations
+// sharing a register routine. The exception table bounds each wrapper.
+bool family(unsigned char*b,unsigned&get,std::vector<unsigned>&sites){
+ auto*dos=reinterpret_cast<IMAGE_DOS_HEADER*>(b);
+ if(dos->e_magic!=IMAGE_DOS_SIGNATURE||dos->e_lfanew<64||dos->e_lfanew>4096)return false;
+ auto*nt=reinterpret_cast<IMAGE_NT_HEADERS64*>(b+dos->e_lfanew);
+ if(nt->Signature!=IMAGE_NT_SIGNATURE||nt->FileHeader.Machine!=IMAGE_FILE_MACHINE_AMD64||nt->FileHeader.NumberOfSections>96)return false;
+ unsigned image=nt->OptionalHeader.SizeOfImage;
+ struct Range{unsigned a=0,z=0;};Range t,r,p;
+ auto*sec=IMAGE_FIRST_SECTION(nt);
+ for(unsigned j=0;j<nt->FileHeader.NumberOfSections;j++){
+  auto&v=sec[j];unsigned a=v.VirtualAddress,n=v.Misc.VirtualSize;
+  if(a>image||n>image-a) return false;
+  if(!memcmp(v.Name,".text\0",6))t={a,a+n};
+  if(!memcmp(v.Name,".rdata\0",7))r={a,a+n};
+  if(!memcmp(v.Name,".pdata\0",7))p={a,a+n};
+ }
+ if(t.a>=t.z||r.a>=r.z||p.a>=p.z)return false;
+ if(t.z-t.a>32*1024*1024||r.z-r.a>32*1024*1024||p.z-p.a>8*1024*1024)return false;
+ unsigned count=0;
+ for(unsigned i=t.a;i+sizeof(signature)<=t.z;i++)if(!memcmp(b+i,signature,sizeof(signature))){get=i;count++;}
+ if(count!=1)return false;
+ const char*names[]={"string_width","string_height","string_width_ext","string_height_ext","draw_text","draw_text_ext","draw_text_transformed","draw_text_ext_transformed","draw_text_color","draw_text_transformed_color","draw_text_ext_color","draw_text_ext_transformed_color"};
+ std::unordered_map<unsigned,unsigned> nmap,ends;
+ for(unsigned k=0;k<12;k++){
+  size_t len=strlen(names[k])+1;unsigned hits=0,where=0;
+  for(unsigned i=r.a+1;i+len<=r.z;i++)if(b[i-1]==0&&b[i]==names[k][0]&&!memcmp(b+i,names[k],len)){hits++;where=i;}
+  if(hits!=1)return false;nmap.emplace(where,k);
+ }
+ for(unsigned i=p.a;i+12<=p.z;i+=12){unsigned a,z;memcpy(&a,b+i,4);memcpy(&z,b+i+4,4);if(a<z)ends.emplace(a,z);}
+ auto relTarget=[&](unsigned i,unsigned len)->int64_t{int32_t d;memcpy(&d,b+i+len-4,4);return int64_t(i)+len+d;};
+ unsigned seenNames=0;int64_t reg=-1;std::unordered_set<unsigned> unique;
+ for(unsigned i=t.a;i+19<=t.z;i++){
+  if(b[i]!=0x48||b[i+1]!=0x8d||b[i+2]!=0x15||b[i+7]!=0x48||b[i+8]!=0x8d||b[i+9]!=0x0d||b[i+14]!=0xe8)continue;
+  int64_t nr=relTarget(i,14);if(nr<r.a||nr>=r.z)continue;
+  auto at=nmap.find((unsigned)nr);if(at==nmap.end())continue;
+  unsigned bit=1u<<at->second;if(seenNames&bit)return false;seenNames|=bit;
+  int64_t rg=relTarget(i,19);if(reg<0)reg=rg;if(rg!=reg||rg<t.a||rg>=t.z)return false;
+  int64_t fn=relTarget(i,7);if(fn<t.a||fn>=t.z)return false;
+  auto end=ends.find((unsigned)fn);if(end==ends.end()||end->second<=fn||end->second>t.z||end->second-fn>4096)return false;
+  unsigned hits=0,hit=0;for(unsigned j=(unsigned)fn;j+5<=end->second;j++)if(b[j]==0xe8&&relTarget(j,5)==get){hits++;hit=j;}
+  if(hits!=1||!unique.insert(hit).second)return false;sites.push_back(hit);
+ }
+ return seenNames==4095&&sites.size()==12;
+}
+
 bool install(){
- if(!fingerprint())return false;
- auto* b=(unsigned char*)GetModuleHandleW(nullptr);if(!b||memcmp(b+GET,signature,sizeof(signature)))return false;
- for(unsigned r:spots){int32_t d=0;memcpy(&d,b+r+1,4);if(b[r]!=0xe8||int64_t(r)+5+d!=GET)return false;}
- original=reinterpret_cast<Get>(b+GET);
- auto*p=(unsigned char*)nearPage((uintptr_t)b+spots[0]);if(!p)return false;
+ auto* b=(unsigned char*)GetModuleHandleW(nullptr);if(!b)return false;
+ unsigned get=0;std::vector<unsigned> locations;
+ if(!family(b,get,locations)){
+  // Previously verified runner remains supported, independently of the new route.
+  if(!fingerprint()||memcmp(b+GET,signature,sizeof(signature)))return false;
+  get=GET;locations.assign(spots,spots+12);
+ }
+ if(locations.size()!=12)return false;
+ for(unsigned r:locations){int32_t d=0;memcpy(&d,b+r+1,4);if(b[r]!=0xe8||int64_t(r)+5+d!=get)return false;}
+ original=reinterpret_cast<Get>(b+get);
+ auto*p=(unsigned char*)nearPage((uintptr_t)b+locations[0]);if(!p)return false;
  // JMP [RIP+0] then 64-bit target, preserving all Win64 arguments.
  unsigned char stub[14]={0xff,0x25,0,0,0,0};auto hook=(uintptr_t)&convert;memcpy(stub+6,&hook,8);memcpy(p,stub,sizeof(stub));DWORD old;
  if(!VirtualProtect(p,4096,PAGE_EXECUTE_READ,&old)){VirtualFree(p,0,MEM_RELEASE);return false;}FlushInstructionCache(GetCurrentProcess(),p,14);
  int32_t ds[12];DWORD protect[12];unsigned acquired=0;
- for(unsigned i=0;i<12;i++)if(!rel((uintptr_t)b+spots[i],(uintptr_t)p,ds[i])){VirtualFree(p,0,MEM_RELEASE);return false;}
+ for(unsigned i=0;i<12;i++)if(!rel((uintptr_t)b+locations[i],(uintptr_t)p,ds[i])){VirtualFree(p,0,MEM_RELEASE);return false;}
  // All sites share one code page or adjacent pages. Acquire rights before
  // replacing any displacement; the original target stays valid on failure.
- for(;acquired<12;acquired++)if(!VirtualProtect(b+spots[acquired]+1,4,PAGE_EXECUTE_READWRITE,&protect[acquired]))break;
- if(acquired==12){for(unsigned i=0;i<12;i++)memcpy(b+spots[i]+1,&ds[i],4);FlushInstructionCache(GetCurrentProcess(),nullptr,0);hooks=12;}
- while(acquired){--acquired;DWORD o;VirtualProtect(b+spots[acquired]+1,4,protect[acquired],&o);}
+ for(;acquired<12;acquired++)if(!VirtualProtect(b+locations[acquired]+1,4,PAGE_EXECUTE_READWRITE,&protect[acquired]))break;
+ if(acquired==12){for(unsigned i=0;i<12;i++)memcpy(b+locations[i]+1,&ds[i],4);FlushInstructionCache(GetCurrentProcess(),nullptr,0);hooks=12;}
+ while(acquired){--acquired;DWORD o;VirtualProtect(b+locations[acquired]+1,4,protect[acquired],&o);}
  if(hooks.load()!=12){VirtualFree(p,0,MEM_RELEASE);return false;}return true;
 }
 DWORD WINAPI worker(void*){side=env(L"IA_GMS_SIDE");token=env(L"IA_GMS_TOKEN");if(side.empty()||!validToken())return 0;try{loadMap();if(!install()){++errors;report();return 0;}report();for(;;){Sleep(200);loadMap();flushRequests();report();}}catch(...){++errors;report();}return 0;}
@@ -106,3 +160,4 @@ int main(){original=fake;table.emplace("New Game",std::make_unique<std::string>(
 #else
 BOOL WINAPI DllMain(HINSTANCE h,DWORD reason,LPVOID){if(reason==DLL_PROCESS_ATTACH){DisableThreadLibraryCalls(h);HANDLE t=CreateThread(nullptr,0,worker,nullptr,0,nullptr);if(t)CloseHandle(t);}return TRUE;}
 #endif
+
