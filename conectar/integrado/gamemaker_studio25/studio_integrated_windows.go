@@ -21,7 +21,7 @@ import (
 )
 //go:embed gamemaker-studio25.bin
 var gmStudioWorker []byte
-const gmStudioRevision="gamemaker-studio-family-v3"
+const gmStudioRevision="gamemaker-studio-family-v4"
 const gmStudioReceipt=".ia-gamemaker-studio-install-v2"
 const gmStudioEXE="37151bae1a6be56d304a6faf4a3434141603705ecfe000806230b3af74593711"
 const gmStudioData="638143e35ea58ed45843b5fdc03886297dbe105780d2ac2dfa35d2c582be220b"
@@ -75,10 +75,34 @@ func gmStudioInstall(game string)(string,error){
  if rec["game_sha256"]==""{return "",errors.New("IA_GM_STUDIO_EXE_HASH")}
  if rec["data_sha256"]==""{return "",errors.New("IA_GM_STUDIO_DATA_HASH")}
  raw,e:=json.Marshal(rec);if e!=nil{return "",e};installed:=false
- if _,e=os.Lstat(entry);e==nil{if !chimeRegular(entry)||!chimeRegular(mark)||chimeFileHash(entry)!=chimeSHA(w)||chimeFileHash(mark)!=chimeSHA(raw){return "",errors.New("IA_GM_STUDIO_ENTRADA_AJENA")};installed=true}else if !os.IsNotExist(e){return "",e}else if _,e=os.Lstat(mark);!os.IsNotExist(e){return "",errors.New("IA_GM_STUDIO_RECIBO_AJENO")}
+ upgrade:=false;var oldLauncher,oldReceipt []byte
+ if _,e=os.Lstat(entry);e==nil{
+  if !chimeRegular(entry)||!chimeRegular(mark){return "",errors.New("IA_GM_STUDIO_ENTRADA_AJENA")}
+  prior:=chimeFileHash(entry)
+  if prior==chimeSHA(w)&&chimeFileHash(mark)==chimeSHA(raw){installed=true
+  }else if prior==gmStudioV3SHA{
+   rec["revision"]="gamemaker-studio-family-v3";rec["launcher_sha256"]=prior
+   expected,err:=json.Marshal(rec);rec["revision"]=gmStudioRevision;rec["launcher_sha256"]=chimeSHA(w)
+   if err!=nil||chimeFileHash(mark)!=chimeSHA(expected){return "",errors.New("IA_GM_STUDIO_RECIBO_ANTERIOR_AJENO")}
+   oldLauncher,e=os.ReadFile(entry);if e!=nil||chimeSHA(oldLauncher)!=prior{return "",errors.New("IA_GM_STUDIO_HASH_ANTERIOR")}
+   oldReceipt,e=os.ReadFile(mark);if e!=nil||chimeSHA(oldReceipt)!=chimeSHA(expected){return "",errors.New("IA_GM_STUDIO_HASH_ANTERIOR")}
+   upgrade=true
+  }else{return "",errors.New("IA_GM_STUDIO_ENTRADA_AJENA")}
+ }else if !os.IsNotExist(e){return "",e}else if _,e=os.Lstat(mark);!os.IsNotExist(e){return "",errors.New("IA_GM_STUDIO_RECIBO_AJENO")}
  side,e:=gmStudioSide(game,true);if e!=nil{return "",e};self,e:=os.Executable();if e!=nil{return "",e};pkg,e:=readPackage(self);if e!=nil{return "",e};defer pkg.Close()
  if e=chimeInstallEngine(side,pkg);e!=nil{return "",e}
- if !installed{if e=kiriClosed(game);e!=nil{return "",errors.New("IA_GAME_MAKER_JUEGO_ABIERTO")};if e=cnEscribe(entry,w);e!=nil{return "",e};if e=cnEscribe(mark,raw);e!=nil{if chimeFileHash(entry)==chimeSHA(w){_ = os.Remove(entry)};return "",e}}
+ if !installed{
+  if e=kiriClosed(game);e!=nil{return "",errors.New("IA_GAME_MAKER_JUEGO_ABIERTO")}
+  if upgrade{
+   backup:=filepath.Join(side,"GameMaker-Studio-"+gmStudioV3SHA[:16]+".bak")
+   if _,x:=os.Lstat(backup);os.IsNotExist(x){if e=cnEscribe(backup,oldLauncher);e!=nil{return "",e}}else if x!=nil||!chimeRegular(backup)||chimeFileHash(backup)!=gmStudioV3SHA{return "",errors.New("IA_GM_STUDIO_RESPALDO_AJENO")}
+   if chimeFileHash(entry)!=gmStudioV3SHA||chimeFileHash(mark)!=chimeSHA(oldReceipt){return "",errors.New("IA_GM_STUDIO_CAMBIO_DURANTE_ACTUALIZACION")}
+   if e=chimeAtomic(entry,w);e!=nil{return "",e}
+   if e=chimeAtomic(mark,raw);e!=nil{_ = chimeAtomic(entry,oldLauncher);return "",e}
+  }else{
+   if e=cnEscribe(entry,w);e!=nil{return "",e};if e=cnEscribe(mark,raw);e!=nil{if chimeFileHash(entry)==chimeSHA(w){_ = os.Remove(entry)};return "",e}
+  }
+ }
  return entry,nil
 }
 func gmStudioReport(game string)string{
@@ -133,3 +157,4 @@ func gmStudioForm(path string,size int64)bool{
  }
  return seen["GEN8"]&&seen["STRG"]&&seen["CODE"]&&seen["FONT"]&&seen["OBJT"]&&seen["ROOM"]
 }
+
