@@ -1,0 +1,36 @@
+name: Publicar descarga directa JAVASCRIPT Electron nativo
+on:
+  push:
+    branches: [release/javascript-native-download]
+    paths: ['.github/workflows/publish-javascript-native-download.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: eduardolupaca01-lgtm/public-translation-regression-lab
+      RELEASE_TAG: servidor-27-javascript-native-20261227
+      FILE: Servidor-27-JAVASCRIPT-NATIVE-x64.7z
+    steps:
+      - name: Download the exact verified artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download 52192718144 --name Servidor-27-JAVASCRIPT-NATIVE-x64 --dir package
+          mv package/Servidor.7z "$FILE"
+          echo "5dbebdf647b35d713ac0524d7d6cec4136b4826661c4896e666201084a041766  $FILE" | sha256sum --check
+      - name: Publish existing verified package without rebuilding
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release already exists; refusing overwrite"
+            exit 1
+          fi
+          gh release create "$RELEASE_TAG" "$FILE" --target 32a4387885d0b2224e93dc3f87402d874d4bee3d --title "Servidor 27 - JAVASCRIPT Electron Native" --prerelease --notes "Exact encrypted 7z from verified compilation 52192718144. TYRANO V8 and GAME MAKER V0.3 preserved. Same archive password. SHA256: 5dbebdf647b35d713ac0524d7d6cec4136b4826661c4896e666201084a041766."
+          gh release view "$RELEASE_TAG" --json url,assets
