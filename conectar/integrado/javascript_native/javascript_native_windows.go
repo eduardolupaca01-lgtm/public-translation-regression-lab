@@ -6,6 +6,7 @@ import (
  "bytes"
  _ "embed"
  "encoding/json"
+ "debug/pe"
  "encoding/binary"
  "io"
  "path"
@@ -20,7 +21,7 @@ import (
 
 //go:embed javascript_native.bin
 var jsNativeWorker []byte
-const jsNativeRevision="electron-family-v2"
+const jsNativeRevision="electron-family-v2.1"
 const jsNativeEntry="JavaScript IA.exe"
 const jsNativeReceipt=".ia-javascript-install-v2"
 type jsTypedPlan struct{scene string; scenes, dialogs int; kind string}
@@ -28,8 +29,11 @@ var jsTypedScene=regexp.MustCompile(`^v[0-9_]+\.json$`)
 func jsTypedProbe(game string)(jsTypedPlan,error){
  var out jsTypedPlan
  fail:=fmt.Errorf("IA_JAVASCRIPT_ELECTRON_NO_VERIFICADO")
- if strings.HasSuffix(strings.ToLower(filepath.Base(game))," ia.exe")||tyranoNativePE(game)!=nil{return out,fail}
- if asar,ok:=jsPixiProbe(game);ok{return asar,nil}
+ if strings.HasSuffix(strings.ToLower(filepath.Base(game))," ia.exe"){return out,fail}
+ // Electron packaged resources use their own validated PE and ASAR route.
+ // Keep the old loose Electron probe unchanged.
+ if jsPixiCandidate(game){return jsPixiProbe(game)}
+ if tyranoNativePE(game)!=nil{return out,fail}
  root:=filepath.Join(filepath.Dir(game),"resources","app")
  for _,p:=range []string{filepath.Dir(root),root,filepath.Join(root,"static"),filepath.Join(root,"static","json")}{if !kiriSafeDir(p){return out,fail}}
  read:=func(n string,max int64)([]byte,error){p:=filepath.Join(root,filepath.FromSlash(n));if !chimeRegular(p){return nil,fail};s,e:=os.Stat(p);if e!=nil||s.Size()<1||s.Size()>max{return nil,fail};return os.ReadFile(p)}
@@ -67,21 +71,40 @@ func jsTypedInstall(game string)(string,error){
  root:=filepath.Dir(game);entry:=filepath.Join(root,jsNativeEntry);marker:=filepath.Join(root,jsNativeReceipt)
  pins,e:=chimePayloadPins();if e!=nil{return "",e}
  scenePath:=filepath.Join(root,"resources","app",filepath.FromSlash(p.scene));if p.kind=="electron-pixi-asar"{scenePath=filepath.Join(root,"resources","app.asar")}
- rec:=map[string]any{"schema":"ia-javascript-native-v1","revision":jsNativeRevision,"motor":20,"game":filepath.Base(game),"scene":p.scene,"kind":p.kind,"launcher_sha256":chimeSHA(jsNativeWorker),"game_sha256":chimeFileHash(game),"scene_sha256":chimeFileHash(scenePath),"opus":pins}
- if rec["game_sha256"]==""||rec["scene_sha256"]==""{return "",fmt.Errorf("IA_JAVASCRIPT_HASH")}
+ rec:=map[string]any{"schema":"ia-javascript-native-v1","revision":jsNativeRevision,"motor":20,"game":filepath.Base(game),"scene":p.scene,"kind":p.kind,"launcher_sha256":chimeSHA(jsNativeWorker),"game_sha256":nativeFamilyHash(game),"scene_sha256":nativeFamilyHash(scenePath),"opus":pins}
+ if rec["game_sha256"]==""{return "",fmt.Errorf("IA_JAVASCRIPT_EXE_HASH")}
+ if rec["scene_sha256"]==""{return "",fmt.Errorf("IA_JAVASCRIPT_CATALOGO_HASH")}
  expected,e:=json.Marshal(rec);if e!=nil{return "",e}
- installed:=false
+ installed:=false;upgrade:=false
+ var oldLauncher,oldReceipt []byte
  if _,e=os.Lstat(entry);e==nil{
-  if !chimeRegular(entry)||!chimeRegular(marker)||chimeFileHash(entry)!=rec["launcher_sha256"]||chimeFileHash(marker)!=chimeSHA(expected){return "",fmt.Errorf("IA_JAVASCRIPT_INSTALACION_ANTERIOR_CONSERVADA")}
-  installed=true
+  if !chimeRegular(entry)||!chimeRegular(marker){return "",fmt.Errorf("IA_JAVASCRIPT_INSTALACION_ANTERIOR_CONSERVADA")}
+  prior:=chimeFileHash(entry)
+  if prior==rec["launcher_sha256"]&&chimeFileHash(marker)==chimeSHA(expected){installed=true
+  }else if prior==jsFamilyV2SHA{
+   rec["revision"]="electron-family-v2";rec["launcher_sha256"]=prior
+   oldExpected,err:=json.Marshal(rec);rec["revision"]=jsNativeRevision;rec["launcher_sha256"]=chimeSHA(jsNativeWorker)
+   if err!=nil||chimeFileHash(marker)!=chimeSHA(oldExpected){return "",fmt.Errorf("IA_JAVASCRIPT_RECIBO_ANTERIOR_AJENO")}
+   oldLauncher,e=os.ReadFile(entry);if e!=nil||chimeSHA(oldLauncher)!=prior{return "",fmt.Errorf("IA_JAVASCRIPT_HASH_ANTERIOR")}
+   oldReceipt,e=os.ReadFile(marker);if e!=nil||chimeSHA(oldReceipt)!=chimeSHA(oldExpected){return "",fmt.Errorf("IA_JAVASCRIPT_HASH_ANTERIOR")}
+   upgrade=true
+  }else{return "",fmt.Errorf("IA_JAVASCRIPT_INSTALACION_ANTERIOR_CONSERVADA")}
  }else if !os.IsNotExist(e){return "",e}else if _,err:=os.Lstat(marker);!os.IsNotExist(err){return "",fmt.Errorf("IA_JAVASCRIPT_RECIBO_EXISTENTE")}
  side,e:=jsTypedSide(game,true);if e!=nil{return "",e}
  self,e:=os.Executable();if e!=nil{return "",e};pkg,e:=readPackage(self);if e!=nil{return "",e};defer pkg.Close()
  if e=chimeInstallEngine(side,pkg);e!=nil{return "",e}
  if !installed {
   if e=kiriClosed(game);e!=nil{return "",fmt.Errorf("IA_JAVASCRIPT_JUEGO_ABIERTO")}
-  if e=cnEscribe(entry,jsNativeWorker);e!=nil{return "",e}
-  if e=cnEscribe(marker,expected);e!=nil{if chimeFileHash(entry)==rec["launcher_sha256"]{_ = os.Remove(entry)};return "",e}
+  if upgrade{
+   backup:=filepath.Join(side,"JavaScript-"+jsFamilyV2SHA[:16]+".bak")
+   if _,x:=os.Lstat(backup);os.IsNotExist(x){if e=cnEscribe(backup,oldLauncher);e!=nil{return "",e}}else if x!=nil||!chimeRegular(backup)||chimeFileHash(backup)!=jsFamilyV2SHA{return "",fmt.Errorf("IA_JAVASCRIPT_RESPALDO_AJENO")}
+   if chimeFileHash(entry)!=jsFamilyV2SHA||chimeFileHash(marker)!=chimeSHA(oldReceipt){return "",fmt.Errorf("IA_JAVASCRIPT_CAMBIO_DURANTE_ACTUALIZACION")}
+   if e=chimeAtomic(entry,jsNativeWorker);e!=nil{return "",e}
+   if e=chimeAtomic(marker,expected);e!=nil{_ = chimeAtomic(entry,oldLauncher);return "",e}
+  }else{
+   if e=cnEscribe(entry,jsNativeWorker);e!=nil{return "",e}
+   if e=cnEscribe(marker,expected);e!=nil{if chimeFileHash(entry)==rec["launcher_sha256"]{_ = os.Remove(entry)};return "",e}
+  }
  }
  return entry,nil
 }
@@ -108,28 +131,33 @@ func jsTypedStart(ui *iaUI){
 
 type jsAsarEntry struct{Files map[string]jsAsarEntry `json:"files"`; Offset string `json:"offset"`; Size int64 `json:"size"`; Unpacked bool `json:"unpacked"`; Link string `json:"link"`}
 type jsAsarFile struct{off,size int64}
-func jsPixiProbe(game string)(jsTypedPlan,bool){
+func jsPixiCandidate(game string)bool{
+ return nativeFamilyRegular(filepath.Join(filepath.Dir(game),"resources","app.asar"))
+}
+func jsPixiProbe(game string)(jsTypedPlan,error){
  var out jsTypedPlan;root:=filepath.Join(filepath.Dir(game),"resources");archive:=filepath.Join(root,"app.asar")
- if !kiriSafeDir(root)||!chimeRegular(archive)||!chimeRegular(filepath.Join(filepath.Dir(game),"resources.pak"))||!chimeRegular(filepath.Join(filepath.Dir(game),"icudtl.dat")){return out,false}
- f,e:=os.Open(archive);if e!=nil{return out,false};defer f.Close();st,e:=f.Stat();if e!=nil{return out,false}
- var h [16]byte;if _,e=io.ReadFull(f,h[:]);e!=nil{return out,false}
+ if !kiriSafeDir(filepath.Dir(game))||!kiriSafeDir(root)||!nativeFamilyRegular(game)||!strings.EqualFold(filepath.Ext(game),".exe")||!nativeFamilyRegular(archive)||!nativeFamilyRegular(filepath.Join(filepath.Dir(game),"resources.pak"))||!nativeFamilyRegular(filepath.Join(filepath.Dir(game),"icudtl.dat")){return out,fmt.Errorf("IA_JAVASCRIPT_ASAR_RECURSOS")}
+ pef,e:=pe.Open(game);if e!=nil{return out,fmt.Errorf("IA_JAVASCRIPT_ASAR_EXE")};machine:=pef.Machine;pef.Close()
+ if machine!=pe.IMAGE_FILE_MACHINE_AMD64&&machine!=pe.IMAGE_FILE_MACHINE_I386{return out,fmt.Errorf("IA_JAVASCRIPT_ASAR_EXE")}
+ f,e:=os.Open(archive);if e!=nil{return out,fmt.Errorf("IA_JAVASCRIPT_ASAR_FORMATO")};defer f.Close();st,e:=f.Stat();if e!=nil{return out,fmt.Errorf("IA_JAVASCRIPT_ASAR_FORMATO")}
+ var h [16]byte;if _,e=io.ReadFull(f,h[:]);e!=nil{return out,fmt.Errorf("IA_JAVASCRIPT_ASAR_FORMATO")}
  u:=binary.LittleEndian.Uint32;outer,header,inner,n:=u(h[:4]),int64(u(h[4:8])),int64(u(h[8:12])),int64(u(h[12:16]))
- if outer!=4||header!=inner+4||header<8||header>16<<20||n<2||n>header-8||8+header>st.Size(){return out,false}
- buf:=make([]byte,int(n));if _,e=io.ReadFull(f,buf);e!=nil{return out,false};var tree jsAsarEntry;if json.Unmarshal(buf,&tree)!=nil{return out,false}
+ if outer!=4||header!=inner+4||header<8||header>16<<20||n<2||n>header-8||8+header>st.Size(){return out,fmt.Errorf("IA_JAVASCRIPT_ASAR_FORMATO")}
+ buf:=make([]byte,int(n));if _,e=io.ReadFull(f,buf);e!=nil{return out,fmt.Errorf("IA_JAVASCRIPT_ASAR_FORMATO")};var tree jsAsarEntry;if json.Unmarshal(buf,&tree)!=nil{return out,fmt.Errorf("IA_JAVASCRIPT_ASAR_FORMATO")}
  base:=8+header;files:=map[string]jsAsarFile{};valid:=true;visited:=0
  var walk func(string,map[string]jsAsarEntry,int)
  walk=func(prefix string,rows map[string]jsAsarEntry,d int){if d>32{valid=false;return};for k,v:=range rows{visited++;if visited>50000||k==""||k=="."||k==".."||strings.ContainsAny(k,"/\\:\x00"){valid=false;return};name:=prefix+k;if v.Files!=nil{walk(name+"/",v.Files,d+1);continue};if v.Unpacked||v.Link!=""{continue};o,e:=strconv.ParseInt(v.Offset,10,64);if e!=nil||o<0||v.Size<0||o>st.Size()-base||v.Size>st.Size()-base-o{valid=false;return};files[name]=jsAsarFile{base+o,v.Size}}}
- walk("",tree.Files,0);if !valid||len(files)==0{return out,false}
+ walk("",tree.Files,0);if !valid||len(files)==0{return out,fmt.Errorf("IA_JAVASCRIPT_ASAR_FORMATO")}
  read:=func(n string,limit int64)[]byte{v,ok:=files[n];if !ok||v.size<=0||v.size>limit{return nil};b:=make([]byte,int(v.size));if _,e=f.ReadAt(b,v.off);e!=nil{return nil};return b}
- var pkg struct{Main string `json:"main"`};if json.Unmarshal(read("package.json",1<<20),&pkg)!=nil{return out,false}
- entry:=path.Clean(pkg.Main);if entry=="."||strings.HasPrefix(entry,"../")||strings.HasPrefix(entry,"/")||strings.ContainsAny(entry,"\\:"){return out,false}
- main:=read(entry,2<<20);if !bytes.Contains(main,[]byte("BrowserWindow"))||!bytes.Contains(main,[]byte("electron")){return out,false}
+ var pkg struct{Main string `json:"main"`};if json.Unmarshal(read("package.json",1<<20),&pkg)!=nil{return out,fmt.Errorf("IA_JAVASCRIPT_ASAR_FORMATO")}
+ entry:=path.Clean(pkg.Main);if entry=="."||strings.HasPrefix(entry,"../")||strings.HasPrefix(entry,"/")||strings.ContainsAny(entry,"\\:"){return out,fmt.Errorf("IA_JAVASCRIPT_ASAR_FORMATO")}
+ main:=read(entry,2<<20);if !bytes.Contains(main,[]byte("BrowserWindow"))||!bytes.Contains(main,[]byte("electron")){return out,fmt.Errorf("IA_JAVASCRIPT_ASAR_FORMATO")}
  // Require a renderer HTML served by the Electron entry and a local Pixi script.
  scriptRe:=regexp.MustCompile(`(?i)<script[^>]+src\s*=\s*["']([^"']+)["']`)
  pages:=0;scriptCount:=0
  for name:=range files{if strings.HasSuffix(strings.ToLower(name),".js"){scriptCount++};if !strings.HasSuffix(strings.ToLower(name),".html"){continue};if path.Dir(name)!=path.Dir(entry)&&path.Dir(entry)!="."{continue};if !bytes.Contains(main,[]byte(path.Base(name))){continue};html:=read(name,2<<20)
-  for _,m:=range scriptRe.FindAllSubmatch(html,-1){src:=string(m[1]);if strings.ContainsAny(src,"?&#:\\")||strings.HasPrefix(src,"/"){continue};n:=path.Clean(path.Join(path.Dir(name),src));if strings.HasPrefix(n,"../"){continue};lib:=read(n,8<<20);if bytes.Contains(lib,[]byte("PixiJS"))&&(bytes.Contains(lib,[]byte("PIXI.Text"))||bytes.Contains(lib,[]byte("BitmapText"))){pages++;break}}
+  for _,m:=range scriptRe.FindAllSubmatch(html,-1){src:=string(m[1]);if strings.ContainsAny(src,"?&#:\\")||strings.HasPrefix(src,"/"){continue};n:=path.Clean(path.Join(path.Dir(name),src));if strings.HasPrefix(n,"../"){continue};lib:=read(n,8<<20);if bytes.Contains(bytes.ToLower(lib),[]byte("pixijs"))&&(bytes.Contains(lib,[]byte("PIXI.Text"))||bytes.Contains(lib,[]byte("BitmapText"))){pages++;break}}
  }
- if pages==0{return out,false}
- return jsTypedPlan{"app.asar",scriptCount,0,"electron-pixi-asar"},true
+ if pages==0{return out,fmt.Errorf("IA_JAVASCRIPT_ASAR_PIXI_NO_VERIFICADO")}
+ return jsTypedPlan{"app.asar",scriptCount,0,"electron-pixi-asar"},nil
 }
