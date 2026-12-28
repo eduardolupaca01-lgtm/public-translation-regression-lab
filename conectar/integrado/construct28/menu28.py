@@ -19,9 +19,9 @@ def apply(ui):
         b=one(b,'case 318,319,320,321,322,323,324,325,326,327: '+tail,'case 318,319,320,321,322,323,324,325,326,327,328: '+tail)
     c=p.read_text('utf8')
     c=one(c,'24:"GAME MAKER",25:"GUST ENGINE",26:"ANIM"}\nfunc cnHuella','24:"GAME MAKER",25:"GUST ENGINE",26:"ANIM",27:"CONSTRUCT"}\nfunc cnHuella')
-    c=one(c,'func cnDescription(i int)string{','func cnDescription(i int)string{\n if i==27{return "[IA_CONSTRUCT] Motor 28 · CONSTRUCT V0.1. Construct 3, render Text y SpriteFont, OPUS local, memoria y preparación inicial máxima 15 s. Construct IA.exe · F10 · EXE original, sin cuadros de traducción externos."}')
+    c=one(c,'func cnDescription(i int)string{','func cnDescription(i int)string{\n if i==27{return "[IA_CONSTRUCT] Motor 28 · CONSTRUCT V0.2. Construct 3 conservado + Classic x86, render Text nativo, OPUS local, memoria y preparación inicial máxima 15 s. Construct IA.exe · F10 · EXE original, sin cuadros de traducción externos."}')
     c=one(c,'info:=cnDetecta(p,ui.cnPage)','''if ui.cnPage==27{
- if info,e:=constructProbe(p);e!=nil{iaNEXASLog(ui,"[IA_CONSTRUCT_NO_VERIFICADO] "+iaSafeInstallCode(e.Error()));iaSet(ui.nexasStatus,"No se verificó el perfil Construct 3.");return}else{ui.nexasFile=p;ui.cnTab[11].status="Perfil CONSTRUCT detectado. Instala Construct IA.exe.";iaNEXASLog(ui,"[IA_CONSTRUCT_DETECTADO] "+constructSummary(info));iaSet(ui.nexasStatus,ui.cnTab[11].status);return}
+ if info,e:=constructProbe(p);e!=nil{iaNEXASLog(ui,"[IA_CONSTRUCT_NO_VERIFICADO] "+iaSafeInstallCode(e.Error()));iaSet(ui.nexasStatus,"No se verificó el perfil Construct 3 o Classic.");return}else{ui.nexasFile=p;ui.cnTab[11].status="Perfil CONSTRUCT detectado. Instala Construct IA.exe.";iaNEXASLog(ui,"[IA_CONSTRUCT_DETECTADO] "+constructSummary(info));iaSet(ui.nexasStatus,ui.cnTab[11].status);return}
  }
  info:=cnDetecta(p,ui.cnPage)''')
     c=one(c,'func cnReport(ui *iaUI)string{','func cnReport(ui *iaUI)string{\n if ui.cnPage==27{if ui.nexasFile==""{return ui.nexasLogText};return ui.nexasLogText+constructReport(ui.nexasFile)}')

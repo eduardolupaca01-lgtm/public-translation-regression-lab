@@ -22,7 +22,7 @@ import menu25,menu26,menu27
 from build_server22 import launcher_bytes
 from integrar import overlay,ui,run
 from overlay22 import apply
-BASE_SHA="2b01edad8ed8f2a33f4cb71cef902b28e3a4e6997c9290046187e1352dfd7151"
+BASE_SHA="403c9c7d9446768d1ac23d6d576e8f139c9f5a887527950a7a469442f376e2c7"
 sys.path.insert(0,str(HERE.parent/"javascript_native"))
 from overlay_native import apply as apply_js_native
 import menu28
@@ -121,7 +121,9 @@ def build():
  (ui/"gamemaker25.bin").write_bytes(pgmm)
  dedicated=read_tyrano_worker(head);assert len(dedicated)>1000000
  js=launcher_bytes(head,"main.jsNativeWorker");assert js[:2]==b"MZ"
- construct=Path(os.environ["CONSTRUCT_WORKER"]).read_bytes();assert construct[:2]==b"MZ"
+ construct=launcher_bytes(head,"main.constructLauncherBytes");assert construct[:2]==b"MZ"
+ classic=Path(os.environ["CLASSIC_WORKER"]).read_bytes();assert classic[:2]==b"MZ"
+ (ui/"construct-classic28.bin").write_bytes(classic)
  (ui/"construct28.bin").write_bytes(construct)
  (ui/"javascript_native.bin").write_bytes(js)
  (ui/"tyrano_v8_worker.bin").write_bytes(dedicated)
@@ -131,6 +133,8 @@ def build():
  assert read_tyrano_worker(dest)==dedicated
  assert launcher_bytes(dest,"main.jsNativeWorker")==js
  assert launcher_bytes(dest,"main.constructLauncherBytes")==construct
+ assert launcher_bytes(dest,"main.constructClassicLauncherBytes")==classic
+ print("CONSTRUCT3_V01_WORKER_BYTE_IDENTICAL",hashlib.sha256(construct).hexdigest(),flush=True)
  assert launcher_bytes(dest,"main.lancarseLauncherBytes")==lancarse
  assert launcher_bytes(dest,"main.yofuLauncherBytes")==yofu
  assert launcher_bytes(dest,"main.wolf36LecturaIA")==wolf
@@ -145,6 +149,6 @@ def build():
  with base.open("rb") as r,dest.open("ab") as w:r.seek(offset);shutil.copyfileobj(r,w)
  assert b.footer(dest)[1:]==(size,h)
  run(dest,"--unity-ra-package-audit","--package",dest)
- print("CONSTRUCT28_ALL_243_PAYLOAD_FILES_AND_PRIOR_27_MOTORS_PRESERVED",flush=True)
- print("CONSTRUCT28_SERVER_SHA256",b.digest(dest),flush=True)
+ print("CONSTRUCT28_V02_ALL_243_PAYLOAD_FILES_AND_PRIOR_27_MOTORS_PRESERVED",flush=True)
+ print("CONSTRUCT28_V02_SERVER_SHA256",b.digest(dest),flush=True)
 if __name__=="__main__":build()
