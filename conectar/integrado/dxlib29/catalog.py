@@ -1,6 +1,6 @@
 """DXArchive v4 read-only inventory and bounded text index for exact profile."""
 import hashlib, pathlib, re, struct, stat, unicodedata
-REV='dxlib-native-v01'; RECEIPT='.ia-dxlib-install-v1'
+REV='dxlib-native-v02'; RECEIPT='.ia-dxlib-install-v2'
 EXE_PIN='be283dd3f349b63f7e944bafa92898f9fc02b4fc58de229b41e282532fef8d4f'
 DATA_PIN='79a71cb9039c4577b02572771b761948bdd21dd69843a625cdab5e944adda3fe'
 UI=set('new start game continue load save settings option options exit quit back close confirm cancel yes no menu inventory items item shop equipment equip magic skills skill level health energy stamina strength speed attack defense defend status character characters tutorial help information quest quests map gallery log skip next previous volume music sound language english japanese fullscreen windowed controls notifications notification day night gold money experience reset return buy sell remove select use inspect interact talk rest sleep eat drink unlocked locked open leave error warning difficulty normal easy hard replay pause resume credits weapon weapons armor armour accessory accessories key keys floor stairs door dungeon spell spells clear boss battle attack damage'.split())
@@ -11,6 +11,13 @@ def regular(p):
 def safe_dir(p):
  try:s=p.lstat();return stat.S_ISDIR(s.st_mode) and not getattr(s,'st_file_attributes',0)&0x400
  except OSError:return False
+
+DATA_REL="data/data.dxa"
+def archive_path(root):
+ p=root/"data"/"data.dxa"
+ if not safe_dir(root/"data"):raise ValueError("DXLIB_CARPETA_DATA_FALTA_O_INVALIDA")
+ if not regular(p):raise ValueError("DXLIB_DATA_DXA_FALTA_O_INVALIDO")
+ return p
 
 def filehash(p):
  if not regular(p):return ''

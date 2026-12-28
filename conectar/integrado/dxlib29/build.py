@@ -1,4 +1,4 @@
-"""Add DXLIB 29 on the verified GAME MAKER V2 base."""
+"""Add DXLIB 29 on the verified DXLIB V0.1 base."""
 from pathlib import Path
 import os,sys,json,hashlib,zipfile,shutil,struct,subprocess
 HERE=Path(__file__).resolve().parent
@@ -22,7 +22,7 @@ import menu25,menu26,menu27
 from build_server22 import launcher_bytes
 from integrar import overlay,ui,run
 from overlay22 import apply
-BASE_SHA="f29d353c0a37204533467d8f6bd836b134d0eaaf1790ae5771f4db7b35c3c015"
+BASE_SHA="ce630e3ff0a050cc9264037babf732ad7bc3958dd03991388dad71bdb7cfb69a"
 sys.path.insert(0,str(HERE.parent/"javascript_native"))
 from overlay_native import apply as apply_js_native
 sys.path.insert(0,str(HERE.parent/"construct28"))

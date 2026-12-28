@@ -34,3 +34,14 @@ with tempfile.TemporaryDirectory() as d:
  assert m.refresh()==2
  b=p.read_bytes();assert b[:8]==b'IADXL1\0\0' and struct.unpack_from('<I',b,8)[0]==2 and b'Dia 15' in b
  print('DXLIB_DXA_V4_PLAIN_PACKED_CORRUPT_CP932_MAP_OK')
+
+# Verify real directory layout; deliberately reject the erroneous V0.1 root path.
+with tempfile.TemporaryDirectory() as d:
+ root=Path(d);(root/'data.dxa').write_bytes(fixture)
+ try:c.archive_path(root)
+ except ValueError as e:assert 'CARPETA_DATA' in str(e)
+ else:raise AssertionError('root-level archive incorrectly accepted')
+ (root/'data').mkdir();(root/'data'/'data.dxa').write_bytes(fixture)
+ assert c.archive_path(root)==root/'data'/'data.dxa'
+ assert c.Archive(c.archive_path(root).read_bytes()).read('test.txt')==b'New game\r\nInventory'
+ print('DXLIB29_NESTED_ARCHIVE_LAYOUT_OK')

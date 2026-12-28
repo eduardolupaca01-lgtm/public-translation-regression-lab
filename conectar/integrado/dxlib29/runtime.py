@@ -19,10 +19,12 @@ def verify():
     launcher=Path(sys.executable).resolve();root=launcher.parent;side=root/'IA Traductora'/'.local'/'DXLIB'
     if not all(c.safe_dir(p) for p in (root,side.parent.parent,side.parent,side)):raise ValueError('DXLIB_PATH')
     r=json.loads(read(root/c.RECEIPT,65536));name=r.get('game')
-    if r.get('schema')!='ia-dxlib-native-v1' or r.get('revision')!=c.REV or r.get('motor')!=29 or r.get('launcher_sha256')!=c.filehash(launcher):raise ValueError('DXLIB_RECEIPT')
+    if r.get('schema')!='ia-dxlib-native-v2' or r.get('revision')!=c.REV or r.get('motor')!=29 or r.get('launcher_sha256')!=c.filehash(launcher):raise ValueError('DXLIB_RECEIPT')
     if not isinstance(name,str) or Path(name).name!=name or any(x in name for x in '/\\:') or not name.lower().endswith('.exe'):raise ValueError('DXLIB_EXE')
     game=root/name
-    if r.get('game_sha256')!=c.EXE_PIN or r.get('data_sha256')!=c.DATA_PIN or c.filehash(game)!=c.EXE_PIN or c.filehash(root/'data.dxa')!=c.DATA_PIN:raise ValueError('DXLIB_PROFILE_CHANGED')
+    data=c.archive_path(root)
+    if r.get('data_rel')!=c.DATA_REL:raise ValueError('DXLIB_DATA_REL')
+    if r.get('game_sha256')!=c.EXE_PIN or r.get('data_sha256')!=c.DATA_PIN or c.filehash(game)!=c.EXE_PIN or c.filehash(data)!=c.DATA_PIN:raise ValueError('DXLIB_PROFILE_CHANGED')
     for p in psutil.process_iter(['exe']):
         try:
             if p.info['exe'] and Path(p.info['exe']).resolve()==game:raise ValueError('CIERRA_EL_JUEGO_PRIMERO')
@@ -34,7 +36,7 @@ def verify():
         elif n.startswith(('models/opus_en_es/','models/opus_ja_es/')) and not any(x in n for x in '\\:') and '..' not in n.split('/'):p=eng/n
         else:raise ValueError('DXLIB_OPUS_PATH')
         if c.filehash(p)!=h:raise ValueError('DXLIB_OPUS_HASH')
-    return root,game,side,eng/'IATraductoraSiglus.exe'
+    return root,game,data,side,eng/'IATraductoraSiglus.exe'
 
 def acquisition(side):
     from ctypes import wintypes as w
@@ -79,12 +81,12 @@ class LiveMap:
 def run():
     from hud import HUD
     from winlaunch import clean_environment,reset_dll_directory
-    root,game,side,worker=verify();k,h=acquisition(side);q=None;hud=None;proc=None
+    root,game,data,side,worker=verify();k,h=acquisition(side);q=None;hud=None;proc=None
     try:
         if ctypes.windll.user32.GetAsyncKeyState(0x10)&0x8000:
             reset_dll_directory();subprocess.Popen([str(game)],cwd=root,env=clean_environment());return 0
         token=secrets.token_hex(16);mp=side/f'map-{token}.bin';req=side/f'requests-{token}.bin';status=side/f'native-{token}.json'
-        begin=time.monotonic();rows,archive_count,file_count,bad_count=c.inventory(read(root/'data.dxa',128<<20));selected=list(dict.fromkeys(s for s in rows if c.candidate(s)))
+        begin=time.monotonic();rows,archive_count,file_count,bad_count=c.inventory(read(data,128<<20));selected=list(dict.fromkeys(s for s in rows if c.candidate(s)))
         warm=side/'prepared-v1'
         q=opus.Work(side,worker);lm=LiveMap(q,selected,mp);q.start();ready=lm.refresh()
         first=not c.regular(warm)
@@ -118,7 +120,7 @@ def run():
             try:native=json.loads(read(status,65536))
             except (OSError,ValueError):pass
             p=q.count();report(side,state='jugando',native=native,start=start,initial_seconds=elapsed,first_launch=first,total=len(rows),candidates=len(lm.rows),ready=ready,ascii_folded=lm.folded,archive_entries=archive_count,text_files=file_count,skipped_files=bad_count,opus=p)
-            if hud:hud.tick(pid,f'DXLIB V0.1 · DXA v4 x86\nOPUS {p["opus"]} · inicio {elapsed}s\nNativo: {native.get("hooks",0)}/1 · attach {start.get("attach")}\nListos {ready}/{len(lm.rows)} · pendientes {p["pending"]}\nLeidos {native.get("seen",0)} · aplicados {native.get("applied",0)}\nSin cache {native.get("missing",0)} · glifos ASCII {lm.folded}\nEXE original · F10 · sin cajas externas')
+            if hud:hud.tick(pid,f'DXLIB V0.2 · DXA v4 x86\nOPUS {p["opus"]} · inicio {elapsed}s\nNativo: {native.get("hooks",0)}/1 · attach {start.get("attach")}\nListos {ready}/{len(lm.rows)} · pendientes {p["pending"]}\nLeidos {native.get("seen",0)} · aplicados {native.get("applied",0)}\nSin cache {native.get("missing",0)} · glifos ASCII {lm.folded}\nEXE original · F10 · sin cajas externas')
             time.sleep(.25)
         report(side,state='cerrado',native=native,exit_code=proc.returncode,ready=ready,opus=q.count())
         return 0
