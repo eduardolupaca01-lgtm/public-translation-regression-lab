@@ -20,6 +20,10 @@ global.IA24CacheOrder = [];
 global.IA24CacheHits = 0;
 global.IA24CacheChars = 0;
 global.IA24Notifications = %[];
+global.IA24UrgentNotifications = %[];
+global.IA24LookupErrors = 0;
+global.IA24NotifyErrors = 0;
+global.IA24WaitErrors = 0;
 global.IA24Advance = 0;
 global.IA24LastStats = 0;
 global.IA24WaitMs = 0;
@@ -60,7 +64,9 @@ global.IA24Answer = function(id) {
     var n=global.IA24PollCount[id];
     if(n===void) n=0;
     global.IA24PollCount[id]=n+1;
-    var fn=global.IA24Alias(global.IA24Base+"answers/"+id+".txt",n);
+    var fn=global.IA24Base+"answers/";
+    for(var i=0;i<(n%12);i++) fn+="./";
+    fn+=id+".txt";
     if(Storages.isExistentStorage(fn)) {
         global.IA24AnswerPaths[id]=fn;
         return fn;
@@ -72,7 +78,7 @@ global.IA24Stats = function(force=false) {
         var now=System.getTickCount();
         if(!force && now-global.IA24LastStats<200) return;
         global.IA24LastStats=now;
-        [global.IA24Scene,global.IA24Prepared,global.IA24Applied,global.IA24Choices,global.IA24Fallback,global.IA24Errors,global.IA24CacheHits,global.IA24WaitMs,global.IA24GraphicApplied,global.IA24GraphicMatched,global.IA24GraphicErrors,global.IA24HudState,global.IA24HudErrors,global.IA24HudTicks,global.IA24HudSize[0],global.IA24HudSize[1],global.IA24HudSize[2],global.IA24HudSize[3]].save(global.IA24Base+"state.txt");
+        [global.IA24Scene,global.IA24Prepared,global.IA24Applied,global.IA24Choices,global.IA24Fallback,global.IA24Errors,global.IA24CacheHits,global.IA24WaitMs,global.IA24GraphicApplied,global.IA24GraphicMatched,global.IA24GraphicErrors,global.IA24HudState,global.IA24HudErrors,global.IA24HudTicks,global.IA24HudSize[0],global.IA24HudSize[1],global.IA24HudSize[2],global.IA24HudSize[3],global.IA24LookupErrors,global.IA24NotifyErrors,global.IA24WaitErrors].save(global.IA24Base+"state.txt");
     } catch(e) {}
 };
 global.IA24GetValue = function(id) {
@@ -88,10 +94,13 @@ global.IA24GetValue = function(id) {
 };
 global.IA24Notify = function(id, urgent) {
     var now=System.getTickCount();
-    var last=global.IA24Notifications[id];
-    if(last!==void && now-last<10000) return;
-    global.IA24Notifications[id]=now;
-    [id,urgent ? "urgent" : "advance"].save(global.IA24Base+"requests/"+id+".rq");
+    var times=urgent ? global.IA24UrgentNotifications : global.IA24Notifications;
+    var last=times[id];
+    if(last!==void && now-last<(urgent ? 750 : 10000)) return;
+    try {
+        [id,urgent ? "urgent" : "advance"].save(global.IA24Base+"requests/"+id+".rq");
+        times[id]=now;
+    } catch(e) { global.IA24NotifyErrors++; global.IA24Errors++; }
 };
 global.IA24Skipping = function() {
     try { return global.kag.skipMode!==void && global.kag.skipMode!=0; }
@@ -106,26 +115,28 @@ global.IA24Text = function(id, choice, originalHex="") {
     var src=global.IA24Texts[id];
     if(src===void) return global.IA24Decode(originalHex);
     var result=src;
-    try {
-        var value=global.IA24GetValue(id);
-        global.IA24Advance++;
-        if(value=="") {
-            global.IA24Notify(id,true);
-            // No Conductor requeue. Fast skip has zero translator wait; normal
-            // playback gets one short, bounded chance to read a pending answer.
-            if(global.IA24WaitEnabled && !global.IA24Skipping()) {
-                var begin=System.getTickCount(), until=begin+110, nextPoll=begin;
+    var value="";
+    try { value=global.IA24GetValue(id); }
+    catch(e) { global.IA24LookupErrors++; global.IA24Errors++; }
+    global.IA24Advance++;
+    if(value=="") {
+        global.IA24Notify(id,true);
+        // A cached lookup or one bounded visible request; skip never waits.
+        if(global.IA24WaitEnabled && !global.IA24Skipping()) {
+            var begin=System.getTickCount(), until=begin+240, nextPoll=begin;
+            try {
                 while(System.getTickCount()<until && value=="") {
                     var now=System.getTickCount();
                     if(now<nextPoll) continue;
-                    nextPoll=now+18;
-                    value=global.IA24GetValue(id);
+                    nextPoll=now+22;
+                    try { value=global.IA24GetValue(id); }
+                    catch(e) { global.IA24LookupErrors++; global.IA24Errors++; break; }
                 }
-                global.IA24WaitMs+=System.getTickCount()-begin;
-            }
-        } else if(global.IA24Advance%4==0) global.IA24Notify(id,false);
-        if(value!="") result=value;
-    } catch(e) { global.IA24Errors++; }
+            } catch(e) { global.IA24WaitErrors++; global.IA24Errors++; }
+            global.IA24WaitMs+=System.getTickCount()-begin;
+        }
+    } else if(global.IA24Advance%4==0) global.IA24Notify(id,false);
+    if(value!="") result=value;
     if(result!=src) { global.IA24Applied++; if(choice) global.IA24Choices++; }
     else global.IA24Fallback++;
     global.IA24Stats();
@@ -393,3 +404,4 @@ try {
         } catch(e) { global.IA24HudErrors++; }
     }
 } catch(e) { try { ["install-error"].save(global.IA24Base+"bridge.err"); } catch(e2) {} }
+
