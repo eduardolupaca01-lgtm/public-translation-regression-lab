@@ -145,7 +145,7 @@ if os.name=="nt":
             self.window=int(h or 0)
             pressed=bool(async_key(0x79)&0x8000)
             if pressed and not self.held and h and p.value==pid:
-                self.expanded=not self.expanded;self.f10_count+=1
+                self.expanded=not self.expanded;self.f10_count+=1;self.last_position=None;self.raise_at=0
             self.held=pressed
             if not h or p.value!=pid:
                 if self.shown:show(self.handle,0)
@@ -180,12 +180,12 @@ if os.name=="nt":
             self.info=info
             if dpi!=self.font_dpi:self.make_font(dpi);self.last_text=None
             if placement!=self.last_position or not self.shown or time.monotonic()>=getattr(self,'raise_at',0):
-                self.raise_at=time.monotonic()+.55
+                self.raise_at=time.monotonic()+(.12 if self.display_mode=="monitor-sized" else .55)
                 moved=placement!=self.last_position or not self.shown
                 ok=pos(self.handle,w.HWND(-1),*placement,0x0010|0x0040|0x0200)
                 if not ok:self.error="HUD_POSITION_"+str(C.get_last_error());return
                 self.last_position=placement;self.shown=bool(visible(self.handle));self.ever_shown|=self.shown
-                if moved:self.last_text=None
+                if moved or self.display_mode=="monitor-sized":self.last_text=None
             text=(self.expanded,info if self.expanded else "")
             if text!=self.last_text:
                 invalidate(self.handle,None,False);update(self.handle);self.last_text=text
@@ -193,4 +193,5 @@ if os.name=="nt":
             return {"f10_count":self.f10_count,"expanded":self.expanded,"native":time.monotonic()<getattr(self,"native_until",0),"visible_win32":self.shown,"layered":self.layered,"paint_count":self.paint_count,"dpi_mode":self.dpi_mode,"display_mode":self.display_mode,"geometry":self.geometry,"window":self.window}
         def close(self):
             self.stop.set();self.thread.join(3)
+
 
