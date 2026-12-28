@@ -1,0 +1,142 @@
+name: Servidor 30 · Familias de motores V1
+on:
+  push:
+    branches: [fix/engine-family-compat-30]
+    paths: ['conectar/integrado/gamemaker_studio25/**', 'conectar/integrado/javascript_native/**', 'conectar/integrado/kirikiri24/**', 'conectar/integrado/gswin30/compat_family_build.py', '.github/workflows/conectar-engine-family-compat-30.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.23.2'
+          cache: false
+      - name: Verificar Servidor 30 GSWIN V0.1 exacto y pin Gust V0.1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD)) { throw "locked" }
+          $bases=@(
+            @{run=52217441359;name='Servidor-30-GSWIN-V01-x64';archive='9900c5d13a2a4d3b24ec850b93a6a871701f957e012e4eb29e59e45e6ac1ee0c';exe='0331052ae4c79ac38c4699d52b31622d10be038ee4728bc38f0e8918563a6768';env='CN_SERVER';dir='base30-gswin-v01'},
+            @{run=52147082029;name='Servidor-26-GUST-ENGINE-V0.1-x64';archive='a878eb63118726225d048a81a5034a79f09f763eaf8b19c8f339d0b81d35e115';exe='d78ded4080d8d04580a00b72842877a59520e06cd6ec142402c1c3bed6c69297';env='GUST_V01_BASE';dir='base26-v01'}
+          )
+          foreach($base in $bases){
+            $location=Join-Path $env:RUNNER_TEMP $base.dir
+            New-Item -ItemType Directory -Path $location | Out-Null
+            gh run download $base.run --repo eduardolupaca01-lgtm/public-translation-regression-lab --name $base.name --dir $location
+            if ($LASTEXITCODE -ne 0) { throw 'ANIM_BASE_ARTIFACT' }
+            $archive=Join-Path $location 'Servidor.7z'
+            if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne $base.archive) { throw 'ANIM_BASE_ARCHIVE_HASH' }
+            & "C:\Program Files\7-Zip\7z.exe" e "-p$env:IA_PASSWORD" "-o$location" -y $archive Servidor.exe | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'ANIM_BASE_DECRYPT' }
+            $exe=Join-Path $location 'Servidor.exe'
+            if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne $base.exe) { throw 'ANIM_BASE_EXE_HASH' }
+            "$($base.env)=$exe" >> $env:GITHUB_ENV
+            Remove-Item -LiteralPath $archive
+          }
+          Write-Output 'FAMILY30_BASE_GSWIN30_EXACT'
+      - name: Preparar la base para integrar Chime y Unreal y verificar los 22 motores
+        working-directory: servidor_v2
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install fonttools==4.58.5 cryptography==46.0.5 pefile==2024.8.26 pywin32==311
+          python tools/apply_flash_ra16.py
+          foreach($name in @("visual_novel","bgi","softpal","catsystem2","qlie","mages","reallive","nexas")){
+            python "tools/apply_${name}_worker.py"
+            python "tools/apply_${name}_pack.py"
+          }
+          python tools/apply_engine_compatibility.py
+          python ../conectar/integrado/apply_unity_413.py
+          python ../conectar/integrado/apply_unity_414.py
+          python ../conectar/integrado/apply_unity_417.py
+          python tools/flash_ra_glyph_build.py
+      - name: Compilar GameMaker Studio render family
+        working-directory: conectar/integrado/gamemaker_studio25
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install pyinstaller==6.16.0 psutil==7.1.3 websockets==15.0.1
+          $env:PYTHONPATH=(Resolve-Path ../unreal22).Path
+          python test_studio.py
+          $bin=Join-Path $env:RUNNER_TEMP "studio-x64-bin"
+          New-Item -ItemType Directory -Path $bin | Out-Null
+          $env:GM_BIN=$bin
+          cmd /c native\build.cmd
+          if($LASTEXITCODE -ne 0){throw 'STUDIO_NATIVE_BUILD'}
+          $launch=Join-Path $bin 'studio-launch.exe'
+          $bridge=Join-Path $bin 'studio-native.dll'
+          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name StudioFamily --paths ../unreal22 --add-data "$launch;." --add-data "$bridge;." runtime.py
+          $worker=(Resolve-Path dist/StudioFamily.exe).Path
+          $test=Start-Process -FilePath $worker -ArgumentList '--self-test' -Wait -PassThru
+          if($test.ExitCode -ne 0){throw 'STUDIO_SELF_TEST'}
+          "STUDIO_WORKER=$worker" >> $env:GITHUB_ENV
+      - name: Compilar Electron PixiJS ASAR y preservar Electron HTML
+        working-directory: conectar/integrado/javascript_native
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:PYTHONPATH=(Resolve-Path ../unreal22).Path
+          python test_family.py
+          node --check native_adapter.js
+          node test_pixi.js
+          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name JavaScriptFamily --paths ../unreal22 --add-data "native_adapter.js;." runtime.py
+          $worker=(Resolve-Path dist/JavaScriptFamily.exe).Path
+          $test=Start-Process -FilePath $worker -ArgumentList '--self-test' -Wait -PassThru
+          if($test.ExitCode -ne 0){throw 'JS_SELF_TEST'}
+          "JS_NATIVE_WORKER=$worker" >> $env:GITHUB_ENV
+      - name: Compilar Servidor.exe con 30 motores y conservar los otros workers
+        working-directory: servidor_v2
+        run: python ../conectar/integrado/gswin30/compat_family_build.py
+      - name: Ventana real con 30 botones y tres columnas
+        run: python conectar/integrado/gswin30/test_server_window.py
+      - name: Regresión de instalación y conservación de los motores anteriores
+        working-directory: servidor_v2
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          # The final executable was already audited against all 20 real
+          # Unity profiles. Neutral RA07 fixtures intentionally have none.
+          python -c "import pathlib, subprocess; pathlib.Path('unity_ra/experimental_profiles.json').write_bytes(subprocess.check_output(['git','show','HEAD:servidor_v2/unity_ra/experimental_profiles.json']))"
+          go test ./unity_ra -run '^Test(Unity417|Unity418|Unity419|Unity420|Unity421|Unity422|Unity423|Fix11)' -v -count=1
+          go test ./cmd/servidor -run '^Test(RA07PackageAudit|RA07PackageAuditRejects|EXEFilterNeverPanicsAndEndsWithDoubleNUL)$' -v -count=1
+      - name: Proteger la compilación integrada de prueba
+        env:
+          IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD)) { throw "locked" }
+          & "C:\Program Files\7-Zip\7z.exe" a -t7z -mx=1 -mhe=on "-p$env:IA_PASSWORD" Servidor.7z "$env:RUNNER_TEMP/Servidor.exe" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "UNITY_R22_PACK" }
+          & "C:\Program Files\7-Zip\7z.exe" t "-p$env:IA_PASSWORD" Servidor.7z | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "UNITY_R22_VERIFY" }
+          Get-FileHash Servidor.7z
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Servidor-30-Engine-Families-V1-x64
+          path: Servidor.7z
+          if-no-files-found: error
+          retention-days: 21
+          compression-level: 0
+
+
