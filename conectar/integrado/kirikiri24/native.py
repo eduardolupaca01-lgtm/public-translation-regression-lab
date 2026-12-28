@@ -54,7 +54,7 @@ def profile(root):
             for row in rows:
                 k=Path(row[0].replace('\\','/')).name.casefold()
                 if k not in ('startup.tjs','initialize.tjs','conductor.tjs','mainwindow.tjs') or k in files:continue
-                try:files[k]=inspect_script(k,script(p,row))
+                try:files[k]=inspect_script(k,script(p,row,allow_plain_flag=True))
                 except (ValueError,OSError,OverflowError):pass
             if all(x in files for x in ('startup.tjs','initialize.tjs','conductor.tjs','mainwindow.tjs')):break
     init=files.get('initialize.tjs','');main=files.get('mainwindow.tjs','');cond=files.get('conductor.tjs','')
@@ -302,3 +302,4 @@ class Session:
         # Only own ephemeral scene and message files; no saves or old copies.
         import shutil
         if safe(self.path):shutil.rmtree(self.path,ignore_errors=True)
+
