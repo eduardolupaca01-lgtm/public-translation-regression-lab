@@ -1,7 +1,7 @@
 """Read-only GameMaker 2 VM string and font inventory. Never rewrites data.win."""
 import struct,re,unicodedata,hashlib,stat
 from pathlib import Path
-REV='gamemaker-studio-native-v2'
+REV='gamemaker-studio-family-v3'
 RECEIPT='.ia-gamemaker-studio-install-v2'
 EXE_PIN='37151bae1a6be56d304a6faf4a3434141603705ecfe000806230b3af74593711'
 DATA_PIN='638143e35ea58ed45843b5fdc03886297dbe105780d2ac2dfa35d2c582be220b'
@@ -34,7 +34,7 @@ def inventory(b):
     if b[g+1]!=17 or not 1<=u(a)<=100000:raise ValueError('STUDIO_VM17')
     def pointers(a,z,limit):
         n=u(a)
-        if n>limit or a+4+4*n>z:raise ValueError('STUDIO_TABLE')
+        if a+4>z or n>limit or a+4+4*n>z:raise ValueError('STUDIO_TABLE')
         out=[u(a+4+4*j) for j in range(n)]
         if any(not a+4+4*n<=i<z for i in out):raise ValueError('STUDIO_POINTER')
         return out
@@ -44,7 +44,7 @@ def inventory(b):
         if n>1<<20 or i+4+n>=z or b[i+4+n]!=0:raise ValueError('STUDIO_STRING')
         rows.append(b[i+4:i+4+n].decode('utf8','strict'))
     a,z=chunks[b'FONT'];glyphs=[]
-    for i in pointers(a,z,128):
+    for i in pointers(a,z,4096):
         if i+60>z:raise ValueError('STUDIO_FONT')
         codes=set()
         for j in pointers(i+56,z,65536):
@@ -76,3 +76,4 @@ def glyph_text(s,chars):
         d=''.join(x for x in unicodedata.normalize('NFKD',c) if not unicodedata.combining(x) and ord(x) in chars)
         out.append(d or '?')
     return ''.join(out)
+
