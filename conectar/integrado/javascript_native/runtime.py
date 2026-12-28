@@ -6,7 +6,7 @@ import psutil
 from websockets.sync.client import connect
 import translate as opus
 ROOT=Path(getattr(sys,'_MEIPASS',Path(__file__).resolve().parent))
-REV='electron-family-v2'; RECEIPT='.ia-javascript-install-v2'; FLAG=0x08000000 if os.name=='nt' else 0
+REV='electron-family-v2.1'; RECEIPT='.ia-javascript-install-v2'; FLAG=0x08000000 if os.name=='nt' else 0
 PAGES=('onlineoffline.html','index.html','wrka.html')
 def regular(p):
     try:s=p.lstat();return stat.S_ISREG(s.st_mode) and not getattr(s,'st_file_attributes',0)&0x400
@@ -94,7 +94,7 @@ class Asar:
                 src=src.decode('utf8','strict')
                 if any(c in src for c in '?&#:\\') or src.startswith('/'):continue
                 lib=self.get(posixpath.normpath(posixpath.join(posixpath.dirname(n),src)),8<<20)
-                if b'PixiJS' in lib and (b'PIXI.Text' in lib or b'BitmapText' in lib):result.append(n);break
+                if b'pixijs' in lib.lower() and (b'PIXI.Text' in lib or b'BitmapText' in lib):result.append(n);break
         if not result:raise ValueError('ASAR_PIXI')
         return tuple(result)
     def catalogue(self,pages):
