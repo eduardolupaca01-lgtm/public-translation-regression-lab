@@ -1,7 +1,7 @@
 """Read-only GameMaker 2 VM string and font inventory. Never rewrites data.win."""
 import struct,re,unicodedata,hashlib,stat
 from pathlib import Path
-REV='gamemaker-studio-family-v3'
+REV='gamemaker-studio-family-v4'
 RECEIPT='.ia-gamemaker-studio-install-v2'
 EXE_PIN='37151bae1a6be56d304a6faf4a3434141603705ecfe000806230b3af74593711'
 DATA_PIN='638143e35ea58ed45843b5fdc03886297dbe105780d2ac2dfa35d2c582be220b'
@@ -95,3 +95,49 @@ def glyph_text(s,chars):
         out.append(d or '?')
     return ''.join(out)
 
+
+
+def edge_family(rows):
+    # Identify the parser family by both scripts, never by a game name or hash.
+    names={s.lower() for s in rows if s.startswith("gml_Script_")}
+    return {"gml_script_edgevn_create_text","gml_script_edgevn_draw_text"}<=names
+
+def edge_dialogue(s):
+    # Only complete, static natural-language strings, not resource identifiers,
+    # speaker IDs, script names, voice files, color tags or control-only values.
+    return 12<=len(s.encode("utf8"))<=3500 and candidate(s) and bool(re.search(r"[a-zA-Z]{2}\s+[a-zA-Z]{2}",s)) and not re.search(r"^[A-Za-z]+\s*=",s)
+
+def edge_plan(b,rows):
+    """Read VM17 push.s (0xc0060000) references; never edit bytecode."""
+    if not edge_family(rows):return [],[]
+    u=lambda offset:struct.unpack_from('<I',b,offset)[0]
+    p=8;chunks={}
+    while p+8<=len(b):
+        z=p+8+u(p+4)
+        if z>len(b) or b[p:p+4] in chunks:return [],[]
+        chunks[b[p:p+4]]=(p+8,z);p=z
+    sa,sz=chunks[b'STRG'];ca,cz=chunks[b'CODE']
+    sp={u(sa+4+4*i)+4:i for i in range(u(sa))}
+    literals=set();ranked=[]
+    for i in range(u(ca)):
+        rec=u(ca+4+i*4)
+        if rec<ca or rec+20>cz:continue
+        idx=sp.get(u(rec))
+        if idx is None or idx>=len(rows):continue
+        name=rows[idx].lower();length=u(rec+4)
+        start=rec+12+struct.unpack_from('<i',b,rec+12)[0]
+        if start<ca or length>2<<20 or start+length>cz or length%4:continue
+        raw=b[start:start+length];pos=0
+        priority=0 if re.search(r'intro|prologue|opening|firstscene|first_scene',name) else (1 if re.search(r'tutorial|title|start|newgame|new_game',name) else 2)
+        while True:
+            j=raw.find(b'\x00\x00\x06\xc0',pos)
+            if j<0:break
+            pos=j+4
+            if j%4 or j+8>len(raw):continue
+            n=struct.unpack_from('<I',raw,j+4)[0]
+            if n>=len(rows) or not edge_dialogue(rows[n]):continue
+            literals.add(n)
+            if priority<2:ranked.append((priority,i,j,n))
+    eligible=list(dict.fromkeys(rows[i] for i in sorted(literals)))
+    first=list(dict.fromkeys(rows[n] for _,_,_,n in sorted(ranked)))
+    return eligible,first
