@@ -44,14 +44,32 @@ def inventory(b):
         if n>1<<20 or i+4+n>=z or b[i+4+n]!=0:raise ValueError('STUDIO_STRING')
         rows.append(b[i+4:i+4+n].decode('utf8','strict'))
     a,z=chunks[b'FONT'];glyphs=[]
-    for i in pointers(a,z,4096):
-        if i+60>z:raise ValueError('STUDIO_FONT')
-        codes=set()
-        for j in pointers(i+56,z,65536):
-            if j+2>z:raise ValueError('STUDIO_GLYPH')
-            codes.add(struct.unpack_from('<H',b,j)[0])
-        glyphs.append(codes)
-    return rows,set.intersection(*glyphs) if glyphs else set(),len(glyphs),u(chunks[b'CODE'][0])
+    font_pointers=pointers(a,z,4096)
+    if font_pointers!=sorted(set(font_pointers)):raise ValueError('STUDIO_FONT_ORDER')
+    for i,end in zip(font_pointers,font_pointers[1:]+[z]):
+        variants=[]
+        # VM17 runners have multiple verified FONT header sizes.
+        # Resolve the glyph table by the actual record bounds, not the game.
+        for offset in (40,44,48,52,56,60,64,68):
+            at=i+offset
+            if at+4>end:continue
+            count=u(at)
+            if not 1<=count<=65536 or at+4+4*count>end:continue
+            try:ps=pointers(at,end,65536)
+            except ValueError:continue
+            if ps!=sorted(set(ps)) or ps[0]-(at+4+4*count)>16:continue
+            if any(nextp-prev<14 for prev,nextp in zip(ps,ps[1:]+[end])):continue
+            codes={struct.unpack_from('<H',b,j)[0] for j in ps}
+            if len(codes)!=count:continue
+            variants.append(codes)
+        if len(variants)!=1:raise ValueError('STUDIO_FONT_LAYOUT')
+        glyphs.append(variants[0])
+    # Ignore icon-only fonts when computing text glyphs; never publish a
+    # translation for a runner whose ordinary Latin letters are unverified.
+    latin=set(map(ord,'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'))
+    text_fonts=[g for g in glyphs if latin<=g]
+    common=set.intersection(*text_fonts) if text_fonts else (set.intersection(*glyphs) if glyphs else set())
+    return rows,common,len(glyphs),u(chunks[b'CODE'][0])
 
 def candidate(s,live=False):
     s=s.strip()
