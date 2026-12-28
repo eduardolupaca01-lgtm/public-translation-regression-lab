@@ -1,11 +1,11 @@
-"""KIRIKIRI IA V0.16 — native KAG text and menu resources."""
+"""KIRIKIRI IA V0.17 — native KAG text and menu resources."""
 import os,sys,ctypes,time,json,hashlib,subprocess,threading
 from pathlib import Path
 import resources as res
 from kag import candidate
 import translate as opus
 from option_catalog import option_key
-REV='kirikiri-v0.16'
+REV='kirikiri-v0.17'
 RECEIPT='.ia-kirikiri-install-v1'
 
 def verify(self,root,side):
@@ -72,7 +72,7 @@ class LiveWork:
             if self.stop.is_set():return False
             self.work=work
             self.targets={t for t in work.mem.values() if isinstance(t,str)}
-            for s in reversed(list(self.buffer)):work.add(s,'kag-activo',high=True,urgent=True)
+            for s,(origin,high,urgent) in reversed(list(self.buffer.items())):work.add(s,origin,high=high,urgent=urgent)
             self.buffer.clear();work.start();return True
     def register_options(self,labels):
         with self.guard:
@@ -98,7 +98,8 @@ class LiveWork:
                 self.urgent[s]=now
                 if len(self.urgent)>8000:self.urgent={k:v for k,v in self.urgent.items() if now-v<60}
             if self.work:self.work.add(s,origin,high,urgent)
-            elif urgent and len(self.buffer)<8192:self.buffer[s]=True
+            elif (high or urgent) and (s in self.buffer or len(self.buffer)<8192):
+                if not self.buffer.get(s,(None,False,False))[2] or urgent:self.buffer[s]=(origin,high,urgent)
     def lookup(self,s):
         with self.guard:
             src=self.choice_source(s)
@@ -231,7 +232,7 @@ def main():
                     stage="conectado" if nd.get("handshake") else (
                         "inicio sin puente" if safe_mode else "error de inicio" if nd.get("bridge_error") or session is None
                         else "buscando analizador" if nd.get("parser_loaded") else "sin conexión")
-                    info=(f'KIRIKIRI V0.16 · OPUS {c["opus"]}\n'
+                    info=(f'KIRIKIRI V0.17 · OPUS {c["opus"]}\n'
                           f'Inicio {elapsed/1000:.1f}s · {"JP 932" if use_locale or acp==932 else "CP "+str(acp)}\n'
                           f'Nativo · {route} · {stage}\n'
                           f'Reemplazos {nd.get("applied",0)} · opciones {nd.get("choices",0)}\n'
