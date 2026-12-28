@@ -116,19 +116,19 @@ class Catalog:
                         t=decode(script(p,rec)) or ''
                         if 'patch.xp3' in t.lower() and 'addAutoPath' in t:self.patch_enabled=True
                     except (ValueError,OSError,OverflowError):pass
-                if self.prefetch_only and ext in ('.tjs','.ks') and not other and not rec[1] and not rec[6] and rec[2]<=MAX_SCRIPT and not is_scene(name) and len(self.option_labels)<4000:
-                    try:self.option_labels.update(labels_from_display_tables(decode(script(p,rec)) or ''))
+                if self.prefetch_only and ext in ('.tjs','.ks') and not other and rec[1] in (0,0x80000000) and not rec[6] and rec[2]<=MAX_SCRIPT and not is_scene(name) and len(self.option_labels)<4000:
+                    try:self.option_labels.update(labels_from_display_tables(decode(script(p,rec,allow_plain_flag=True)) or ''))
                     except (OSError,ValueError,OverflowError):pass
                 if ext!='.ks':continue
                 self.stats['xp3_guiones']+=1
                 if key in names and names[key].casefold()!=name.casefold() and (rank(p)[0]==0 or name_rank.get(key)==rank(p)):blocked.add(key)
                 names[key]=name;name_rank[key]=rank(p)
-                if other or rec[1] or rec[6]:
+                if other or (rec[1] and not (self.prefetch_only and rec[1]==0x80000000)) or rec[6]:
                     self.stats['xp3_protegidos']+=1;archive.pop(key,None);continue
                 if not is_scene(name):continue
                 if rec[2]>MAX_SCRIPT or used+rec[2]>MAX_TOTAL:
                     self.stats['limite']+=1;archive.pop(key,None);continue
-                try:data=script(p,rec);used+=len(data)
+                try:data=script(p,rec,allow_plain_flag=self.prefetch_only);used+=len(data)
                 except (ValueError,OSError,OverflowError):
                     self.stats['xp3_integridad']+=1;archive.pop(key,None);continue
                 t=decode(data)
@@ -139,7 +139,7 @@ class Catalog:
         # Only flat patch when a standard loader is evidenced and no ambiguous
         # unrecognized package could override the same basename.
         self.scenes=loose
-        if archives and self.patch_enabled and self.patch_next and not uncertain:
+        if archives and self.patch_enabled and self.patch_next and not uncertain and not self.prefetch_only:
             loose_names={Path(s.rel).name.casefold() for s in loose}
             self.scenes.extend(s for k,s in archive.items() if k not in blocked and k not in loose_names)
         elif archive:
@@ -240,3 +240,4 @@ class Catalog:
             jwrite(journal,{'schema':'kiri-patch-v1','name':self.patch_next,'sha256':digest(dst)})
             counts['guiones_patch']=len(patch)
         return dict(counts)
+
