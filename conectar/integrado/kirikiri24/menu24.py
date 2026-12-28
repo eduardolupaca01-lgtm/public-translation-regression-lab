@@ -20,7 +20,7 @@ def apply(ui):
         b=one(b,'case 318,319,320,321,322,323: '+tail,'case 318,319,320,321,322,323,324: '+tail)
     c=p.read_text('utf8')
     c=one(c,'22:"LANCARSE"}\nfunc cnHuella','22:"LANCARSE",23:"KIRIKIRI"}\nfunc cnHuella')
-    c=one(c,'func cnDescription(i int)string{','func cnDescription(i int)string{\n if i==23{return "[IA_KIRIKIRI] Motor 24 · KiriKiri 2/Z · V0.15 experimental. Arranque original, puente KAG nativo con caché de escenas y avance rápido, OPUS local, memoria por juego, F10 muestra conexión y reemplazos. El texto se entrega al juego sin cuadros de traducción externos. Instala KiriKiri IA.exe. Las firmas y originales no se modifican. Shift inicia sin puente. Ctrl usa el idioma del sistema."}')
+    c=one(c,'func cnDescription(i int)string{','func cnDescription(i int)string{\n if i==23{return "[IA_KIRIKIRI] Motor 24 · KiriKiri 2/Z · V0.17 experimental. Arranque original, puente KAG nativo con caché de escenas y avance rápido, OPUS local, memoria por juego, F10 aislado del juego muestra conexión y reemplazos. El texto se entrega al juego sin cuadros de traducción externos. Instala KiriKiri IA.exe. Las firmas y originales no se modifican. Shift inicia sin puente. Ctrl usa el idioma del sistema."}')
     c=one(c,'info:=cnDetecta(p,ui.cnPage)','''if ui.cnPage==23{
  if info,e:=kiriProbe(p);e!=nil{iaNEXASLog(ui,"[IA_KIRIKIRI_NO_VERIFICADO] "+iaSafeInstallCode(e.Error()));iaSet(ui.nexasStatus,"No se verificó KiriKiri.");return}else{ui.nexasFile=p;ui.cnTab[7].status="Perfil KIRIKIRI detectado. Instala KiriKiri IA.exe.";iaNEXASLog(ui,"[IA_KIRIKIRI_DETECTADO] "+kiriSummary(info));iaSet(ui.nexasStatus,ui.cnTab[7].status);return}
  }
@@ -32,3 +32,4 @@ def apply(ui):
     for path,data in ((u,a),(t,b),(p,c),(n,d)):path.write_text(data,encoding='utf8')
     shutil.copyfile(HERE/'kirikiri_integrated_windows.go',ui/'kirikiri_integrated_windows.go')
     print('KIRIKIRI24_MENU_OVERLAY_OK',24)
+
