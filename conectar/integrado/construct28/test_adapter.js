@@ -1,0 +1,15 @@
+const fs=require("fs"),vm=require("vm"),assert=require("assert");
+let cfg={endpoint:"http://127.0.0.1:1",token:"test",seed:{"Options":"Opciones","Action":"Acción"}};
+let context={setInterval:()=>0,setTimeout:()=>0,clearTimeout:()=>{},AbortController,fetch:async()=>({ok:false})};context.globalThis=context;
+vm.runInNewContext(fs.readFileSync(__dirname+"/adapter.js","utf8").replace("__IA_CONFIG__",JSON.stringify(cfg)),context);
+let a=context.__iaConstructV1;
+let renderer={value:"",SetText(t){this.value=t},GetLengthInGraphemes(){return this.value.length},GetDrawMaxCharacterCount(){return 2},SetDrawMaxCharacterCount(n){this.max=n}};
+let w={_text:"Options",_characterSet:"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!? ",_spriteFontText:renderer,_runtime:{UpdateRender(){}},_typewriterEndTime:-1};
+assert.equal(a.text(w,w._text,"sprite"),"Opciones");assert.equal(w._text,"Options");
+w._text="Action";assert.equal(a.text(w,w._text,"sprite"),"Accion");assert.equal(w._text,"Action");
+let t={_text:"New notification",_rendererText:renderer,_runtime:{UpdateRender(){}},_typewriterEndTime:1,_typewriterLength:16};
+assert.equal(a.text(t,t._text,"text"),"New notification");
+a.ingest({results:[["New notification","Nueva notificación"]]});
+assert.equal(renderer.value,"Nueva notificación");assert.equal(t._text,"New notification");assert.equal(t._typewriterLength,18);assert.equal(a.counts.refreshed,1);
+a.ingest({original:true});assert.equal(renderer.value,"New notification");
+console.log("CONSTRUCT_NATIVE_LOGIC_TYPEWRITER_REFRESH_GLYPH_FALLBACK_OK");
