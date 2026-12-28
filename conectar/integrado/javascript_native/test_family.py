@@ -19,7 +19,7 @@ def main():
             files={'package.json':json.dumps({'main':folder+'/main.js'}).encode(),
                 folder+'/main.js':b'const {BrowserWindow}=require("electron"); window.loadFile("index.html");',
                 folder+'/index.html':b'<script src="lib/pixi.js"></script>',
-                folder+'/lib/pixi.js':b'/* PixiJS */ PIXI.Text = function(){};',
+                folder+'/lib/pixi.js':b'/* pixi.js | PIXIJS */ PIXI.Text = function(){};',
                 folder+'/data/story.js':b'const scene = {text:"Welcome to town.", choice:"Open the gate."};'}
             make(p,files);a=Asar(p);assert a.pages()==(folder+'/index.html',)
             assert a.get(folder+'/data/story.js')==files[folder+'/data/story.js']
@@ -32,3 +32,4 @@ def main():
         except (ValueError,struct.error):pass
     print('ASAR_FAMILY_TWO_LAYOUTS_AND_REJECTION_OK')
 if __name__=='__main__':main()
+
