@@ -24,7 +24,7 @@ import (
 var kirikiriLauncherBytes []byte
 const kiriEntry="KiriKiri IA.exe"
 const kiriReceipt=".ia-kirikiri-install-v1"
-const kiriRevision="kirikiri-v0.16"
+const kiriRevision="kirikiri-v0.17"
 const kiriV03SHA="22bb034f2b7974e0ef115a4dc8845f30cb409295cf55d81a05955a7ecc235a84"
 const kiriV02SHA="feaa6097f7ed949375c6996238d3e5d91b490ab5dfffcdd2a080150f40b128d4"
 const kiriV01SHA="8cea77abd67516e879487996f26ba15b6fe51f2dfd15ec049cbfd384371eac72"
@@ -65,7 +65,7 @@ func kiriProbe(game string)(kiriInfo,error){
  if out.XP3==0&&out.Loose==0{return out,errors.New("IA_KIRIKIRI_RECURSOS_NO_VERIFICADOS")}
  return out,nil
 }
-func kiriSummary(p kiriInfo)string{suffix:="";if p.ScriptProtected>0{suffix=fmt.Sprintf(" · scripts XP3 marcados=%d (se verifica texto e integridad durante el arranque)",p.ScriptProtected)};if p.IndexUnknown>0{suffix+=fmt.Sprintf(" · índices sin verificar=%d",p.IndexUnknown)};return fmt.Sprintf("%s · XP3=%d · KS sueltos=%d · firmas raíz=%d. V0.16. Reemplazo nativo en KAG y analizadores compatibles. F10 muestra el diagnóstico. Originales intactos.",p.Family,p.XP3,p.Loose,p.Signed)+suffix}
+func kiriSummary(p kiriInfo)string{suffix:="";if p.ScriptProtected>0{suffix=fmt.Sprintf(" · scripts XP3 marcados=%d (se verifica texto e integridad durante el arranque)",p.ScriptProtected)};if p.IndexUnknown>0{suffix+=fmt.Sprintf(" · índices sin verificar=%d",p.IndexUnknown)};return fmt.Sprintf("%s · XP3=%d · KS sueltos=%d · firmas raíz=%d. V0.17. Reemplazo nativo en KAG y analizadores compatibles. F10 muestra el diagnóstico. Originales intactos.",p.Family,p.XP3,p.Loose,p.Signed)+suffix}
 
 func kiriClosed(game string)error{
  h,_,e:=probeKernel32.NewProc("CreateToolhelp32Snapshot").Call(2,0)
@@ -103,7 +103,7 @@ func kiriInstall(game string)(string,error){
  if _,x:=os.Lstat(pp);x==nil{
   if !chimeRegular(pp){return "",errors.New("IA_KIRIKIRI_ENTRADA_AJENA")}
   h:=chimeFileHash(pp)
-  if h==chimeSHA(kirikiriLauncherBytes){installed=true}else if h==kiriV01SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.1"}else if h==kiriV02SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.2"}else if h==kiriV03SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.3"}else if h==kiriV04SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.4"}else if h==kiriV05SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.5"}else if h==kiriV06SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.6"}else if h==kiriV07SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.7"}else if h==kiriV08SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.8"}else if h==kiriV09SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.9"}else if h==kiriV10SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.10"}else if h==kiriV11SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.11"}else if h==kiriV12SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.12"}else if h==kiriV13SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.13"}else if h==kiriV14SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.14"}else if h==kiriV15SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.15"}else{return "",errors.New("IA_KIRIKIRI_ENTRADA_AJENA")}
+  if h==chimeSHA(kirikiriLauncherBytes){installed=true}else if h==kiriV01SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.1"}else if h==kiriV02SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.2"}else if h==kiriV03SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.3"}else if h==kiriV04SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.4"}else if h==kiriV05SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.5"}else if h==kiriV06SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.6"}else if h==kiriV07SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.7"}else if h==kiriV08SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.8"}else if h==kiriV09SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.9"}else if h==kiriV10SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.10"}else if h==kiriV11SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.11"}else if h==kiriV12SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.12"}else if h==kiriV13SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.13"}else if h==kiriV14SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.14"}else if h==kiriV15SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.15"}else if h==kiriV16SHA{upgrade=true;priorHash=h;priorRev="kirikiri-v0.16"}else{return "",errors.New("IA_KIRIKIRI_ENTRADA_AJENA")}
  }else if !os.IsNotExist(x){return "",x}
  if _,x:=os.Lstat(rp);x==nil{
   if !chimeRegular(rp){return "",errors.New("IA_KIRIKIRI_RECIBO_AJENO")}
@@ -142,7 +142,7 @@ func kiriReport(game string)string{
 }
 func kiriStart(ui *iaUI){
  if !ui.nexasActive||ui.nexasFile==""||ui.busy{return}
- q:="Cierra el juego. Se instalará KiriKiri IA.exe con OPUS local. V0.16 abre el original sin esperar OPUS ni crear copia. El juego muestra las traducciones en su propia interfaz. Si el juego no admite la conexión, se mantiene el original. F10 muestra el estado y los reemplazos. Compatibilidad japonesa por proceso para programas ANSI x86, usando Locale Emulator local (sin cambiar Windows). Detecta juegos antiguos incluso con nombre latino. Ctrl al abrir usa el idioma del sistema. Mantén Shift al abrir para iniciar sin puente. No se alteran EXE, XP3 ni firmas. Las copias y partidas anteriores se conservan. Prueba primero una partida nueva. ¿Continuar?"
+ q:="Cierra el juego. Se instalará KiriKiri IA.exe con OPUS local. V0.17 abre el original sin esperar OPUS ni crear copia. El juego muestra las traducciones en su propia interfaz. Si el juego no admite la conexión, se mantiene el original. F10 muestra el estado y los reemplazos. Compatibilidad japonesa por proceso para programas ANSI x86, usando Locale Emulator local (sin cambiar Windows). Detecta juegos antiguos incluso con nombre latino. Ctrl al abrir usa el idioma del sistema. Mantén Shift al abrir para iniciar sin puente. No se alteran EXE, XP3 ni firmas. Las copias y partidas anteriores se conservan. Prueba primero una partida nueva. ¿Continuar?"
  yes,_,_:=iaUser32.NewProc("MessageBoxW").Call(ui.hwnd,uintptr(unsafe.Pointer(iaUTF16(q))),uintptr(unsafe.Pointer(iaUTF16("Servidor · KIRIKIRI"))),0x24|0x100)
  if yes!=6{return}
  game:=ui.nexasFile;ui.busy=true;ui.nexasOutput="";iaRefreshNEXAS(ui);iaSet(ui.nexasStatus,"Verificando perfil y OPUS local...")
