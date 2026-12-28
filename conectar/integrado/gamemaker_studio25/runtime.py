@@ -1,5 +1,5 @@
 """GameMaker Studio live rendering pilot. All game resources remain untouched."""
-import ctypes,hashlib,json,os,re,secrets,struct,subprocess,sys,time
+import mmap,ctypes,hashlib,json,os,re,secrets,struct,subprocess,sys,time
 from pathlib import Path
 import catalog as c
 import translate as opus
@@ -22,7 +22,7 @@ def verify():
     if r.get('schema')!='ia-gamemaker-studio-v2' or r.get('revision')!=c.REV or r.get('motor')!=25 or r.get('launcher_sha256')!=c.filehash(launcher):raise ValueError('STUDIO_RECEIPT')
     if not isinstance(name,str) or Path(name).name!=name or any(x in name for x in '/\\:') or not name.lower().endswith('.exe'):raise ValueError('STUDIO_EXE')
     game=root/name
-    if r.get('game_sha256')!=c.EXE_PIN or r.get('data_sha256')!=c.DATA_PIN or c.filehash(game)!=c.EXE_PIN or c.filehash(root/'data.win')!=c.DATA_PIN:raise ValueError('STUDIO_PROFILE_CHANGED')
+    if not c.regular(game) or not c.regular(root/'data.win') or c.filehash(game)!=r.get('game_sha256') or c.filehash(root/'data.win')!=r.get('data_sha256'):raise ValueError('STUDIO_PROFILE_CHANGED')
     for p in psutil.process_iter(['exe']):
         try:
             if p.info['exe'] and Path(p.info['exe']).resolve()==game:raise ValueError('CIERRA_EL_JUEGO_PRIMERO')
@@ -80,7 +80,10 @@ def run():
         if ctypes.windll.user32.GetAsyncKeyState(0x10)&0x8000:
             reset_dll_directory();subprocess.Popen([str(game)],cwd=root,env=clean_environment());return 0
         token=secrets.token_hex(16);mp=side/f'map-{token}.bin';req=side/f'requests-{token}.bin';status=side/f'native-{token}.json'
-        begin=time.monotonic();rows,chars,font_count,code_count=c.inventory(read(root/'data.win',64<<20));selected=list(dict.fromkeys(s for s in rows if c.candidate(s)))
+        begin=time.monotonic()
+        with (root/'data.win').open('rb') as f, mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ) as mm:
+            rows,chars,font_count,code_count=c.inventory(mm)
+        selected=list(dict.fromkeys(s for s in rows if c.candidate(s)))
         warm=side/'prepared-v2'
         q=opus.Work(side,worker);lm=LiveMap(q,chars,selected,mp);q.start();ready=lm.refresh()
         first=not c.regular(warm)
@@ -114,7 +117,7 @@ def run():
             try:native=json.loads(read(status,65536))
             except (OSError,ValueError):pass
             p=q.count();report(side,state='jugando',native=native,start=start,initial_seconds=elapsed,first_launch=first,total=len(rows),candidates=len(lm.rows),ready=ready,ascii_folded=lm.folded,fonts=font_count,code=code_count,opus=p)
-            if hud:hud.tick(pid,f'GAME MAKER V2 · STUDIO VM x64\nOPUS {p["opus"]} · inicio {elapsed}s\nNativo: {native.get("hooks",0)}/12 · attach {start.get("attach")}\nListos {ready}/{len(lm.rows)} · pendientes {p["pending"]}\nLeidos {native.get("seen",0)} · aplicados {native.get("applied",0)}\nSin cache {native.get("missing",0)} · glifos ASCII {lm.folded}\nEXE original · F10 · sin cajas externas')
+            if hud:hud.tick(pid,f'GAME MAKER V3 · STUDIO VM x64\nOPUS {p["opus"]} · inicio {elapsed}s\nNativo: {native.get("hooks",0)}/12 · attach {start.get("attach")}\nListos {ready}/{len(lm.rows)} · pendientes {p["pending"]}\nLeidos {native.get("seen",0)} · aplicados {native.get("applied",0)}\nSin cache {native.get("missing",0)} · glifos ASCII {lm.folded}\nEXE original · F10 · sin cajas externas')
             time.sleep(.25)
         report(side,state='cerrado',native=native,exit_code=proc.returncode,ready=ready,opus=q.count())
         return 0
@@ -131,3 +134,4 @@ def main():
     try:return run()
     except Exception as e:ctypes.windll.user32.MessageBoxW(None,str(e),'IA Traductora | GAME MAKER',0x10);return 1
 if __name__=='__main__':sys.exit(main())
+
