@@ -158,7 +158,7 @@ class Session:
         self.hud_lines=()
         self.hud_serial=0
         write(self.path/'hud.txt',encode('off'))
-        self.button_stamp=None;self.graphics=None;self.known={};self.seen=set();self.pending={};self.written=set();self.preloaded=set();self.locations={};self.orders={};self.response_count=0;self.prefetch_count=0;self.scene_count=0;self.choices=0;self.rejected=0;self.errors=0;self.stop=threading.Event();self.stats={}
+        self.button_stamp=None;self.graphics=None;self.known={};self.seen=set();self.pending={};self.unpublished=collections.deque();self.unpublished_set=set();self.written=set();self.preloaded=set();self.locations={};self.orders={};self.response_count=0;self.prefetch_count=0;self.scene_count=0;self.choices=0;self.rejected=0;self.errors=0;self.stop=threading.Event();self.stats={}
     def set_hud(self,active,expanded,info):
         lines=['IA Traductora | KIRIKIRI | F10'] if active else []
         if active and expanded:lines.extend(v[:80] for v in info.splitlines()[:13] if v)
@@ -185,7 +185,7 @@ class Session:
     def enqueue(self,k,src,urgent=False):
         if k in self.written or k in self.preloaded:return
         if k in self.pending and not urgent:return
-        self.live.add(src,'kag-visible' if urgent else 'kag-prefetch',high=True,urgent=True,force=urgent)
+        self.live.add(src,'kag-visible' if urgent else 'kag-prefetch',high=True,urgent=urgent,force=urgent)
         self.pending[k]=(src,urgent,time.monotonic())
         if not urgent:self.prefetch_count+=1
     def prefetch(self,name,start=0,limit=48):
@@ -215,7 +215,10 @@ class Session:
             target=self.lookup(v)
             if valid_target(v,target):
                 self.preloaded.add(k);self.pending.pop(k,None)
-            else:target='~'
+            else:
+                target='~'
+                if k not in self.unpublished_set and len(self.unpublished)<8192:
+                    self.unpublished.append(k);self.unpublished_set.add(k)
             rows.extend((k,v,target))
         self.prefetch(n)
         write(p.with_suffix('.map'),encode('\r\n'.join(rows)))
@@ -250,6 +253,20 @@ class Session:
                 write(self.path/'answers'/(k+'.txt'),encode(value))
                 self.written.add(k);self.response_count+=1;self.pending.pop(k,None)
             elif time.monotonic()-started>30:self.pending.pop(k,None)
+        # Late results are published before display, not only after a
+        # dialogue explicitly asks for them. Bounded round-robin checks.
+        for _ in range(min(32,len(self.unpublished))):
+            k=self.unpublished.popleft()
+            if k in self.written or k in self.preloaded:
+                self.unpublished_set.discard(k);continue
+            src=self.known.get(k)
+            if src is None:self.unpublished_set.discard(k);continue
+            value=self.lookup(src)
+            if valid_target(src,value):
+                write(self.path/'answers'/(k+'.txt'),encode(value))
+                self.written.add(k);self.response_count+=1
+                self.pending.pop(k,None);self.unpublished_set.discard(k)
+            else:self.unpublished.append(k)
     def step(self):
         if hasattr(self,"direct"):
             parser11.service(self)
@@ -279,8 +296,8 @@ class Session:
         state=self.path/'state.txt'
         if state.is_file():
             try:
-                vals=self.read_input(state,256).splitlines()
-                if len(vals) in (8,9,14,18) and all(x.isdigit() for x in vals):self.stats=dict(zip(('scenes','transformed','applied','choices','fallback','errors','scene_cache_hits','wait_ms','graphics_applied','graphics_matched','graphics_errors','hud_active','hud_errors','hud_ticks','hud_w','hud_h','screen_w','screen_h'),map(int,vals)))
+                vals=self.read_input(state,512).splitlines()
+                if len(vals) in (8,9,14,18,21) and all(x.isdigit() for x in vals):self.stats=dict(zip(('scenes','transformed','applied','choices','fallback','errors','scene_cache_hits','wait_ms','graphics_applied','graphics_matched','graphics_errors','hud_active','hud_errors','hud_ticks','hud_w','hud_h','screen_w','screen_h','lookup_errors','notify_errors','wait_errors'),map(int,vals)))
             except (OSError,ValueError):pass
     def loop(self):
         while not self.stop.is_set():
