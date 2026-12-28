@@ -4,6 +4,8 @@ package main
 
 import (
  "bytes"
+ "compress/zlib"
+ "unicode/utf16"
  _ "embed"
  "encoding/binary"
  "encoding/json"
@@ -27,7 +29,7 @@ const kiriV03SHA="22bb034f2b7974e0ef115a4dc8845f30cb409295cf55d81a05955a7ecc235a
 const kiriV02SHA="feaa6097f7ed949375c6996238d3e5d91b490ab5dfffcdd2a080150f40b128d4"
 const kiriV01SHA="8cea77abd67516e879487996f26ba15b6fe51f2dfd15ec049cbfd384371eac72"
 
-type kiriInfo struct {Family string; XP3, Signed, Loose int}
+type kiriInfo struct {Family string; XP3, Signed, Loose int; ScriptReadable, ScriptProtected, IndexUnknown int}
 func kiriSafeDir(path string)bool{
  st,e:=os.Lstat(path);if e!=nil||!st.IsDir()||st.Mode()&os.ModeSymlink!=0{return false}
  ptr,e:=syscall.UTF16PtrFromString(path);if e!=nil{return false}
@@ -54,7 +56,7 @@ func kiriProbe(game string)(kiriInfo,error){
   if strings.HasSuffix(n,".xp3")&&!x.IsDir(){
    p:=filepath.Join(root,x.Name());if !chimeRegular(p){continue}
    h,e:=os.Open(p);if e!=nil{continue};buf:=make([]byte,11);_,e=io.ReadFull(h,buf);h.Close()
-   if e==nil&&bytes.Equal(buf,[]byte{'X','P','3',13,10,32,10,26,139,103,1}){out.XP3++}
+   if e==nil&&bytes.Equal(buf,[]byte{'X','P','3',13,10,32,10,26,139,103,1}){out.XP3++;a,b,ok:=kiriScriptIndex(p);out.ScriptReadable+=a;out.ScriptProtected+=b;if !ok{out.IndexUnknown++}}
   }
  }
  for _,d:=range []string{root,filepath.Join(root,"data"),filepath.Join(root,"data","scenario"),filepath.Join(root,"scenario")}{
@@ -63,7 +65,7 @@ func kiriProbe(game string)(kiriInfo,error){
  if out.XP3==0&&out.Loose==0{return out,errors.New("IA_KIRIKIRI_RECURSOS_NO_VERIFICADOS")}
  return out,nil
 }
-func kiriSummary(p kiriInfo)string{return fmt.Sprintf("%s · XP3=%d · KS sueltos=%d · firmas raíz=%d. V0.15. Reemplazo nativo en KAG y analizadores compatibles. F10 muestra el diagnóstico. Originales intactos.",p.Family,p.XP3,p.Loose,p.Signed)}
+func kiriSummary(p kiriInfo)string{suffix:="";if p.ScriptProtected>0{suffix=fmt.Sprintf(" · scripts XP3 protegidos=%d (puente nativo pendiente de verificar)",p.ScriptProtected)};if p.IndexUnknown>0{suffix+=fmt.Sprintf(" · índices sin verificar=%d",p.IndexUnknown)};return fmt.Sprintf("%s · XP3=%d · KS sueltos=%d · firmas raíz=%d. V0.15. Reemplazo nativo en KAG y analizadores compatibles. F10 muestra el diagnóstico. Originales intactos.",p.Family,p.XP3,p.Loose,p.Signed)+suffix}
 
 func kiriClosed(game string)error{
  h,_,e:=probeKernel32.NewProc("CreateToolhelp32Snapshot").Call(2,0)
@@ -149,4 +151,27 @@ func kiriStart(ui *iaUI){
   defer func(){if recover()!=nil{result="IA_KIRIKIRI_INSTALACION_FALLO";out=""};ui.mu.Lock();ui.nexasResult=result;ui.nexasPendingOutput=out;ui.mu.Unlock();iaPostMessage.Call(ui.hwnd,iaWMNEXASDone,0,0)}()
   var e error;out,e=kiriInstall(game);if e==nil{result="IA_KIRIKIRI_ENTRADA_LISTA"}else{result=iaSafeInstallCode(e.Error())}
  }()
+}
+
+
+// Inspect only the public XP3 directory, not the protected payloads.
+// Unknown formats leave the existing KiriKiri runtime and originals intact.
+func kiriScriptIndex(path string)(int,int,bool){
+ f,e:=os.Open(path);if e!=nil{return 0,0,false};defer f.Close();st,e:=f.Stat();if e!=nil{return 0,0,false}
+ var first [19]byte;if _,e=io.ReadFull(f,first[:]);e!=nil{return 0,0,false};u:=binary.LittleEndian;off:=u.Uint64(first[11:]);size:=uint64(st.Size());seen:=map[uint64]bool{};total:=0;clear,protected:=0,0
+ chunks:=func(data []byte,visit func(string,[]byte)bool)bool{for len(data)>0{if len(data)<12{return false};n:=u.Uint64(data[4:12]);if n>uint64(len(data)-12){return false};if !visit(string(data[:4]),data[12:12+int(n)]){return false};data=data[12+int(n):]};return true}
+ for{
+  if off<19||off>=size||seen[off]||len(seen)>=64{return clear,protected,false};seen[off]=true
+  if _,e=f.Seek(int64(off),io.SeekStart);e!=nil{return clear,protected,false}
+  var h [9]byte;if _,e=io.ReadFull(f,h[:]);e!=nil{return clear,protected,false};flag,n:=h[0],u.Uint64(h[1:]);if flag&127>1||n>64<<20{return clear,protected,false}
+  raw:=n
+  if flag&1!=0{var b [8]byte;if _,e=io.ReadFull(f,b[:]);e!=nil{return clear,protected,false};raw=u.Uint64(b[:]);if raw>64<<20{return clear,protected,false}}
+  if raw>uint64((64<<20)-total){return clear,protected,false}
+  b:=make([]byte,int(n));if _,e=io.ReadFull(f,b);e!=nil{return clear,protected,false}
+  if flag&1!=0{z,e:=zlib.NewReader(bytes.NewReader(b));if e!=nil{return clear,protected,false};b,e=io.ReadAll(io.LimitReader(z,int64(raw)+1));z.Close();if e!=nil||uint64(len(b))!=raw{return clear,protected,false}}
+  total+=len(b)
+  if !chunks(b,func(tag string,v []byte)bool{if tag!="File"{return true};return chunks(v,func(kind string,x []byte)bool{if kind!="info"{return true};if len(x)<22{return false};n:=int(u.Uint16(x[20:]));if n>4096||22+n*2>len(x){return false};name:=make([]uint16,n);for i:=range name{name[i]=u.Uint16(x[22+i*2:])};ext:=strings.ToLower(filepath.Ext(string(utf16.Decode(name))));if ext==".ks"||ext==".tjs"||ext==".scn"{if u.Uint32(x)!=0{protected++}else{clear++}};return true})}){return clear,protected,false}
+  if flag&128==0{break};var x [8]byte;if _,e=io.ReadFull(f,x[:]);e!=nil{return clear,protected,false};off=u.Uint64(x[:])
+ }
+ return clear,protected,true
 }
