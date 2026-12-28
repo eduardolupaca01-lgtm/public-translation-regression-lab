@@ -5,7 +5,7 @@ import catalog as c
 import translate as opus
 BUNDLE=Path(getattr(sys,'_MEIPASS',Path(__file__).resolve().parent));FLAG=0x08000000 if os.name=='nt' else 0
 # Preserve numerical placeholders, tag delimiters, control codes and newlines.
-opus.CONTROL=re.compile(r'(\[[^\]\r\n]{1,100}\]|(?<!\w)[+-]?\d+(?:[.,]\d+)*(?:%)?(?!\w)|'+opus.CONTROL.pattern[1:-1]+r')')
+opus.CONTROL=re.compile(r'(\[[^\]\r\n]{1,100}\]|#(?![A-Za-z_][A-Za-z_0-9]*\()|(?<!\w)[+-]?\d+(?:[.,]\d+)*(?:%)?(?!\w)|'+opus.CONTROL.pattern[1:-1]+r')')
 opus.DICTIONARY.update({'New game':'Nueva partida','Start Game':'Iniciar partida','Main Menu':'Menú principal','Inventory':'Inventario','Health':'Salud','Energy':'Energía','Stamina':'Resistencia','Strength':'Fuerza','Speed':'Velocidad','Controls':'Controles','Notifications':'Notificaciones','Credits':'Créditos','Pause':'Pausa','Resume':'Continuar','Close':'Cerrar','Buy':'Comprar','Sell':'Vender','Equip':'Equipar','Use':'Usar','Talk':'Hablar','Rest':'Descansar','Sleep':'Dormir','Leave':'Salir','Day':'Día','Night':'Noche','Money':'Dinero','Experience':'Experiencia','Quest':'Misión','Quests':'Misiones'})
 def read(p,limit):
     if not c.regular(p) or p.stat().st_size>limit:raise ValueError('STUDIO_FILE')
@@ -45,10 +45,19 @@ def acquisition(side):
         raise ValueError('STUDIO_ALREADY_ACTIVE')
     return k,h
 class LiveMap:
-    def __init__(self,work,chars,rows,path):
+    def __init__(self,work,chars,rows,path,edge=False,eligible=None,first_scenes=()):
         self.work=work;self.chars=chars;self.rows=dict.fromkeys(rows);self.resolved={};self.path=path;self.last=None;self.folded=0
-        for s in sorted(self.rows,key=lambda s:(s not in opus.DICTIONARY, len(s)>100)):
-            self.work.add(s,'inventory',high=s in opus.DICTIONARY or len(s)<30)
+        self.early=[s for s in (self.rows if eligible is None else eligible) if edge and s in self.rows and c.edge_dialogue(s)]
+        self.early_blob=bytearray(struct.pack('<I',len(self.early)))
+        for s in self.early:
+            raw=s.encode('utf8');self.early_blob.extend(struct.pack('<I',len(raw))+raw)
+        # First-scene candidates in original catalog order come before
+        # thousands of short menu variants. The visible parser can promote
+        # later paragraphs without waiting for the rest of the catalog.
+        first=list(dict.fromkeys(list(first_scenes)+self.early[:200]))[:500]
+        order={s:i for i,s in enumerate(first)}
+        for s in sorted(self.rows,key=lambda s:(s not in opus.DICTIONARY, s not in order, order.get(s,100000) if edge else len(s)>100)):
+            self.work.add(s,'inventory',high=s in opus.DICTIONARY or s in order or (len(s)<30 and not edge))
     def add(self,s):
         if s in self.rows:
             if s not in self.resolved:self.work.add(s,'visible',high=True,urgent=True)
@@ -66,8 +75,9 @@ class LiveMap:
             if len(d.encode('utf8'))>16384 or not d.strip():continue
             self.folded+=d!=t;self.resolved[s]=d
         pairs=[(s.encode('utf8'),t.encode('utf8')) for s,t in self.resolved.items() if s!=t]
-        b=bytearray(b'IAGMS2\0\0'+struct.pack('<I',len(pairs)))
+        b=bytearray(b'IAGMS3\0\0'+struct.pack('<I',len(pairs)))
         for s,t in pairs:b.extend(struct.pack('<II',len(s),len(t))+s+t)
+        b.extend(self.early_blob)
         if len(b)>32<<20:raise ValueError('STUDIO_MAP_LIMIT')
         h=hashlib.sha256(b).digest()
         if self.last!=h:opus.atomic(self.path,b);self.last=h
@@ -83,10 +93,11 @@ def run():
         begin=time.monotonic()
         with (root/'data.win').open('rb') as f, mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ) as mm:
             rows,chars,font_count,code_count=c.inventory(mm)
+            eligible,initial=c.edge_plan(mm,rows) if c.edge_family(rows) else ([],[])
         if not set(map(ord,'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'))<=chars:raise ValueError('STUDIO_FONT_LATIN_NO_VERIFICADO')
         selected=list(dict.fromkeys(s for s in rows if c.candidate(s)))
         warm=side/'prepared-v2'
-        q=opus.Work(side,worker);lm=LiveMap(q,chars,selected,mp);q.start();ready=lm.refresh()
+        edge=c.edge_family(rows);q=opus.Work(side,worker);lm=LiveMap(q,chars,selected,mp,edge=edge,eligible=eligible,first_scenes=initial);q.start();ready=lm.refresh()
         first=not c.regular(warm)
         if first:
             while time.monotonic()-begin<15 and q.count()['pending'] and not q.count()['opus'].startswith('worker-error'):
@@ -94,7 +105,7 @@ def run():
         ready=lm.refresh()
         if q.count()["opus"]=="ready" or not q.count()["pending"]:opus.atomic(warm,b'v2\n')
         elapsed=round(time.monotonic()-begin,2)
-        env=dict(clean_environment(),IA_GMS_SIDE=str(side),IA_GMS_TOKEN=token)
+        env=dict(clean_environment(),IA_GMS_SIDE=str(side),IA_GMS_TOKEN=token,IA_GMS_EDGEVN="1" if edge else "0")
         reset_dll_directory();proc=subprocess.Popen([str(BUNDLE/'studio-launch.exe'),str(game),str(BUNDLE/'studio-native.dll')],cwd=root,env=env,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,creationflags=FLAG)
         start=json.loads(proc.stdout.readline(4096));pid=start.get('pid',0)
         if not pid:raise ValueError('STUDIO_LAUNCH')
@@ -117,10 +128,10 @@ def run():
             ready=lm.refresh()
             try:native=json.loads(read(status,65536))
             except (OSError,ValueError):pass
-            p=q.count();report(side,state='jugando',native=native,start=start,initial_seconds=elapsed,first_launch=first,total=len(rows),candidates=len(lm.rows),ready=ready,ascii_folded=lm.folded,fonts=font_count,code=code_count,opus=p)
-            if hud:hud.tick(pid,f'GAME MAKER V3 · STUDIO VM x64\nOPUS {p["opus"]} · inicio {elapsed}s\nNativo: {native.get("hooks",0)}/12 · attach {start.get("attach")}\nListos {ready}/{len(lm.rows)} · pendientes {p["pending"]}\nLeidos {native.get("seen",0)} · aplicados {native.get("applied",0)}\nSin cache {native.get("missing",0)} · glifos ASCII {lm.folded}\nEXE original · F10 · sin cajas externas')
+            p=q.count();report(side,state='jugando',native=native,hud=hud.diagnostics() if hud else {},edgevn=edge,early_catalog=len(lm.early),start=start,initial_seconds=elapsed,first_launch=first,total=len(rows),candidates=len(lm.rows),ready=ready,ascii_folded=lm.folded,fonts=font_count,code=code_count,opus=p)
+            if hud:hud.tick(pid,f'GAME MAKER V3.2 · STUDIO VM x64\nOPUS {p["opus"]} · inicio {elapsed}s\nNativo: {native.get("hooks",0)}/12 · attach {start.get("attach")}\nEdgeVN: {native.get("paragraph_hooks",0)}/2 · parrafos {native.get("paragraph_applied",0)}\nListos {ready}/{len(lm.rows)} · pendientes {p["pending"]}\nLeidos {native.get("seen",0)} · aplicados {native.get("applied",0)}\nSin cache {native.get("missing",0)} · glifos ASCII {lm.folded}\nEXE original · F10 · sin cajas externas')
             time.sleep(.25)
-        report(side,state='cerrado',native=native,exit_code=proc.returncode,ready=ready,opus=q.count())
+        report(side,state='cerrado',native=native,hud=hud.diagnostics() if hud else {},edgevn=edge,early_catalog=len(lm.early),exit_code=proc.returncode,ready=ready,opus=q.count())
         return 0
     finally:
         if hud:hud.close()
@@ -135,4 +146,5 @@ def main():
     try:return run()
     except Exception as e:ctypes.windll.user32.MessageBoxW(None,str(e),'IA Traductora | GAME MAKER',0x10);return 1
 if __name__=='__main__':sys.exit(main())
+
 
