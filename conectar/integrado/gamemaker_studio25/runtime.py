@@ -83,6 +83,7 @@ def run():
         begin=time.monotonic()
         with (root/'data.win').open('rb') as f, mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ) as mm:
             rows,chars,font_count,code_count=c.inventory(mm)
+        if not set(map(ord,'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'))<=chars:raise ValueError('STUDIO_FONT_LATIN_NO_VERIFICADO')
         selected=list(dict.fromkeys(s for s in rows if c.candidate(s)))
         warm=side/'prepared-v2'
         q=opus.Work(side,worker);lm=LiveMap(q,chars,selected,mp);q.start();ready=lm.refresh()
