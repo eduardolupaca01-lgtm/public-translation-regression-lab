@@ -60,9 +60,10 @@ def index(path):
    result.append((name,flags,raw,packed,segs,adlr,tuple(k.hex() for k in fields if k not in (b'info',b'segm',b'adlr',b'time'))))
  return result,unknown
 
-def script(path,rec):
+def script(path,rec,allow_plain_flag=False):
  name,flags,raw,packed,segs,adlr,other=rec
- if flags!=0 or other or raw>MAX_SCRIPT or len(adlr)!=4:raise ValueError('PROTECTED_OR_UNKNOWN')
+ marked=flags==0x80000000
+ if (flags!=0 and not (allow_plain_flag and marked and name.lower().endswith(('.ks','.tjs')))) or other or raw>MAX_SCRIPT or len(adlr)!=4:raise ValueError('PROTECTED_OR_UNKNOWN')
  out=bytearray()
  with path.open('rb') as f:
   for fl,p,r,z in segs:
@@ -70,6 +71,14 @@ def script(path,rec):
    checked(fl==1 or r==z)
    f.seek(p);b=exact(f,z);out.extend(inflated(b,r) if fl else b)
  checked(len(out)==raw and zlib.adler32(out)&0xffffffff==int.from_bytes(adlr,'little'))
+ if marked:
+  # Some archives mark every entry yet store ordinary, checksum-valid
+  # UTF-16 scripts. This is read-only anticipation/feature detection, not
+  # decryption or permission to write a patch. Reject binary/garbled data.
+  if not out.startswith((b'\xff\xfe',b'\xfe\xff')):raise ValueError('PROTECTED_OR_UNKNOWN')
+  try:t=bytes(out).decode('utf-16','strict')
+  except UnicodeError:raise ValueError('PROTECTED_OR_UNKNOWN') from None
+  if not t.strip() or any(ord(c)<32 and c not in '\r\n\t' for c in t):raise ValueError('PROTECTED_OR_UNKNOWN')
  return bytes(out)
 
 def safe_name(name):
@@ -99,3 +108,4 @@ def write_patch(path,entries):
  if unknown or len(rows)!=len(entries):raise ValueError("PATCH_VERIFY")
  for row,expected in zip(rows,entries):
   if row[0]!=expected[0] or script(Path(path),row)!=expected[1]:raise ValueError("PATCH_VERIFY")
+
