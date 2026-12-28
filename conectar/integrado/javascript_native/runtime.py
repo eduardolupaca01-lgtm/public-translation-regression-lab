@@ -137,6 +137,7 @@ def main():
             try:
                 if p.info['exe'] and Path(p.info['exe']).resolve()==exe.resolve():raise ValueError('CIERRA_EL_JUEGO_PRIMERO')
             except (psutil.NoSuchProcess,psutil.AccessDenied,OSError):pass
+        ctypes.windll.kernel32.SetDllDirectoryW(None)
         if ctypes.windll.user32.GetAsyncKeyState(0x10)&0x8000:
             subprocess.Popen([str(exe)],cwd=root);return 0
         with socket.socket() as s:s.bind(('127.0.0.1',0));port=s.getsockname()[1]

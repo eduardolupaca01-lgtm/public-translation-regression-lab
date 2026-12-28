@@ -10,6 +10,7 @@ import (
  "os"
  "path/filepath"
  "regexp"
+ "strings"
  "unsafe"
 )
 
@@ -23,7 +24,7 @@ var jsTypedScene=regexp.MustCompile(`^v[0-9_]+\.json$`)
 func jsTypedProbe(game string)(jsTypedPlan,error){
  var out jsTypedPlan
  fail:=fmt.Errorf("IA_JAVASCRIPT_ELECTRON_NO_VERIFICADO")
- if tyranoNativePE(game)!=nil{return out,fail}
+ if strings.HasSuffix(strings.ToLower(filepath.Base(game))," ia.exe")||tyranoNativePE(game)!=nil{return out,fail}
  root:=filepath.Join(filepath.Dir(game),"resources","app")
  for _,p:=range []string{filepath.Dir(root),root,filepath.Join(root,"static"),filepath.Join(root,"static","json")}{if !kiriSafeDir(p){return out,fail}}
  read:=func(n string,max int64)([]byte,error){p:=filepath.Join(root,filepath.FromSlash(n));if !chimeRegular(p){return nil,fail};s,e:=os.Stat(p);if e!=nil||s.Size()<1||s.Size()>max{return nil,fail};return os.ReadFile(p)}
